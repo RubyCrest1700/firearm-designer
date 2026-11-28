@@ -85,7 +85,7 @@ import WEIGHTS_JSON from '../data/weights.json';
 import APPROVALS_JSON from '../data/price-approvals.json';
 import { PRICES_READ_AT, readAtInstant } from '../src/data/index';
 import { mergeSavedBuilds } from '../src/store';
-import { signupAfter, storageChange } from '../src/App';
+import { readAgainInto, signupAfter, storageChange } from '../src/App';
 import { checkAlertSignup, loadAlertSignup, stopAlerts, storeAlertSignup, syncAlertBuilds, type AlertSignup } from '../src/alerts';
 import { loadWithRetry } from '../src/drawings';
 import { stockedRange } from '../src/engine';
@@ -98,7 +98,7 @@ import type { CommunityBuild } from '../src/community';
 import { nameWithArticle } from '../src/text';
 import { PLATFORM_NAMES as WORKER_PLATFORM_NAMES, nameWithArticle as workerNameWithArticle } from '../worker/src/share.js';
 import { TIER_LABEL } from '../src/store';
-import { ALERTS_BEHIND, ALERTS_UNREACHABLE, alertsAvailable, alertsBehindAfter, loadAlertsUnsent, signUpForAlerts, storeAlertsUnsent } from '../src/alerts';
+import { ALERTS_BEHIND, ALERTS_UNREACHABLE, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, loadAlertsUnsent, signUpForAlerts, storeAlertsUnsent } from '../src/alerts';
 import { COMMUNITY_LOAD_FAILED, CommunityChoices } from '../src/Compare';
 
 /** The catalog's offers from stores missing from RETAILERS, as noted while it was built: taken before any test adds its own. */
@@ -839,19 +839,22 @@ test('with storage switched off, saved builds load empty and storing does nothin
 });
 
 test('the app reads My Builds and the alert signup again when another tab changes them, and does not store or send that list back', () => {
-  assert.deepEqual(storageChange('firearm-designer:saved:v1'), { saved: true, signup: false });
-  assert.deepEqual(storageChange('firearm-designer:alerts:v1'), { saved: false, signup: true });
-  // A null key is storage cleared: both are read again.
-  assert.deepEqual(storageChange(null), { saved: true, signup: true });
-  for (const key of ['firearm-designer:v2', 'firearm-designer:drops-seen:v1', 'firearm-designer:votes:v1', 'firearm-designer:saved:v1:unreadable', ''])
-    assert.deepEqual(storageChange(key), { saved: false, signup: false }, key);
+  assert.deepEqual(storageChange('firearm-designer:saved:v1'), { saved: true, signup: false, unsent: false });
+  assert.deepEqual(storageChange('firearm-designer:alerts:v1'), { saved: false, signup: true, unsent: false });
+  assert.deepEqual(storageChange('firearm-designer:alerts-unsent:v1'), { saved: false, signup: false, unsent: true });
+  // A null key is storage cleared: all three are read again.
+  assert.deepEqual(storageChange(null), { saved: true, signup: true, unsent: true });
+  for (const key of ['firearm-designer:v2', 'firearm-designer:drops-seen:v1', 'firearm-designer:votes:v1', 'firearm-designer:saved:v1:unreadable', 'firearm-designer:alerts-unsent:v1:x', ''])
+    assert.deepEqual(storageChange(key), { saved: false, signup: false, unsent: false }, key);
   const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
   // The listener, added once and removed with the page.
   assert.ok(app.includes([
-    '    const readAgain = (changed: { saved: boolean; signup: boolean }) => {',
-    '      if (changed.saved) { const list = loadSavedBuilds(); fromOtherTab.current = list; setSaved(list); }',
-    '      if (changed.signup) setSignup(loadAlertSignup());',
-    '    };',
+    '    const readAgain = readAgainInto({',
+    '      saved: (list) => { fromOtherTab.current = list; setSaved(list); },',
+    '      signup: setSignup,',
+    "      // Another tab's send: its success clears the note about changes not reaching price alerts, its failure shows it.",
+    '      unsent: setBehindFor,',
+    '    });',
     '    const onStorage = (e: StorageEvent) => readAgain(storageChange(e.key));',
     '    // A page brought back by Back or Forward as it was left heard of no change made while it was away: it reads both again.',
     '    const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) readAgain(storageChange(null)); };',
@@ -6472,6 +6475,66 @@ test('My Builds says when the latest changes have not reached price alerts, and 
   ].join('\n')));
   // The note shows only for the signup the failed send was for.
   assert.ok(app.includes('<AlertsPanel signup={signup} hasBuilds={saved.length > 0} behind={!!signup && behindFor === signup.token}'));
+});
+
+test("the note about changes not reaching price alerts follows another tab's send: a success there clears it here, a failure shows it", (t) => {
+  const local = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')!;
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) },
+    configurable: true,
+  });
+  t.after(() => { Object.defineProperty(globalThis, 'localStorage', local); storage.delete(ALERTS_UNSENT); storage.delete(ALERTS); });
+  assert.equal(ALERTS_UNSENT, ALERTS_UNSENT_KEY);
+  storage.delete(ALERTS_UNSENT);
+  storage.set(ALERTS, JSON.stringify(signupX));
+  // This tab as App.tsx wires it: each `storage` event goes through storageChange, then readAgainInto.
+  const heard = { saved: 0, signup: [] as (AlertSignup | null)[], unsent: [] as (string | null)[] };
+  let behindFor: string | null = null;
+  const onStorage = (e: { key: string | null }) => readAgainInto({
+    saved: () => { heard.saved++; },
+    signup: (s) => { heard.signup.push(s); },
+    unsent: (token) => { heard.unsent.push(token); behindFor = token; },
+  })(storageChange(e.key));
+  const note = () => /reached your price alerts/.test(renderToStaticMarkup(createElement(AlertsPanel, { signup: signupX, hasBuilds: true, behind: behindFor === signupX.token, onSignUp: async () => {}, onRefresh: () => {}, onStop: async () => {} })));
+
+  // Another tab's send failed: it kept the signup's token, and the note shows here.
+  storeAlertsUnsent(TOKEN_X);
+  onStorage({ key: ALERTS_UNSENT });
+  assert.deepEqual(heard.unsent, [TOKEN_X]);
+  assert.equal(note(), true);
+  // Its next send went through: the token is gone, and so is the note here.
+  alertsBehindAfter(TOKEN_X, 'sent', signupX);
+  onStorage({ key: ALERTS_UNSENT });
+  assert.deepEqual(heard.unsent, [TOKEN_X, null]);
+  assert.equal(note(), false);
+  // A value this site never writes reads as nothing waiting.
+  storage.set(ALERTS_UNSENT, 'not a token');
+  onStorage({ key: ALERTS_UNSENT });
+  assert.deepEqual(heard.unsent, [TOKEN_X, null, null]);
+  assert.equal(note(), false);
+  // Neither My Builds nor the signup is read again for it.
+  assert.equal(heard.saved, 0);
+  assert.deepEqual(heard.signup, []);
+  // Other keys leave the note as it is.
+  storeAlertsUnsent(TOKEN_X);
+  for (const key of ['firearm-designer:saved:v1', 'firearm-designer:alerts:v1', 'firearm-designer:drops-seen:v1', '']) onStorage({ key });
+  assert.deepEqual(heard.unsent, [TOKEN_X, null, null]);
+  assert.equal(heard.saved, 1);
+  assert.deepEqual(heard.signup, [signupX]);
+  // Storage cleared (a null key), or a page brought back by Back or Forward: read again with the rest.
+  onStorage({ key: null });
+  assert.deepEqual(heard.unsent, [TOKEN_X, null, null, TOKEN_X]);
+  assert.equal(heard.saved, 2);
+  assert.equal(note(), true);
+  // Alerts turned off in another tab: the token goes with the signup.
+  storeAlertSignup(null);
+  onStorage({ key: ALERTS_UNSENT });
+  assert.deepEqual(heard.unsent, [TOKEN_X, null, null, TOKEN_X, null]);
+  assert.equal(note(), false);
+  // The app hands the token to the same state the note is drawn from.
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(app.includes('      unsent: setBehindFor,\n    });\n    const onStorage = (e: StorageEvent) => readAgain(storageChange(e.key));'));
+  assert.equal(app.match(/readAgainInto\(/g)?.length, 2);
 });
 
 test('alert calls send the JSON header only with a body, and still go out in a browser without AbortSignal.timeout', async (t) => {
