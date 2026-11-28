@@ -47,7 +47,44 @@ function pixelsOf(png, name) {
   return { width, height, pixels: out };
 }
 
-test('the PNG icons are the favicon drawn again: same size, same pixels', () => {
+// The comparison is by pixel, with a small tolerance. Why: the tests run on Windows here and on Linux in CI (every
+// deploy and the nightly), and the mark's arc goes through each system's own maths library, so the same renderer can
+// land a few edge pixels of the arc a shade apart. A real change to the mark moves far more than this: one step of
+// the bar's orange changes 36 channel values in the 32px icon (more than 0.8%), and moving the bar one unit changes
+// values by 99 or more. Size and format get no tolerance: they must match exactly.
+/** The largest share of channel values (red, green, blue and alpha of each pixel) that may differ: 0.2%. */
+const MAX_CHANGED_SHARE = 0.002;
+/** The furthest any one channel value (0 to 255) may differ. */
+const MAX_CHANNEL_STEP = 32;
+
+/** How two pictures of one size differ: how many channel values, and the largest step between two of them. */
+function difference(a, b) {
+  assert.equal(a.length, b.length, 'the two pictures are the same size');
+  let changed = 0;
+  let largest = 0;
+  for (let i = 0; i < a.length; i++) {
+    const step = Math.abs(a[i] - b[i]);
+    if (step > 0) changed++;
+    if (step > largest) largest = step;
+  }
+  return { changed, largest, allowed: Math.floor(a.length * MAX_CHANGED_SHARE) };
+}
+
+/** Whether two pictures of one size are the same within the tolerance above. */
+function samePicture(a, b) {
+  const { changed, largest, allowed } = difference(a, b);
+  return changed <= allowed && largest <= MAX_CHANNEL_STEP;
+}
+
+/** A copy of `pixels` with `count` channel values, spread across the picture, each moved by `step`. */
+function nudged(pixels, count, step) {
+  const out = Buffer.from(pixels);
+  const gap = Math.floor(out.length / count);
+  for (let n = 0; n < count; n++) out[n * gap] += out[n * gap] > 127 ? -step : step;
+  return out;
+}
+
+test('the PNG icons are the favicon drawn again: same size, same pixels (within the small tolerance)', () => {
   const svg = readFileSync(new URL('../public/favicon.svg', import.meta.url), 'utf8');
   assert.deepEqual(ICONS.map((i) => `${i.file}:${i.width}:${i.background ?? 'clear'}`), ['favicon-32.png:32:clear', 'apple-touch-icon.png:180:#f2f3f0']);
   for (const icon of ICONS) {
@@ -55,7 +92,9 @@ test('the PNG icons are the favicon drawn again: same size, same pixels', () => 
     const drawn = pixelsOf(drawIcon(svg, icon), `${icon.file} drawn again`);
     assert.deepEqual([kept.width, kept.height], [icon.width, icon.width], icon.file);
     assert.deepEqual([drawn.width, drawn.height], [icon.width, icon.width], `${icon.file} drawn again`);
-    assert.ok(kept.pixels.equals(drawn.pixels), `${icon.file} is not public/favicon.svg as drawn now: run "npm run icons" and commit the PNGs`);
+    const { changed, largest, allowed } = difference(kept.pixels, drawn.pixels);
+    assert.ok(samePicture(kept.pixels, drawn.pixels),
+      `${icon.file} is not public/favicon.svg as drawn now (${changed} channel values differ, ${allowed} allowed; largest step ${largest}, ${MAX_CHANNEL_STEP} allowed): run "npm run icons" and commit the PNGs`);
   }
 });
 
@@ -66,12 +105,35 @@ test('the home-screen icon is filled with the page colour and the tab icon is cl
   assert.deepEqual([...big.pixels.subarray(0, 4)], [0xf2, 0xf3, 0xf0, 255]);
   // The page colour is the stylesheet's.
   assert.equal(ICONS[1].background, readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8').match(/--bg: (#[0-9a-f]{6});/)?.[1]);
-  // A different colour in the mark gives different pixels, so the comparison above can fail.
-  const other = svg.replace('#d4691e', '#d4691f');
-  assert.notEqual(other, svg);
-  assert.ok(!pixelsOf(drawIcon(other, ICONS[0]), 'changed').pixels.equals(small.pixels));
+  // A changed mark is past the tolerance at both sizes, so the comparison above can fail: the bar in another colour,
+  // and the bar moved two units to the left.
+  const recoloured = svg.replace('#d4691e', '#1e69d4');
+  const moved = svg.replace('<rect x="36"', '<rect x="34"');
+  for (const [what, other] of [['recoloured', recoloured], ['moved', moved]]) {
+    assert.notEqual(other, svg, what);
+    assert.ok(!samePicture(pixelsOf(drawIcon(other, ICONS[0]), what).pixels, small.pixels), `${what}, 32px`);
+    assert.ok(!samePicture(pixelsOf(drawIcon(other, ICONS[1]), what).pixels, big.pixels), `${what}, 180px`);
+  }
   // The script reads the SVG and writes the two PNGs, and nothing else: no network.
   const script = readFileSync(new URL('./make-icons.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(script, /fetch\(|https?:|node:https?|node:net|child_process/);
   assert.equal(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).scripts.icons, 'node scripts/make-icons.mjs');
+});
+
+test('the tolerance: a few channel values a few units off pass; too many, or one too far, do not', () => {
+  assert.deepEqual([MAX_CHANGED_SHARE, MAX_CHANNEL_STEP], [0.002, 32]);
+  const svg = readFileSync(new URL('../public/favicon.svg', import.meta.url), 'utf8');
+  for (const icon of ICONS) {
+    const { pixels } = pixelsOf(drawIcon(svg, icon), icon.file);
+    const allowed = Math.floor(pixels.length * MAX_CHANGED_SHARE);
+    assert.equal(allowed, { 32: 8, 180: 259 }[icon.width], icon.file);
+    assert.deepEqual(difference(pixels, pixels), { changed: 0, largest: 0, allowed }, icon.file);
+    // What another system's renderer might do: a handful of values, a few units each.
+    assert.deepEqual(difference(pixels, nudged(pixels, 5, 3)), { changed: 5, largest: 3, allowed }, icon.file);
+    assert.ok(samePicture(pixels, nudged(pixels, 5, 3)), `${icon.file}: 5 values off by 3`);
+    // Right at both limits still passes; one value more, or one unit further, does not.
+    assert.ok(samePicture(pixels, nudged(pixels, allowed, MAX_CHANNEL_STEP)), `${icon.file}: at both limits`);
+    assert.ok(!samePicture(pixels, nudged(pixels, allowed + 1, 1)), `${icon.file}: one value too many`);
+    assert.ok(!samePicture(pixels, nudged(pixels, 1, MAX_CHANNEL_STEP + 1)), `${icon.file}: one value too far`);
+  }
 });
