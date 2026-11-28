@@ -6655,6 +6655,23 @@ test('Compare says community builds could not load, with Try Again, and not that
   assert.ok(page.indexOf('{error ? (') > 0 && page.indexOf('{error ? (') < page.indexOf('No Shared Builds Here Yet'));
 });
 
+test("Compare's chooser asks for community builds once per failure: a failed load waits for Try Again", () => {
+  // The effect runs again whenever `failed` changes. Without `failed` in its guard, the failure it just recorded sets off
+  // a second request at once (the list is still null), and every failure costs two. The tests can't run effects (no DOM),
+  // so the effect is read from the source: the guard covers `failed`, and nothing else stands between it and the request.
+  const source = readFileSync('src/Compare.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(source.includes([
+    '  useEffect(() => {',
+    "    if (src !== 'community' || community || failed) return;",
+    "    listBuilds(null, 'top').then(setCommunity).catch(() => setFailed(true));",
+    '  }, [src, community, failed]);',
+  ].join('\n')));
+  assert.equal(source.match(/listBuilds\(/g)?.length, 1);
+  // Try Again is the one place that clears the failure, which lets the effect ask again.
+  assert.equal(source.match(/setFailed\(false\)/g)?.length, 1);
+  assert.ok(source.includes('onRetry={() => setFailed(false)}'));
+});
+
 test('the community builds list asks the service for up to 60 builds', async (t) => {
   await withFakeFetch(t, async () => ({ ok: true, json: async () => ({ builds: [] }) }), async (seen) => {
     await listBuilds(null, 'top');
