@@ -46,8 +46,10 @@ export function Picker({ platform, slot, focusId: focusProp, number, model, buil
     const iss = candidateIssues(platform, build, p, place);
     return { part: p, issues: iss, sev: worst(iss) ?? ('ok' as const), price: bestOffer(p)?.price ?? Infinity };
   });
-  const conflicts = all.filter((c) => c.sev === 'error').length;
-  const candidates = sortCandidates(all.filter((c) => !hideConflicts || c.sev !== 'error'), sort, focusId, selectedId);
+  // "Hide conflicts" never hides the part already in the build: on a phone the picker is the one place its
+  // I Own This button is. So the box counts, and hides, only the other parts that conflict.
+  const conflicts = all.filter((c) => c.sev === 'error' && c.part.id !== selectedId).length;
+  const candidates = sortCandidates(all.filter((c) => !hideConflicts || c.sev !== 'error' || c.part.id === selectedId), sort, focusId, selectedId);
 
   return createPortal(
     <div className="drawer-wrap">

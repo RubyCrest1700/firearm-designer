@@ -38,6 +38,7 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
   const [zoom, setZoom] = useState(false);
   /** Phones: whether the Start Over button's starter builds are showing. */
   const [startOpen, setStartOpen] = useState(false);
+  const startButton = useRef<HTMLButtonElement>(null);
   const phone = useMedia(PHONE_QUERY);
   const canvasRef = useRef<HTMLDivElement>(null);
   const platform = PLATFORMS.find((p) => p.id === platformId) ?? PLATFORMS[0];
@@ -61,6 +62,8 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
   const estimates = estimateNote(estimatedOf(platform, build, owned.owned));
   const ownsSome = owned.owned.size + owned.other.size > 0;
   const chosen = platform.slots.filter((s) => build[s.id] || owned.other.has(s.id)).length;
+  // The Start Over choices close when the build is cleared or the platform changes, so they aren't standing open on the next build.
+  useEffect(() => setStartOpen(false), [platformId, chosen === 0]);
   const rifle = platform.family === 'Rifle';
   const weight = buildWeight(platform, build);
   const weightTitle = `Unloaded, as built (not counting the case or holster). ${weight.estimated ? `${weight.estimated} of ${weight.counted} part weights are estimates.` : 'All part weights are listed figures.'}`;
@@ -124,12 +127,15 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
               <span className="tb-label">{chosen === 0 ? 'Start From' : 'Start Over From'}</span>
               {/* Phones, once the build has a part: the starter builds fold away behind this one button (styles.css). Wider screens never show it. */}
               {chosen > 0 && (
-                <button type="button" className="chip start-over" aria-expanded={startOpen} aria-controls={START_MENU_ID} onClick={() => setStartOpen(!startOpen)}>
+                <button ref={startButton} type="button" className="chip start-over" aria-expanded={startOpen} aria-controls={START_MENU_ID} onClick={() => setStartOpen(!startOpen)}>
                   {START_OVER_LABEL}
                   <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" /></svg>
                 </button>
               )}
-              <div className="start-menu" id={START_MENU_ID} onClick={() => setStartOpen(false)}>
+              {/* A choice closes the list, which hides the chip that was pressed: the focus goes to the Start Over button
+                  instead of falling to the top of the page (and the Undo toast can hand it back there). Wider screens
+                  have no such button to take it, so the pressed chip keeps it. */}
+              <div className="start-menu" id={START_MENU_ID} onClick={() => { setStartOpen(false); startButton.current?.focus({ preventScroll: true }); }}>
               <button className="chip" title={baseNote} onClick={() => { startOver(baseSelection(starter), startedOverText('Base')); setOpenSlot(null); }}>
                 Base{model ? ` ${model.short}` : ''} <ChipTotal platform={platform} sel={baseSelection(starter)} />
               </button>

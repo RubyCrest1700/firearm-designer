@@ -322,12 +322,14 @@ export function ChangeChip({ part, long }: { part: Part; long?: boolean }) {
 /** The event every drawer sends on the document as it opens. The app listens, to clear a link toast (toastAfterChange). */
 export const DRAWER_OPEN = 'drawer-open';
 
-/** The page's one keeper of drawer history entries (src/drawerHistory.ts), made when the first drawer opens. */
-let drawerHistory: ReturnType<typeof createDrawerHistory> | null = null;
+/**
+ * The page's one keeper of drawer history entries (src/drawerHistory.ts), shared by every drawer. It is made as the
+ * page opens, before any drawer can, which is when it steps off a drawer entry a reload left behind. None where there is no page.
+ */
+const drawerHistory = typeof window === 'undefined' ? null : createDrawerHistory(window);
 /** Gives an opening drawer its history entry, so the browser's Back button closes it; returns what to call as it goes. */
 function holdDrawer(onBack: () => void) {
-  drawerHistory ??= createDrawerHistory(window);
-  return drawerHistory(onBack);
+  return drawerHistory ? drawerHistory(onBack) : () => {};
 }
 
 /** Phones: the width at and below which the builder uses its phone layout (the same figure as in styles.css). */

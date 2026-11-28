@@ -412,8 +412,9 @@ h1 { font: 700 clamp(28px, 4.2vw, 40px)/1.08 var(--f-head); letter-spacing: -.00
   .part-row { grid-template-columns: minmax(0, 1fr) auto 14px; grid-template-areas: 'main fit chev' 'main price chev'; gap: 0 8px; padding: 8px 8px 8px 12px; align-items: start; }
   .part-no { grid-row: 1; grid-column: 1; width: 20px; height: 20px; font-size: 11px; }
   .part-main { grid-area: main; min-height: 44px; padding: 0; gap: 3px; }
-  .part-slot { flex-wrap: wrap; row-gap: 3px; min-height: 20px; padding-left: 27px; }
-  .part-name { font-size: 14.5px; line-height: 1.3; }
+  /* These two are scoped to the row: the Parts I Own drawer uses the same class names and keeps its own layout. */
+  .part-row .part-slot { flex-wrap: wrap; row-gap: 3px; min-height: 20px; padding-left: 27px; }
+  .part-row .part-name { font-size: 14.5px; line-height: 1.3; }
   .part-name.picked { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
   .part-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
   .part-name.picked .ffl { margin: 1px 0 0 6px; }
@@ -558,9 +559,11 @@ tr:first-child td { border-top: 0; }
   .dock > div { flex: 1 1 0; min-width: 0; }
   .dock .next-part { flex: 1 0 100%; padding: 10px 16px; }
 }
-/* "Next: choose a barrel": opens the picker for the next required part still missing. */
+/* "Next: choose a barrel": opens the picker for the next required part still missing. It belongs to the phone layout
+   (599px and below): from 600px up it isn't drawn, in the summary or the bottom bar, so wider screens are as they were. */
 .next-part { border-color: var(--cta); color: var(--cta); white-space: normal; }
 .summary .next-part { width: 100%; margin-top: 10px; }
+@media (min-width: 600px) { .next-part { display: none; } }
 
 /* ------------------------------------------------------------------- picker */
 
