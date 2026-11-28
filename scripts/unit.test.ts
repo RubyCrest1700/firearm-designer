@@ -649,6 +649,13 @@ test('the M13.5x1 LH Lone Wolf G17 barrel has no Black Rifle Depot link or estim
   assert.deepEqual((INLINE_OFFERS['g17-bbl-lwm'] ?? []).filter(([retailer]) => retailer === 'BRD'), []);
 });
 
+// KYGunCo's link for the P320 Compact slide was a 3.6" coyote-brown assembly, a different product (removed 2026-11-28).
+test('the P320 Compact slide has no KYGunCo link', () => {
+  assert.ok(RAW_LINKS['p-slide-compact']?.SIG);
+  assert.equal(RAW_LINKS['p-slide-compact']?.KYG, undefined);
+  assert.deepEqual((INLINE_OFFERS['p-slide-compact'] ?? []).filter(([retailer]) => retailer === 'KYG'), []);
+});
+
 /* ------------------------------------------------------------------ saved builds */
 
 const storage = new Map<string, string>();
