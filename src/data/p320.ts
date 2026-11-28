@@ -52,7 +52,7 @@ const allParts = [
   ]),
   ...parts('slide', [
     { id: 'p-slide-compact', brand: 'Sig Sauer', name: 'P320 Compact Slide Assembly, 9mm', specs: ['Compact 3.9"', '9mm', 'No optic cut', 'SIGLITE sights'], attrs: { length: 'compact', caliber: '9mm', cut: 'none' },
-      offers: [['SIG', 249.99], ['BRN', 259.99], ['GRITR', 269.99, false]], pick: pick('budget', 'Complete slide with night sights.') },
+      offers: [['SIG', 249.99], ['BRN', 259.99]], pick: pick('budget', 'Complete slide with night sights.') },
     { id: 'p-slide-compor', brand: 'Sig Sauer', name: 'P320 Compact Slide Assembly, 9mm, Optic Ready', specs: ['Compact 3.9"', '9mm', 'Optic ready', 'X-Ray3 sights'], attrs: { length: 'compact', caliber: '9mm', cut: 'romeo1pro' },
       offers: [['SIG', 299.99], ['BRN', 309.99]] },
     { id: 'p-slide-m18', brand: 'Sig Sauer', name: 'P320 M18 Slide Assembly, 9mm', specs: ['Compact 3.9"', '9mm', 'Optic ready', 'Coyote'], attrs: { length: 'compact', caliber: '9mm', cut: 'romeo1pro', rearSight: 'off' },

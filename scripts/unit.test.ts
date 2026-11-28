@@ -656,6 +656,13 @@ test('the P320 Compact slide has no KYGunCo link', () => {
   assert.deepEqual((INLINE_OFFERS['p-slide-compact'] ?? []).filter(([retailer]) => retailer === 'KYG'), []);
 });
 
+// Gritr's link for the P320 Compact slide was the X-Series slide (8900141), a different product (removed 2026-11-28).
+test('the P320 Compact slide has no Gritr link or estimate', () => {
+  assert.ok(RAW_LINKS['p-slide-compact']?.SIG);
+  assert.equal(RAW_LINKS['p-slide-compact']?.GRITR, undefined);
+  assert.deepEqual((INLINE_OFFERS['p-slide-compact'] ?? []).filter(([retailer]) => retailer === 'GRITR'), []);
+});
+
 /* ------------------------------------------------------------------ saved builds */
 
 const storage = new Map<string, string>();
