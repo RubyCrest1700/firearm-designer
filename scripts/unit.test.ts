@@ -96,6 +96,7 @@ import App from '../src/App';
 import { runInNewContext } from 'node:vm';
 import type { CommunityBuild } from '../src/community';
 import { nameWithArticle } from '../src/text';
+import { PLATFORM_NAMES as WORKER_PLATFORM_NAMES, nameWithArticle as workerNameWithArticle } from '../worker/src/share.js';
 import { TIER_LABEL } from '../src/store';
 import { ALERTS_BEHIND, ALERTS_UNREACHABLE, alertsAvailable, alertsBehindAfter, loadAlertsUnsent, signUpForAlerts, storeAlertsUnsent } from '../src/alerts';
 import { COMMUNITY_LOAD_FAILED, CommunityChoices } from '../src/Compare';
@@ -2428,6 +2429,23 @@ test("the Worker's own copy of the short NFA notice is the site's, character for
     const text = readFileSync(`worker/src/${file}`, 'utf8');
     assert.equal(text.toLowerCase().split('may be regulated').length - 1, file === 'share.js' ? 1 : 0, `worker/src/${file}`);
   }
+});
+
+test("the Worker says \"a\" or \"an\" before a platform or model name exactly as the site does (owner-approved D10, 2026-11-27)", () => {
+  // worker/src/share.js can't import src/text.ts, so it keeps its own nameWithArticle. Both run here on every name the
+  // Worker can show: the price index's platform names (the site's own), its fallback names, the model names and the ids.
+  const names = new Set([
+    ...PLATFORMS.flatMap((p) => [p.name, p.id, ...(p.models ?? []).flatMap((m) => [m.name, m.id])]),
+    ...Object.keys(WORKER_PLATFORM_NAMES), ...Object.values(WORKER_PLATFORM_NAMES),
+  ]);
+  for (const p of PLATFORMS) assert.equal(WORKER_PLATFORM_NAMES[p.id], p.name, `the Worker's fallback name for ${p.id}`);
+  assert.equal(Object.keys(WORKER_PLATFORM_NAMES).length, PLATFORMS.length);
+  for (const name of names) {
+    for (const start of [false, true]) assert.equal(workerNameWithArticle(name, start), nameWithArticle(name, start), `${name} ${start}`);
+  }
+  // The approved readings, through the Worker's copy.
+  for (const [name, said] of [['AR-15', 'An AR-15'], ['AR-9', 'An AR-9'], ['AR-10', 'An AR-10'], ['S&W M&P 2.0', 'An S&W M&P 2.0'], ['Glock 43X / 48', 'A Glock 43X / 48'], ['Sig P365', 'A Sig P365'], ['Springfield Hellcat', 'A Springfield Hellcat']])
+    assert.equal(workerNameWithArticle(name, true), said);
 });
 
 const M6_DESCRIPTION = 'Barrel length and a stock or brace can change how an AR-9 is regulated. See which barrels, stocks and braces we list, and check your federal, state and local laws.';
