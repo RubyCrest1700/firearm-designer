@@ -3,7 +3,6 @@
 import { mock, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { awarenessFor } from '../src/awareness';
@@ -35,6 +34,7 @@ import { HomePage } from '../src/HomePage';
 import { FAQ_ALL, FAQ_HEADING, FAQ_PICKS, GUIDE_LINKS, guideLinksFor } from '../src/guides/picks';
 import { GuideLinks } from '../src/GuideLinks';
 import { focusHeading, plainClick } from '../src/nav';
+import { createHash } from 'node:crypto';
 import { CommunityPage as CommunityPageView } from '../src/CommunityPage';
 import { canonicalPlatform as builderIdOf } from '../src/data/index';
 import { platformsIndexPage as allPlatformsPage } from '../src/guides/render';
