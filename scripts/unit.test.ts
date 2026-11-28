@@ -35,7 +35,7 @@ import { FoundRow } from '../src/OwnedFinder';
 import { FEATURED, estimatedOf } from '../src/store';
 import { ComparePage } from '../src/Compare';
 import { HomePage } from '../src/HomePage';
-import { FAQ_ALL, FAQ_HEADING, FAQ_PICKS, GUIDE_LINKS, guideLinksFor } from '../src/guides/picks';
+import { FAQ_ALL, FAQ_HEADING, FAQ_PICKS, GUIDE_LINKS, MODEL_NEUTRAL_GUIDES, guideLinksFor } from '../src/guides/picks';
 import { GuideLinks } from '../src/GuideLinks';
 import { focusHeading, plainClick } from '../src/nav';
 import { createHash } from 'node:crypto';
@@ -5912,6 +5912,50 @@ test("the builder summary ends with up to four of the open platform's fit guides
   // A builder with no guide gets no card at all.
   assert.deepEqual(guideLinksFor('no-such-builder', builderIdOf), []);
   assert.equal(renderToStaticMarkup(createElement(GuideLinks, { platformId: 'no-such-builder' })), '');
+});
+
+test("the builder's Common Questions follow the Glock model built: its own guides and the every-model ones come first", () => {
+  const G19_ONLY = ['glock-19-slide-compatibility', 'glock-19-threaded-barrels'];
+  const EVERY_MODEL = ['glock-red-dot-footprints', 'glock-magazine-compatibility', 'glock-trigger-upgrade-compatibility', 'pistol-weapon-light-compatibility'];
+  // The every-model list is real Glock guides, and the rest of the builder's guides are the Glock 19's own.
+  assert.deepEqual([...MODEL_NEUTRAL_GUIDES].sort(), [...EVERY_MODEL].sort());
+  assert.deepEqual(GUIDE_LINKS.filter((g) => builderIdOf(g.platform) === 'glock9').map((g) => g.slug).sort(), [...G19_ONLY, ...EVERY_MODEL].sort());
+  const OTHER_MODEL = ['glock-red-dot-footprints', 'glock-magazine-compatibility', 'glock-trigger-upgrade-compatibility', 'pistol-weapon-light-compatibility'];
+  const PICKS: Record<string, string[]> = {
+    glock17: OTHER_MODEL,
+    glock19: ['glock-19-slide-compatibility', 'glock-red-dot-footprints', 'glock-19-threaded-barrels', 'glock-magazine-compatibility'],
+    glock26: OTHER_MODEL,
+    glock34: OTHER_MODEL,
+    glock45: OTHER_MODEL,
+    glock19x: OTHER_MODEL,
+    glock47: OTHER_MODEL,
+  };
+  // Every model is listed here, so a new one needs its picks decided.
+  assert.deepEqual(glock.models!.map((m) => m.id).sort(), Object.keys(PICKS).sort());
+  const card = (slugs: string[]) => `<section class="card"><h2 class="card-title">Common Questions</h2><ul class="faq-links">${slugs.map((s) => GUIDE_LINKS.find((g) => g.slug === s)!).map((g) => `<li><a href="./faq/${g.slug}/">${htmlEsc(g.h1)}</a></li>`).join('')}</ul><a class="link" href="./faq/">See All Questions</a></section>`;
+  for (const m of glock.models!) {
+    assert.deepEqual(guideLinksFor('glock9', builderIdOf, m.id).map((g) => g.slug), PICKS[m.id], m.id);
+    // The summary of that model's factory build shows those four, on the same card.
+    const sel = baseSelection({ ...glock, base: m.base });
+    assert.equal(glock.modelOf!(toBuild(glock, sel))?.id, m.id, `${m.id}: its base makes the model`);
+    const html = strip(summaryHtml(glock, sel));
+    assert.ok(html.endsWith(`${card(PICKS[m.id])}</aside>`), `${m.id}: the card follows the model`);
+    assert.equal(html.split('Common Questions').length, 2, `${m.id}: once`);
+    assert.equal(strip(renderToStaticMarkup(createElement(GuideLinks, { platformId: 'glock9', modelId: m.id }))), card(PICKS[m.id]), m.id);
+  }
+  // No named model (an empty build, a lone frame, or a crossover such as the G49): the builder's first four, as before.
+  const firstFour = GUIDE_LINKS.filter((g) => builderIdOf(g.platform) === 'glock9').slice(0, 4).map((g) => g.slug);
+  assert.deepEqual(guideLinksFor('glock9', builderIdOf).map((g) => g.slug), firstFour);
+  assert.deepEqual(guideLinksFor('glock9', builderIdOf, undefined).map((g) => g.slug), firstFour);
+  const g49 = { ...baseSelection({ ...glock, base: glock.models!.find((m) => m.id === 'glock19')!.base }), slide: 'g47-slide-mos' };
+  assert.equal(glock.modelOf!(toBuild(glock, g49))?.id, undefined);
+  assert.ok(strip(summaryHtml(glock, g49)).endsWith(`${card(firstFour)}</aside>`));
+  assert.ok(strip(summaryHtml(glock, {})).endsWith(`${card(firstFour)}</aside>`));
+  // Every other builder is unchanged, whatever model id is passed in.
+  for (const p of PLATFORMS.filter((x) => x.id !== 'glock9')) {
+    const before = GUIDE_LINKS.filter((g) => builderIdOf(g.platform) === p.id).slice(0, 4);
+    for (const modelId of [undefined, 'glock17', 'glock19', p.id]) assert.deepEqual(guideLinksFor(p.id, builderIdOf, modelId), before, `${p.id} ${modelId}`);
+  }
 });
 
 test('the header as drawn: fresh when read, stale three days on, and in step with a row read at the same moment', (t) => {
