@@ -9,7 +9,7 @@ const write = (path: string, text: string) => {
   writeFileSync(path, text);
 };
 
-for (const g of GUIDES) write(`dist/faq/${g.slug}/index.html`, guidePage(g, builtAt));
+for (const g of GUIDES) write(`dist/faq/${g.slug}/index.html`, guidePage(g));
 write('dist/faq/index.html', indexPage(builtAt));
 // Old /guides/ addresses (already in Google and shared links) forward to the same page under /faq/.
 for (const g of GUIDES) write(`dist/guides/${g.slug}/index.html`, redirectPage(`/faq/${g.slug}/`));

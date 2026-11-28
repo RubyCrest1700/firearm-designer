@@ -39,6 +39,12 @@ export type FitChart = PairChart | AcrossChart;
 
 export interface Guide {
   slug: string;
+  /**
+   * The day this guide's own text last changed (YYYY-MM-DD, UTC). The page shows it as its "Updated" date and search
+   * engines read it, so set it to the day of the change whenever the guide's words, charts or sources change.
+   * Prices and fit charts refresh with every build and don't count.
+   */
+  updated: string;
   /** <title> and the search result headline. */
   title: string;
   h1: string;
@@ -61,6 +67,7 @@ export interface Guide {
 export const GUIDES: Guide[] = [
   {
     slug: 'glock-19-slide-compatibility',
+    updated: '2026-10-07',
     title: 'Glock 19 Slide Compatibility: Gen3, Gen4 and Gen5 Fit Chart',
     h1: 'Which slides fit a Glock 19 frame?',
     description: 'Will a Gen3 slide fit a Gen4 Glock 19? A fit chart for G19 frames, slides, barrels, springs and trigger parts, plus the G45, G19X and G47.',
@@ -93,6 +100,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'glock-red-dot-footprints',
+    updated: '2026-10-08',
     title: 'Glock Red Dot Footprints: Which Optics Fit RMR-Cut and MOS Slides',
     h1: 'Which red dots fit a Glock slide?',
     description: 'RMR, RMSc, Acro or MOS? See which pistol red dots mount directly to each Glock 9mm slide, which need an adapter plate, and which sights co-witness.',
@@ -116,6 +124,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'glock-19-threaded-barrels',
+    updated: '2026-10-07',
     title: 'Glock 19 Threaded Barrels: 1/2x28 vs M13.5x1 LH and What Fits',
     h1: 'Glock 19 Threaded Barrels: Which Thread, Which Slide, Which Sights',
     description: 'Threaded Glock 19 barrels come in 1/2x28 and M13.5x1 left-hand. See which muzzle devices thread on, which slides take each barrel, and which sights clear a can.',
@@ -140,6 +149,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'glock-43x-48-slide-swap',
+    updated: '2026-11-11',
     title: 'Glock 43X and 48 Slide Swap: Frames, Barrels, Springs and Optics',
     h1: 'Can you put a Glock 48 slide on a 43X frame?',
     description: 'The Glock 43X and 48 share one frame, so either slide fits. See which barrels and red dots go with each slimline slide, and the one recoil spring both use.',
@@ -166,6 +176,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'sig-p320-grip-module-compatibility',
+    updated: '2026-10-04',
     title: 'Sig P320 Grip Module Compatibility: Which Slides Fit Which Grips',
     h1: 'Which slides fit which Sig P320 grip modules?',
     description: 'Full, Carry, Compact or Subcompact? A P320 fit chart for grip modules, slides, barrels, recoil springs and magazines, checked against measured lengths.',
@@ -192,6 +203,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'sig-p365-slide-grip-compatibility',
+    updated: '2026-10-07',
     title: 'Sig P365 vs P365XL: Slide, Grip, Barrel and Optic Compatibility',
     h1: 'Mixing P365 and P365XL Slides, Grips and Barrels',
     description: 'Will a P365XL slide fit a standard P365 grip? A fit chart for P365 grips, slides, barrels, recoil springs, magazines and RMSc red dots.',
@@ -219,6 +231,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'glock-magazine-compatibility',
+    updated: '2026-10-08',
     title: 'Glock 9mm Magazine Compatibility: Which Mags Fit Which Gun',
     h1: 'Will Glock 17 mags fit a Glock 19 or 26?',
     description: 'Glock 9mm mags interchange from the bottom up. See which fit flush, stick out or sit too short in the G17, G19, G26, G34, G45, G19X and G47.',
@@ -248,6 +261,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'glock-trigger-upgrade-compatibility',
+    updated: '2026-10-07',
     title: 'Glock Trigger Upgrades: Which Kits Fit Gen3, Gen4 and Gen5 Frames',
     h1: 'Which trigger kits fit your Glock?',
     description: 'Apex, ZEV or Timney? See which Glock trigger kits and slide parts kits fit Gen3, Gen4 and Gen5 frames and slides, from the G26 to the G47.',
@@ -277,6 +291,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'pistol-weapon-light-compatibility',
+    updated: '2026-10-08',
     title: 'Pistol Weapon Light Compatibility: Glock, Sig P320 and P365 Rails',
     h1: 'Which weapon lights fit your pistol?',
     description: 'TLR-7A, X300 or TLR-7 Sub? See which pistol lights fit the Glock, Glock 43X / 48, Sig P320 and P365 rails, and which holsters carry each light.',
@@ -308,6 +323,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'sig-p320-red-dot-compatibility',
+    updated: '2026-10-10',
     title: 'Sig P320 Red Dot Compatibility: Romeo1Pro Footprint, RMR Plates',
     h1: 'Which red dots fit a Sig P320 slide?',
     description: 'Sig P320 optic-ready slides take the Romeo1Pro footprint. See which red dots mount directly, which need an RMR plate, and which slides have no cut.',
@@ -329,6 +345,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'ar-15-barrel-compatibility',
+    updated: '2026-10-10',
     title: 'AR-15 Barrel Compatibility: Gas Block, Gas Tube, Bolt and Threads',
     h1: 'What has to match your AR-15 barrel?',
     description: 'Gas journal, gas system length, bolt face and muzzle threads: a fit chart for AR-15 barrels against gas blocks, gas tubes, bolt carriers and muzzle devices.',
@@ -356,6 +373,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'ar-15-handguard-length-chart',
+    updated: '2026-10-24',
     title: 'AR-15 Handguard Length Chart: Which Rail Length for Your Barrel',
     h1: 'AR-15 Handguard Length Chart',
     description: 'Which handguard fits a 10.3", 11.5", 16", 18" or 20" AR-15 barrel? Every rail we list, charted by barrel length and gas system.',
@@ -381,6 +399,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'ar-15-buffer-tube-stock-compatibility',
+    updated: '2026-10-05',
     title: 'AR-15 Buffer Tube and Stock Compatibility: Carbine, A5 and Rifle',
     h1: 'Which AR-15 stocks fit which buffer tubes?',
     description: 'Carbine, A5 or rifle buffer tube? See which AR-15 stocks fit each buffer system, and what to check about mil-spec and commercial tube sizes.',
@@ -402,6 +421,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'ar-10-dpms-vs-armalite',
+    updated: '2026-10-05',
     title: 'AR-10 vs LR-308: DPMS and Armalite Pattern Parts Compatibility',
     h1: 'Which AR-10 parts fit DPMS and Armalite rifles?',
     description: 'AR-10 parts are not all interchangeable. See which uppers, lowers, handguards, bolt carriers and charging handles fit DPMS and Armalite pattern rifles.',
@@ -429,6 +449,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'glock-20-vs-21-parts-compatibility',
+    updated: '2026-11-11',
     title: 'Glock 20 vs 21 Compatibility: 10mm and .45 Slides, Barrels, Mags',
     h1: 'Which parts swap between a Glock 20 and a Glock 21?',
     description: 'The Glock 20 and 21 share a frame, but not a caliber. See which slides, barrels, recoil springs, magazines and .40 conversion barrels fit each one.',
@@ -457,6 +478,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'glock-20-red-dot-mos',
+    updated: '2026-10-05',
     title: 'Glock 20 and 21 Red Dot Guide: MOS Plates and RMR-Cut Slides',
     h1: 'Which red dots fit a Glock 20 or 21?',
     description: 'MOS or RMR cut? See which red dots fit Glock 20 and 21 slides, why 10mm and .45 MOS slides need large-frame plates, and which sights co-witness.',
@@ -482,6 +504,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'mp-2-0-red-dot-optic-plates',
+    updated: '2026-10-10',
     title: 'M&P 2.0 Red Dot Compatibility: CORE Plates and Footprints',
     h1: 'Which red dots fit an M&P 2.0 Optics Ready slide?',
     description: 'RMR, RMSc, DeltaPoint Pro or Acro? See which red dots mount to an M&P9 M2.0 Optics Ready slide with the included CORE plates and which need a plate kit.',
@@ -508,6 +531,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'mp-2-0-full-size-vs-compact-parts',
+    updated: '2026-10-10',
     title: 'M&P 2.0 Full Size vs Compact Parts: Slides, Barrels and Mags',
     h1: 'Do M&P 2.0 Full Size and Compact parts interchange?',
     description: 'Will a Full Size M&P 2.0 barrel fit the Compact? A fit chart for M&P9 M2.0 slides, barrels, recoil springs and magazines in both sizes.',
@@ -534,6 +558,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'hellcat-red-dot-compatibility',
+    updated: '2026-10-10',
     title: 'Springfield Hellcat Red Dot Compatibility: OSP, RMSc, Holosun K',
     h1: 'Which red dots fit a Springfield Hellcat?',
     description: 'Shield RMSc or Holosun 507K? See which red dots mount directly to the Hellcat and Hellcat Pro OSP cut, which need a plate, and which sights co-witness.',
@@ -560,6 +585,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'hellcat-pro-slide-on-hellcat',
+    updated: '2026-10-10',
     title: 'Hellcat Pro Slide on a 3" Hellcat: Barrels, Springs and Mags',
     h1: 'Can you put a Hellcat Pro slide on a 3" Hellcat?',
     description: 'Aftermarket Hellcat Pro slides fit the 3" Hellcat frame too. See which barrels, recoil springs, threaded barrels and magazines go with each Hellcat.',
@@ -587,6 +613,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'ar-9-glock-vs-colt-magazines',
+    updated: '2026-10-09',
     title: 'AR-9 Magazines: Glock vs Colt SMG Lower Compatibility',
     h1: 'Which magazines fit an AR-9: Glock or Colt?',
     description: 'An AR-9 lower takes either Glock or Colt SMG magazines, never both. See which mags fit each 9mm AR lower we list.',
@@ -607,6 +634,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'ar-9-last-round-bolt-hold-open',
+    updated: '2026-10-26',
     title: 'AR-9 Last Round Bolt Hold Open: Which Bolts Fit Which Lowers',
     h1: 'Which AR-9 bolts lock open on an empty mag?',
     description: 'AR-9 last-round bolt hold-open only works with a bolt made for that lower. See which bolt carriers and parts kits match each 9mm lower.',
@@ -629,6 +657,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'ar-9-buffer-and-muzzle-device',
+    updated: '2026-10-26',
     title: 'AR-9 Buffer Weight and Muzzle Devices: What a 9mm AR Needs',
     h1: 'What buffer and muzzle device does an AR-9 need?',
     description: 'A 9mm blowback AR needs a heavy buffer and a muzzle device bored for 9mm. See which buffers and muzzle devices fit an AR-9.',
@@ -649,6 +678,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'ar-9-pistol-vs-sbr',
+    updated: '2026-10-26',
     title: 'AR-9 Pistol vs SBR: Barrel Length, Stocks and Braces',
     h1: 'Is a short AR-9 a pistol or an SBR?',
     description: 'Barrel length and a stock or brace can change how an AR-9 is regulated. See which barrels, stocks and braces we list, and check your federal, state and local laws.',
@@ -671,6 +701,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'ar-9-handguard-length-chart',
+    updated: '2026-10-09',
     title: 'AR-9 Handguard Length Chart: Which Rail for Your 9mm Barrel',
     h1: 'AR-9 Handguard Length Chart',
     description: 'Which handguard length fits a 4.5", 5.5", 8.5", 10.5" or 16" AR-9 barrel? A chart of every rail we list against each 9mm barrel length.',

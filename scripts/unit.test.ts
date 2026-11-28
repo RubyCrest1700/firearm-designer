@@ -31,6 +31,12 @@ import { FoundRow } from '../src/OwnedFinder';
 import { FEATURED, estimatedOf } from '../src/store';
 import { ComparePage } from '../src/Compare';
 import { HomePage } from '../src/HomePage';
+import { FAQ_ALL, FAQ_HEADING, FAQ_PICKS, GUIDE_LINKS, guideLinksFor } from '../src/guides/picks';
+import { GuideLinks } from '../src/GuideLinks';
+import { focusHeading, plainClick } from '../src/nav';
+import { CommunityPage as CommunityPageView } from '../src/CommunityPage';
+import { canonicalPlatform as builderIdOf } from '../src/data/index';
+import { platformsIndexPage as allPlatformsPage } from '../src/guides/render';
 import { BuildCard, ChangeChip, legalOnly } from '../src/ui';
 import { PAGE_VIEWS, feedbackPage, guidePage, indexPage, notFoundPage, platformPage, privacyPage, sitemap, termsPage } from '../src/guides/render';
 import { platformSlug, robots } from '../src/guides/render';
@@ -1796,7 +1802,7 @@ test('the static pages list the whole catalog, short barrels included: tables, f
   // The handguard chart has a column for every barrel length and gas system we list, the short ones included.
   const guide = GUIDES.find((g) => g.slug === 'ar-15-handguard-length-chart')!;
   assert.equal(guide.description, HANDGUARD_DESCRIPTION);
-  const hg = guidePage(guide, '2026-10-23T00:00:00Z');
+  const hg = guidePage(guide);
   assert.ok(hg.includes(`<meta name="description" content="${esc(HANDGUARD_DESCRIPTION)}" />`), 'description meta');
   const cols = ['7.5&quot; pistol', '9&quot; pistol', '10.3&quot; carbine', '11.5&quot; carbine', '16&quot; carbine', '16&quot; mid', '16&quot; pistol', '18&quot; rifle', '20&quot; rifle'];
   for (const col of cols) assert.ok(hg.includes(`<th scope="col">${col}</th>`), col);
@@ -1807,7 +1813,7 @@ test('the static pages list the whole catalog, short barrels included: tables, f
   const charting = GUIDES.filter((g) => g.platform === 'ar15' && g.charts.some(chartsBarrels));
   assert.deepEqual(['ar-15-barrel-compatibility', 'ar-15-handguard-length-chart'].filter((s) => !charting.some((g) => g.slug === s)), []);
   for (const g of charting) {
-    const html = guidePage(g, '2026-10-23T00:00:00Z');
+    const html = guidePage(g);
     for (const c of g.charts.filter(chartsBarrels))
       for (const x of short)
         if ('columns' in c && c.b === 'barrel' && c.columns) assert.ok(html.includes(`<th scope="col">${esc(c.columns(x))}</th>`), `${g.slug} ${c.heading}: ${x.id} column`);
@@ -2039,7 +2045,7 @@ test('guide, FAQ and footer text state no flat legal conclusions', () => {
     const text = readFileSync(f, 'utf8');
     for (const re of FLAT) assert.doesNotMatch(text, re, `${f}: ${re}`);
   }
-  const pages = [indexPage(BUILT), ...GUIDES.map((g) => guidePage(g, BUILT)), ...PAGE_VIEWS.map((v) => platformPage(v))];
+  const pages = [indexPage(BUILT), ...GUIDES.map((g) => guidePage(g)), ...PAGE_VIEWS.map((v) => platformPage(v))];
   for (const html of pages) for (const re of FLAT) assert.doesNotMatch(html, re);
   // The approved replacement wording.
   const g = GUIDES.find((x) => x.slug === 'ar-9-pistol-vs-sbr')!;
@@ -2129,12 +2135,143 @@ test('our own spec chips, pick notes and guide text say M16 profile and linear c
   assert.equal(part(ar15, 'ar-bcg-psa').name, 'M16 Nitride BCG');
 });
 
+/* ------------------------------------------------------------------ guides: own dates, link-preview pictures, breadcrumb; icons */
+
+/** A day as the static pages write it. */
+const guideDay = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+const ldBlocks = (html: string) => [...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)].map((m) => JSON.parse(m[1]) as Record<string, unknown>);
+const guideBySlug = (slug: string) => GUIDES.find((g) => g.slug === slug)!;
+
+test('every guide carries the day its own text last changed: a real day, not in the future', () => {
+  const today = new Date().toISOString().slice(0, 10);
+  for (const g of GUIDES) {
+    assert.match(g.updated, /^\d{4}-\d{2}-\d{2}$/, g.slug);
+    // A real calendar day: it reads back as written (2026-02-30 would not).
+    assert.equal(new Date(`${g.updated}T00:00:00Z`).toISOString().slice(0, 10), g.updated, g.slug);
+    assert.ok(g.updated <= today, `${g.slug}: ${g.updated} is in the future`);
+    // The first guides went up on 2026-10-04.
+    assert.ok(g.updated >= '2026-10-04', `${g.slug}: ${g.updated} is before the guides existed`);
+  }
+});
+
+test('a guide page shows its own date, to readers and to search engines, not the day the site was built', (t) => {
+  // The pages are drawn on a day years after any guide's date, as a nightly build would be.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2031-05-06T08:17:00Z') });
+  for (const g of GUIDES) {
+    const html = guidePage(g);
+    assert.ok(html.includes(`<p class="muted">Updated ${guideDay(g.updated)}.</p>`), `${g.slug}: visible date`);
+    assert.equal(html.split('>Updated ').length, 2, `${g.slug}: one Updated line`);
+    const article = ldBlocks(html).find((b) => b['@type'] === 'Article')!;
+    assert.equal(article.dateModified, g.updated, `${g.slug}: dateModified`);
+    assert.doesNotMatch(html, /May 6, 2031|2031-05-06/, `${g.slug}: the build day`);
+  }
+  // Drawn again a night later, every guide page is the same page: nothing on it follows the clock.
+  const first = GUIDES.map((g) => guidePage(g));
+  t.mock.timers.setTime(Date.parse('2031-05-07T08:17:00Z'));
+  assert.deepEqual(GUIDES.map((g) => guidePage(g)), first);
+  // The label and the date's form, as they were.
+  assert.equal(guideBySlug('glock-43x-48-slide-swap').updated, '2026-11-11');
+  assert.ok(guidePage(guideBySlug('glock-43x-48-slide-swap')).includes('<p class="muted">Updated Nov 11, 2026.</p>'));
+  // The build script hands the guide pages no date of its own.
+  const script = readFileSync('scripts/build-guides.ts', 'utf8');
+  assert.ok(script.includes('guidePage(g));'));
+  assert.doesNotMatch(script, /guidePage\(g,/);
+});
+
+test("a guide's link preview shows its builder's card, as that builder's own page does; a guide across builders shows the site's card", () => {
+  const builders = PLATFORMS.map((p) => p.id);
+  const picture = (html: string) => html.match(/<meta property="og:image" content="([^"]*)" \/>/)?.[1];
+  for (const g of GUIDES) {
+    const html = guidePage(g);
+    const image = picture(html);
+    assert.ok(image, `${g.slug}: og:image`);
+    assert.match(image, /^https:\/\/dropinbuilds\.com\/og\/[a-z0-9]+\.png$/, g.slug);
+    const name = image.slice('https://dropinbuilds.com/og/'.length, -'.png'.length);
+    assert.ok(name === 'site' || builders.includes(name), `${g.slug}: ${name} is a card the build draws`);
+    // The same tags, in the same order, as a platform page.
+    assert.ok(html.includes(`<meta property="og:image" content="${image}" />\n<meta property="og:image:width" content="1200" />\n<meta property="og:image:height" content="630" />\n<meta name="twitter:card" content="summary_large_image" />\n`), `${g.slug}: tags`);
+    assert.equal(ldBlocks(html).find((b) => b['@type'] === 'Article')!.image, image, `${g.slug}: structured data`);
+  }
+  const of = (slug: string) => picture(guidePage(guideBySlug(slug)));
+  assert.equal(of('ar-15-barrel-compatibility'), 'https://dropinbuilds.com/og/ar15.png');
+  assert.equal(of('ar-15-barrel-compatibility'), picture(platformPage(PAGE_VIEWS.find((v) => v.pageId === 'ar15')!)));
+  // A Glock 19 guide: the card of the builder the Glock 19 lives in, as on the Glock 19's page.
+  assert.equal(of('glock-19-slide-compatibility'), 'https://dropinbuilds.com/og/glock9.png');
+  assert.equal(of('glock-19-slide-compatibility'), picture(platformPage(PAGE_VIEWS.find((v) => v.pageId === 'glock19')!)));
+  assert.equal(of('glock-20-red-dot-mos'), 'https://dropinbuilds.com/og/glock20.png');
+  // The pistol light guide charts Glock and Sig pistols, so no one builder's card fits it.
+  assert.deepEqual(GUIDES.filter((g) => picture(guidePage(g)) === 'https://dropinbuilds.com/og/site.png').map((g) => g.slug), ['pistol-weapon-light-compatibility']);
+});
+
+test("a guide's breadcrumb leads to its platform's page; a guide across builders keeps a plain label", () => {
+  const crumbs = (slug: string) => guidePage(guideBySlug(slug)).match(/<nav class="crumbs" aria-label="Breadcrumb">(.*?)<\/nav>/)?.[1];
+  const lead = '<a href="/">Home</a> › <a href="/faq/">FAQ</a> › ';
+  assert.equal(crumbs('ar-15-barrel-compatibility'), `${lead}<a href="/build/ar-15/">AR-15</a>`);
+  // A model's guide leads to that model's page.
+  assert.equal(crumbs('glock-19-slide-compatibility'), `${lead}<a href="/build/glock-19/">Glock 19</a>`);
+  // A guide with a wider label of its own leads to the whole builder's page.
+  assert.equal(crumbs('glock-magazine-compatibility'), `${lead}<a href="/build/glock-17-19-19x-26-34-45-47/">Double-Stack 9mm Glocks</a>`);
+  assert.equal(crumbs('glock-20-red-dot-mos'), `${lead}<a href="/build/glock-20-21/">Glock 20 and 21</a>`);
+  assert.equal(crumbs('pistol-weapon-light-compatibility'), `${lead}<span>Pistol Lights</span>`);
+  // Every breadcrumb link is a page the build writes, and only the guide across builders has none.
+  const pages = new Set(PAGE_VIEWS.map((v) => `/build/${platformSlug(v)}/`));
+  const unlinked: string[] = [];
+  for (const g of GUIDES) {
+    const href = crumbs(g.slug)!.slice(lead.length).match(/^<a href="([^"]*)">/)?.[1];
+    if (href === undefined) unlinked.push(g.slug);
+    else assert.ok(pages.has(href), `${g.slug}: ${href}`);
+  }
+  assert.deepEqual(unlinked, ['pistol-weapon-light-compatibility']);
+});
+
+test('every page links the PNG tab icon, the home-screen icon and the manifest, and the files are what the links say', () => {
+  const links = (at: string) => [
+    `<link rel="icon" type="image/png" sizes="32x32" href="${at}favicon-32.png" />`,
+    `<link rel="icon" type="image/svg+xml" href="${at}favicon.svg" />`,
+    `<link rel="apple-touch-icon" href="${at}apple-touch-icon.png" />`,
+    `<link rel="manifest" href="${at}site.webmanifest" />`,
+  ];
+  const home = readFileSync('index.html', 'utf8');
+  // The SVG stays listed after the PNG, so a browser that can draw it still picks it.
+  for (const tag of links('./')) assert.equal(home.split(tag).length, 2, `index.html: ${tag}`);
+  assert.ok(home.indexOf(links('./')[0]) < home.indexOf(links('./')[1]));
+  const pages = [privacyPage(), termsPage(), indexPage(BUILT), feedbackPage(), notFoundPage(), allPlatformsPage(), ...GUIDES.map((g) => guidePage(g)), ...PAGE_VIEWS.map((v) => platformPage(v))];
+  for (const html of pages) {
+    const where = html.match(/<title>(.*?)<\/title>/)?.[1];
+    for (const tag of links('/')) assert.equal(html.split(tag).length, 2, `${where}: ${tag}`);
+    assert.ok(html.indexOf(links('/')[0]) < html.indexOf(links('/')[1]), where);
+  }
+  // The PNG files: real PNGs of the sizes named.
+  const size = (file: string) => {
+    const png = readFileSync(`public/${file}`);
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${file}: PNG signature`);
+    assert.equal(png.subarray(12, 16).toString('latin1'), 'IHDR', file);
+    return `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`;
+  };
+  assert.equal(size('favicon-32.png'), '32x32');
+  assert.equal(size('apple-touch-icon.png'), '180x180');
+  // The manifest: the site's name and colours, its own icons, and an ordinary browser tab (nothing about moving around changes).
+  const manifest = JSON.parse(readFileSync('public/site.webmanifest', 'utf8')) as { name: string; short_name: string; start_url: string; display: string; theme_color: string; background_color: string; icons: { src: string; type: string; sizes: string }[] };
+  assert.equal(manifest.name, 'Drop-In Builds');
+  assert.equal(manifest.short_name, 'Drop-In Builds');
+  assert.equal(manifest.start_url, '/');
+  assert.equal(manifest.display, 'browser');
+  assert.equal(manifest.theme_color, home.match(/<meta name="theme-color" content="([^"]*)" \/>/)?.[1]);
+  assert.equal(manifest.background_color, readFileSync('src/styles.css', 'utf8').match(/--bg: (#[0-9a-f]{6});/)?.[1]);
+  assert.deepEqual(manifest.icons.map((i) => i.src), ['/favicon.svg', '/favicon-32.png', '/apple-touch-icon.png']);
+  for (const icon of manifest.icons) {
+    const file = icon.src.slice(1);
+    if (icon.type === 'image/png') assert.equal(size(file), icon.sizes, file);
+    else assert.ok(readFileSync(`public/${file}`, 'utf8').startsWith('<svg '), file);
+  }
+});
+
 /** The old L15 claim and its parts: "Some retailer links may earn us a small commission at no extra cost to you." */
 const OLD_COMMISSION_CLAIM = /may earn us|small commission|earn us a\b|at no extra cost to you|never changes which parts we show/i;
 
 test('no page or footer claims retailer commissions', () => {
   for (const f of ['src/App.tsx', 'src/guides/render.ts']) assert.doesNotMatch(readFileSync(f, 'utf8'), OLD_COMMISSION_CLAIM, f);
-  const pages = [indexPage(BUILT), guidePage(GUIDES[0], BUILT), platformPage(PAGE_VIEWS[0])];
+  const pages = [indexPage(BUILT), guidePage(GUIDES[0]), platformPage(PAGE_VIEWS[0])];
   for (const html of pages) assert.doesNotMatch(html, OLD_COMMISSION_CLAIM);
 });
 
@@ -2163,13 +2300,13 @@ test('a Glock page shows none, and only the AR-15 and AR-9 pages list a short ba
 test('the AR FAQ guides that list short barrels show the Legal notice; no other guide does', () => {
   const withNotice = ['ar-15-barrel-compatibility', 'ar-15-handguard-length-chart', 'ar-9-buffer-and-muzzle-device', 'ar-9-handguard-length-chart', 'ar-9-pistol-vs-sbr'];
   for (const slug of withNotice) {
-    const html = guidePage(GUIDES.find((g) => g.slug === slug)!, BUILT);
+    const html = guidePage(GUIDES.find((g) => g.slug === slug)!);
     assert.ok(html.includes(PAGE_LEGAL_NOTICE([SBR_TEXT])), slug);
     assert.ok(html.indexOf('class="lede"') < html.indexOf('class="legal-notice"') && html.indexOf('class="legal-notice"') < html.indexOf('class="answers"'), `${slug} placement`);
   }
-  assert.deepEqual(GUIDES.filter((g) => hasPageNotice(guidePage(g, BUILT))).map((g) => g.slug).sort(), withNotice);
+  assert.deepEqual(GUIDES.filter((g) => hasPageNotice(guidePage(g))).map((g) => g.slug).sort(), withNotice);
   // Glock guides chart barrels too, but a pistol has no stock, so they carry none.
-  assert.ok(!hasPageNotice(guidePage(GUIDES.find((g) => g.slug === 'glock-19-threaded-barrels')!, BUILT)));
+  assert.ok(!hasPageNotice(guidePage(GUIDES.find((g) => g.slug === 'glock-19-threaded-barrels')!)));
 });
 /* ------------------------------------------------------------------ Privacy Policy and Terms of Use */
 
@@ -2333,14 +2470,14 @@ test('the sitemap lists every page once, in order, with an address and no date',
 });
 
 test('the only commission wording anywhere is "we earn no commission"', () => {
-  const pages = [privacyPage(), termsPage(), indexPage(BUILT), feedbackPage(), notFoundPage(), ...GUIDES.map((g) => guidePage(g, BUILT)), ...PAGE_VIEWS.map((v) => platformPage(v))];
+  const pages = [privacyPage(), termsPage(), indexPage(BUILT), feedbackPage(), notFoundPage(), ...GUIDES.map((g) => guidePage(g)), ...PAGE_VIEWS.map((v) => platformPage(v))];
   for (const html of pages) for (const m of html.matchAll(/commission/gi)) assert.equal(html.slice(m.index! - 11, m.index), 'we earn no ', html.slice(m.index! - 40, m.index! + 20));
   assert.doesNotMatch(readFileSync('src/App.tsx', 'utf8'), /commission/i);
 });
 const FOOT_LINKS = ['<a class="foot-link" href="/privacy/">Privacy Policy</a>', '<a class="foot-link" href="/terms/">Terms of Use</a>'];
 
 test('every static page footer and the app footer link the Privacy Policy and the Terms of Use', () => {
-  const pages = [privacyPage(), termsPage(), indexPage(BUILT), feedbackPage(), notFoundPage(), ...GUIDES.map((g) => guidePage(g, BUILT)), ...PAGE_VIEWS.map((v) => platformPage(v))];
+  const pages = [privacyPage(), termsPage(), indexPage(BUILT), feedbackPage(), notFoundPage(), ...GUIDES.map((g) => guidePage(g)), ...PAGE_VIEWS.map((v) => platformPage(v))];
   for (const html of pages) {
     const footer = html.slice(html.indexOf('<footer class="site-footer">'), html.indexOf('</footer>'));
     for (const link of FOOT_LINKS) assert.ok(footer.includes(link), link);
@@ -2954,7 +3091,7 @@ test('every platform page marks estimates exactly where it has them, and keeps t
 
 test('guide pages say estimates are marked, on the lowest price we list', () => {
   const g = GUIDES.find((x) => x.picks.length)!;
-  assert.match(guidePage(g, BUILT), /with the lowest price we list[^<]*\. Estimates are marked\.<\/p>/);
+  assert.match(guidePage(g), /with the lowest price we list[^<]*\. Estimates are marked\.<\/p>/);
 });
 
 test('the price index lists its estimates beside the parts, whose entries stay two items', () => {
@@ -2994,7 +3131,7 @@ test('the FAQ, footers and page text keep the approved estimate wording', () => 
   // The FAQ's structured data carries the raw answers, so the exact text is checked there.
   assert.ok(faq.includes(FAQ_PRICES), 'prices answer');
   assert.ok(faq.includes(FAQ_RETAILERS), 'retailers answer');
-  for (const page of [faq, platformPage(PAGE_VIEWS[0]), guidePage(GUIDES[0], BUILT)]) assert.ok(page.includes(FOOTER_PRICES), 'footer');
+  for (const page of [faq, platformPage(PAGE_VIEWS[0]), guidePage(GUIDES[0])]) assert.ok(page.includes(FOOTER_PRICES), 'footer');
   assert.ok(readFileSync('src/App.tsx', 'utf8').includes(APP_PRICES), 'app footer');
   const saved = strip(renderToStaticMarkup(createElement(SavedPage, { saved: [], alerts: null, onOpen: noop, onRename: noop, onDuplicate: noop, onDelete: noop, onCopyLink: noop, onCompare: noop, onCompareAll: noop, onStart: noop, onBrowse: noop })));
   assert.ok(saved.includes(SAVED_LEDE), 'saved page');
@@ -3870,6 +4007,125 @@ test('after one missed night the header stays fresh until the last read is 48 ho
   // A row read at that moment says the same at each of those times.
   assert.equal(offerAgeLabel(read, Date.parse('2026-11-20T00:00:00.000Z')), 'Live');
   assert.equal(offerAgeLabel(read, Date.parse('2026-11-20T16:08:00.000Z')), 'Checked');
+});
+
+/* ------------------------------------------------------------------ header links, focus after a page change, pressed buttons, builder guide links */
+
+/** The app as first drawn at an address (the hash picks the page). */
+const appAt = (hash: string) => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { value: { pathname: '/', search: '', hash }, configurable: true, writable: true });
+  try {
+    return strip(renderToStaticMarkup(createElement(App)));
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'location', had);
+    else delete (globalThis as { location?: unknown }).location;
+  }
+};
+
+test('the header items are links with their own addresses, looking and marked as before', () => {
+  // Without the My Builds count badges, which follow whatever an earlier test left saved.
+  const nav = (hash: string) => appAt(hash).match(/<nav class="site-nav" aria-label="Main">.*?<\/nav>/)?.[0].replace(/<span class="count[^"]*"[^>]*>[^<]*<\/span>/g, '');
+  assert.equal(nav(''), '<nav class="site-nav" aria-label="Main"><a class="nav-link active" href="./" aria-current="page">Home</a><a class="nav-link" href="#build">Build</a><a class="nav-link" href="#saved">My Builds</a><a class="nav-link" href="#community">Community</a><a class="nav-link" href="./faq/">FAQ</a></nav>');
+  assert.equal(nav('#saved'), '<nav class="site-nav" aria-label="Main"><a class="nav-link" href="./">Home</a><a class="nav-link" href="#build">Build</a><a class="nav-link active" href="#saved" aria-current="page">My Builds</a><a class="nav-link" href="#community">Community</a><a class="nav-link" href="./faq/">FAQ</a></nav>');
+  assert.ok(nav('#build')!.includes('<a class="nav-link active" href="#build" aria-current="page">Build</a>'));
+  assert.ok(nav('#community')!.includes('<a class="nav-link active" href="#community" aria-current="page">Community</a>'));
+  // Each address is one the app opens on that page (the same hashes the address bar shows after a click).
+  const app = readFileSync('src/App.tsx', 'utf8');
+  for (const page of ['build', 'saved', 'community']) assert.ok(app.includes(`<NavLink active={route === '${page}'} href="#${page}" onClick={() => go('${page}')}>`), page);
+  assert.ok(app.includes(`<NavLink active={route === 'home'} href="./" onClick={() => go('home')}>`));
+  assert.doesNotMatch(app, /<button className=\{'nav-link'/);
+});
+
+test('a plain click on a header link changes the page in place; a click that asks for a new tab or window is left to the browser', () => {
+  const click = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
+  assert.equal(plainClick(click), true);
+  assert.equal(plainClick({ ...click, ctrlKey: true }), false);
+  assert.equal(plainClick({ ...click, metaKey: true }), false);
+  assert.equal(plainClick({ ...click, shiftKey: true }), false);
+  assert.equal(plainClick({ ...click, altKey: true }), false);
+  assert.equal(plainClick({ ...click, button: 1 }), false);
+  // The link stops the browser's own move only for a plain click.
+  assert.ok(readFileSync('src/App.tsx', 'utf8').includes('onClick={(e) => { if (plainClick(e)) { e.preventDefault(); onClick(); } }}'));
+});
+
+test("after a page change focus moves to the new page's heading, without scrolling and without making it a Tab stop", () => {
+  const calls: unknown[] = [];
+  const attrs: Record<string, string> = {};
+  const h1 = { setAttribute: (k: string, v: string) => { attrs[k] = v; }, focus: (o?: unknown) => { calls.push(o); } };
+  const asked: string[] = [];
+  focusHeading({ querySelector: (sel: string) => { asked.push(sel); return h1; } } as unknown as Pick<Document, 'querySelector'>);
+  // The heading inside the page area, not one in a drawer or the header.
+  assert.deepEqual(asked, ['.site-main h1']);
+  assert.deepEqual(attrs, { tabindex: '-1' });
+  assert.deepEqual(calls, [{ preventScroll: true }]);
+  // A page with no heading is left alone.
+  assert.doesNotThrow(() => focusHeading({ querySelector: () => null } as unknown as Pick<Document, 'querySelector'>));
+  // The app does it when the page changes, and not on the first draw. Every page has one heading to land on.
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(app.includes('  const drawnRoute = useRef(route);\n  useEffect(() => { if (drawnRoute.current !== route) { drawnRoute.current = route; focusHeading(); } }, [route]);\n'));
+  assert.ok(app.includes('<main className="site-main">'));
+  for (const hash of ['', '#build', '#saved', '#community', '#compare']) {
+    const main = appAt(hash).match(/<main class="site-main">(.*)<\/main>/s)?.[1] ?? '';
+    assert.equal(main.split('<h1').length, 2, `${hash || 'home'}: one h1`);
+  }
+  // The tab's title still follows the page.
+  assert.ok(app.includes("    document.title = page ? `${page} | Drop-In Builds` : HOME_TITLE;\n  }, [route, platformId]);\n"));
+});
+
+test('sort and source choices are plain pressed buttons, not radios or tabs without arrow keys', () => {
+  for (const f of ['src/Picker.tsx', 'src/Compare.tsx', 'src/CommunityPage.tsx']) assert.doesNotMatch(readFileSync(f, 'utf8'), /role="(radio|radiogroup|tab|tablist)"|aria-checked|aria-selected/, f);
+  const pressedIn = (html: string, label: string) => {
+    const group = html.match(new RegExp(`<div class="[a-z ]+" role="group" aria-label="${label}">(.*?)</div>`))?.[1];
+    assert.ok(group, label);
+    return [...group.matchAll(/<button aria-pressed="(true|false)" class="([a-z ]*)">([^<]*)<\/button>/g)].map((m) => `${m[3]}:${m[1]}:${m[2]}`);
+  };
+  const chooser = strip(renderToStaticMarkup(createElement(ComparePage, { items: [null, null], onSet: noop, saved: [], current: null, lastPlatform: 'ar15', onOpen: noop })));
+  const sources = pressedIn(chooser, 'Where the build comes from');
+  assert.ok(sources.length >= 3, 'source buttons');
+  // One is pressed, and it is the one drawn as on.
+  assert.equal(sources.filter((s) => s.includes(':true:')).length, 1);
+  for (const s of sources) assert.equal(s.endsWith(':true:chip on'), s.includes(':true:'), s);
+  for (const s of sources) assert.ok(s.endsWith(':chip on') || s.endsWith(':chip'), s);
+  const community = strip(renderToStaticMarkup(createElement(CommunityPageView, { onOpen: noop, onOpenStarter: noop, onSave: noop, onCopyLink: noop, onCompare: noop, onStart: noop, onToast: noop })));
+  const sorts = pressedIn(community, 'Sort by');
+  assert.ok(sorts.length >= 2, 'sort buttons');
+  assert.equal(sorts.filter((s) => s.endsWith(':true:on')).length, 1);
+  assert.equal(sorts.filter((s) => s.endsWith(':false:')).length, sorts.length - 1);
+  // The picker opens in a drawer the tests can't draw: its two groups, as written.
+  const picker = readFileSync('src/Picker.tsx', 'utf8');
+  assert.ok(picker.includes('<div className="segctl" role="group" aria-label="Show parts for">'));
+  assert.ok(picker.includes("<button aria-pressed={!allModels} className={allModels ? '' : 'on'}"));
+  assert.ok(picker.includes("<button aria-pressed={allModels} className={allModels ? 'on' : ''}"));
+  assert.ok(picker.includes('<div className="segctl" role="group" aria-label="Sort by">'));
+  assert.ok(picker.includes("<button key={k} aria-pressed={sort === k} className={sort === k ? 'on' : ''}"));
+});
+
+test("the builder summary ends with up to four of the open platform's fit guides, under the home page's own heading", () => {
+  // The words are the home page's, used again.
+  assert.equal(FAQ_HEADING, 'Common Questions');
+  assert.equal(FAQ_ALL, 'See All Questions');
+  const home = strip(renderToStaticMarkup(createElement(HomePage, { onPick: noop, onStart: noop, onBrowse: noop })));
+  assert.ok(home.includes(`<h2 class="home-h2">Common Questions</h2><ul class="faq-links">${FAQ_PICKS.map((g) => `<li><a href="./faq/${g.slug}/">${htmlEsc(g.h1)}</a></li>`).join('')}</ul><a class="link" href="./faq/">See All Questions</a>`));
+  // The builder's copy of the guide list is the guides, one for one and in order.
+  assert.deepEqual(GUIDE_LINKS, GUIDES.map((g) => ({ slug: g.slug, h1: g.h1, platform: g.platform })));
+  for (const p of PLATFORMS) {
+    const guides = GUIDES.filter((g) => builderIdOf(g.platform) === p.id).slice(0, 4);
+    assert.ok(guides.length > 0, `${p.id}: has a guide`);
+    const card = `<section class="card"><h2 class="card-title">Common Questions</h2><ul class="faq-links">${guides.map((g) => `<li><a href="./faq/${g.slug}/">${htmlEsc(g.h1)}</a></li>`).join('')}</ul><a class="link" href="./faq/">See All Questions</a></section>`;
+    const html = strip(summaryHtml(p, baseSelection(p)));
+    assert.ok(html.endsWith(`${card}</aside>`), `${p.id}: the card closes the summary`);
+    assert.equal(html.split('Common Questions').length, 2, `${p.id}: once`);
+    // An empty build shows it too.
+    assert.ok(strip(summaryHtml(p, {})).endsWith(`${card}</aside>`), `${p.id}: empty build`);
+  }
+  // The double-stack 9mm Glock builder has more than four guides and shows its first four.
+  assert.ok(GUIDES.filter((g) => builderIdOf(g.platform) === 'glock9').length > 4);
+  assert.deepEqual(guideLinksFor('glock9', builderIdOf).map((g) => g.slug), ['glock-19-slide-compatibility', 'glock-red-dot-footprints', 'glock-19-threaded-barrels', 'glock-magazine-compatibility']);
+  assert.deepEqual(guideLinksFor('ar10', builderIdOf).map((g) => g.slug), ['ar-10-dpms-vs-armalite']);
+  // A builder with no guide gets no card at all.
+  assert.deepEqual(guideLinksFor('no-such-builder', builderIdOf), []);
+  assert.equal(renderToStaticMarkup(createElement(GuideLinks, { platformId: 'no-such-builder' })), '');
 });
 
 test('the header as drawn: fresh when read, stale three days on, and in step with a row read at the same moment', (t) => {

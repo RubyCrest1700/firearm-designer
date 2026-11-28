@@ -287,9 +287,9 @@ function Chooser({ label, saved, current, other, lastPlatform, skipCurrent, onPi
     <div className="cmp-chooser card">
       <p className="kicker">Build {label}</p>
       <h2>Choose a Build</h2>
-      <div className="filters" role="tablist" aria-label="Where the build comes from">
+      <div className="filters" role="group" aria-label="Where the build comes from">
         {sources.map(([k, name]) => (
-          <button key={k} role="tab" aria-selected={src === k} className={'chip' + (src === k ? ' on' : '')} onClick={() => setSrc(k)}>{name}</button>
+          <button key={k} aria-pressed={src === k} className={'chip' + (src === k ? ' on' : '')} onClick={() => setSrc(k)}>{name}</button>
         ))}
       </div>
       {src === 'saved' && (

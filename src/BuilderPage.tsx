@@ -12,6 +12,7 @@ import { buildWeight, formatWeight } from './weight';
 import { MOVABLE, SIDE_LABEL, mountsFor, railLength, type Resolved } from './data/addons';
 import { withArticle } from './text';
 import type { Build, Issue, Part, Platform, Side, Slot, Tier } from './types';
+import { GuideLinks } from './GuideLinks';
 import { OwnedFinder } from './OwnedFinder';
 import { Picker } from './Picker';
 import { ChangeChip, FitTag, LegalNotice, PlatformMenu, SUMMARY_LEGAL_ID, issueClass, issueLabel, legalOnly } from './ui';
@@ -468,6 +469,8 @@ export function Summary({ platform, build, issues, aware, states, status, total,
           </tbody>
         </table>
       </section>}
+
+      <GuideLinks platformId={platform.id} />
     </aside>
   );
 }

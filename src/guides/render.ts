@@ -257,7 +257,10 @@ function layout(o: { title: string; description: string; path: string; body: str
 <title>${esc(o.title)}</title>${o.notFound ? '\n<meta name="robots" content="noindex" />' : ''}
 <meta name="description" content="${esc(o.description)}" />
 <link rel="canonical" href="${SITE}${o.path}" />
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+<link rel="manifest" href="/site.webmanifest" />
 <meta name="theme-color" content="#0e2a47" />
 <meta property="og:site_name" content="Drop-In Builds" />
 <meta property="og:type" content="article" />
@@ -286,11 +289,34 @@ ${o.jsonLd.map((j) => `<script type="application/ld+json">${JSON.stringify(j).re
 `;
 }
 
-export function guidePage(g: Guide, builtAt: string) {
+/**
+ * The one builder a guide is about, or nothing when its charts reach into more than one (a light guide that covers
+ * Glock and Sig pistols).
+ */
+function guideBuilder(g: Guide) {
+  const ids = new Set([g.platform, ...g.charts.flatMap((c) => ('slot' in c ? c.models.map((m) => m.platform) : []))].map((id) => platformOf(id).id));
+  return ids.size === 1 ? platformOf(g.platform) : undefined;
+}
+
+/**
+ * The platform page a guide's breadcrumb leads to: its own model's page, or the whole builder's page when the guide
+ * has a wider breadcrumb label of its own. Nothing for a guide that covers more than one builder.
+ */
+function guideHome(g: Guide) {
+  const platform = guideBuilder(g);
+  if (!platform) return undefined;
+  return g.crumb ? PAGE_VIEWS.find((p) => p.pageId === platform.id) : platform;
+}
+
+export function guidePage(g: Guide) {
   const platform = platformOf(g.platform);
   const path = `/faq/${g.slug}/`;
+  const home = guideHome(g);
+  const crumb = esc(g.crumb ?? platform.name);
+  // The link-preview picture: the builder's own card, as on its platform page, or the site's card.
+  const image = guideBuilder(g) ? `/og/${platform.id}.png` : '/og/site.png';
   const body = `
-  <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> › <a href="/faq/">FAQ</a> › <span>${esc(g.crumb ?? platform.name)}</span></nav>
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> › <a href="/faq/">FAQ</a> › ${home ? `<a href="/build/${platformSlug(home)}/">${crumb}</a>` : `<span>${crumb}</span>`}</nav>
   <article>
     <h1>${esc(g.h1)}</h1>
     <p class="lede">${esc(g.lede)}</p>${legalNoticeHtml(raisesShortBarrelNotice(platform, guideBarrels(platform, g)))}
@@ -313,7 +339,7 @@ export function guidePage(g: Guide, builtAt: string) {
     <section class="sources">
       ${g.sources.length ? `<h2>Sources</h2>
       <ul>${g.sources.map((s) => `<li><a href="${esc(s.url)}" rel="noopener" target="_blank">${esc(s.label)}</a></li>`).join('')}</ul>` : ''}
-      <p class="muted">Updated ${shortDate(builtAt)}.</p>
+      <p class="muted">Updated ${shortDate(g.updated)}.</p>
     </section>
     ${relatedHtml(g)}
   </article>`;
@@ -322,8 +348,9 @@ export function guidePage(g: Guide, builtAt: string) {
     description: g.description,
     path,
     body,
+    image,
     jsonLd: [
-      { '@context': 'https://schema.org', '@type': 'Article', headline: g.title, description: g.description, dateModified: builtAt, mainEntityOfPage: SITE + path, publisher: { '@type': 'Organization', name: 'Drop-In Builds', url: SITE } },
+      { '@context': 'https://schema.org', '@type': 'Article', headline: g.title, description: g.description, image: SITE + image, dateModified: g.updated, mainEntityOfPage: SITE + path, publisher: { '@type': 'Organization', name: 'Drop-In Builds', url: SITE } },
       { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [
         { '@type': 'ListItem', position: 1, name: 'Home', item: SITE + '/' },
         { '@type': 'ListItem', position: 2, name: 'FAQ', item: SITE + '/faq/' },
