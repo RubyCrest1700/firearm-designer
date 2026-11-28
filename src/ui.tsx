@@ -6,6 +6,7 @@ import { Blueprint } from './drawings';
 import { buildStatus, statesFor } from './status';
 import { buildOf, estimatedOf, totalOf, unpricedOf } from './store';
 import { recentChange } from './data/history';
+import { createDrawerHistory } from './drawerHistory';
 import type { Issue, Part, Platform, Severity } from './types';
 
 export const FAMILIES = ['Rifle', 'Pistol'];
@@ -321,10 +322,35 @@ export function ChangeChip({ part, long }: { part: Part; long?: boolean }) {
 /** The event every drawer sends on the document as it opens. The app listens, to clear a link toast (toastAfterChange). */
 export const DRAWER_OPEN = 'drawer-open';
 
+/** The page's one keeper of drawer history entries (src/drawerHistory.ts), made when the first drawer opens. */
+let drawerHistory: ReturnType<typeof createDrawerHistory> | null = null;
+/** Gives an opening drawer its history entry, so the browser's Back button closes it; returns what to call as it goes. */
+function holdDrawer(onBack: () => void) {
+  drawerHistory ??= createDrawerHistory(window);
+  return drawerHistory(onBack);
+}
+
+/** Phones: the width at and below which the builder uses its phone layout (the same figure as in styles.css). */
+export const PHONE_QUERY = '(max-width: 599px)';
+/** Whether the screen matches a media query, kept up to date. False until the page has drawn once, and where there is no screen. */
+export function useMedia(query: string) {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const m = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query) : null;
+    if (!m) return;
+    const read = () => setOn(m.matches);
+    read();
+    m.addEventListener('change', read);
+    return () => m.removeEventListener('change', read);
+  }, [query]);
+  return on;
+}
+
 /**
  * Shared by the side drawers. Focus starts inside the drawer and the page behind it is inert, so Tab stays
  * in the drawer. Escape closes it, and focus goes back to the button that opened it. Drawers render into
- * <body> (a portal) so they sit outside the inert #root.
+ * <body> (a portal) so they sit outside the inert #root. The browser's Back button closes the drawer too,
+ * instead of leaving the page (holdDrawer).
  */
 export function useDrawer(onClose: () => void, focusRef: RefObject<HTMLElement>) {
   const closeFn = useRef(onClose);
@@ -335,6 +361,7 @@ export function useDrawer(onClose: () => void, focusRef: RefObject<HTMLElement>)
     page?.setAttribute('inert', '');
     document.dispatchEvent(new Event(DRAWER_OPEN));
     focusRef.current?.focus();
+    const release = holdDrawer(() => closeFn.current());
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeFn.current(); };
     document.addEventListener('keydown', onKey);
     const prev = document.body.style.overflow;
@@ -343,6 +370,7 @@ export function useDrawer(onClose: () => void, focusRef: RefObject<HTMLElement>)
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
       page?.removeAttribute('inert');
+      release();
       if (opener?.isConnected) opener.focus();
     };
   }, []);

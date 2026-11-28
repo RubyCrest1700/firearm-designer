@@ -1,6 +1,7 @@
 import type { RegionState } from './Blueprint';
 import { issuesFor, worst } from './engine';
-import type { Build, Issue, Placement, Platform } from './types';
+import { withArticle } from './text';
+import type { Build, Issue, Placement, Platform, Slot } from './types';
 
 /* Fit state of each slot and of the whole build, shared by the builder, build cards and the Compare page. */
 
@@ -29,3 +30,16 @@ export function buildStatus(platform: Platform, build: Build, issues: Issue[], o
   if (checks) return { cls: 'warn', text: `Complete · ${checks} check${checks > 1 ? 's' : ''} to review`, complete: true };
   return { cls: 'ok', text: 'Complete and compatible', complete: true };
 }
+
+/**
+ * The first required slot, in build order, that is still empty, or null when none is. A slot filled with the
+ * builder's own unlisted part (`other`) counts as filled, as it does in buildStatus.
+ */
+export function nextRequired(platform: Platform, build: Build, other?: Set<string>): Slot | null {
+  return platform.slots.find((s) => s.required && !build[s.id] && !other?.has(s.id)) ?? null;
+}
+
+/** Owner-approved wording (2026-11-27). */
+export const NEXT_PART_LEAD = 'Next: choose';
+/** The button that opens the next required part's picker: "Next: choose a barrel", "Next: choose an optic plate". */
+export const nextPartLabel = (slot: Slot) => `${NEXT_PART_LEAD} ${withArticle(slot.name)}`;
