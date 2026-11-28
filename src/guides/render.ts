@@ -413,7 +413,12 @@ const answerHtml = (f: (typeof FAQ_ITEMS)[number]) => {
   return `${html.slice(0, at)}<a href="${esc(f.link.href)}">${t}</a>${html.slice(at + t.length)}`;
 };
 
-export function indexPage(builtAt: string) {
+/**
+ * The FAQ index carries no date of its own: its "Updated" day is the newest of the guides' own days, so it moves
+ * when a guide's text does and not with every build.
+ */
+export function indexPage() {
+  const updated = GUIDES.map((g) => g.updated).sort().pop()!;
   const makers = [...new Set(GUIDES.map((g) => platformOf(g.platform).maker))];
   const body = `
   <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> › <span>FAQ</span></nav>
@@ -434,7 +439,7 @@ export function indexPage(builtAt: string) {
     </ul>
   </section>`).join('')}
   <p><a class="cta" href="/#build">Open the Builder</a></p>
-  <p class="muted">Every fit chart is checked part against part with the same rules the builder uses. Updated ${shortDate(builtAt)}.</p>`;
+  <p class="muted">Every fit chart is checked part against part with the same rules the builder uses. Updated ${shortDate(updated)}.</p>`;
   return layout({
     title: pageTitle('FAQ: Glock, Sig, M&P, Hellcat and AR-15 Parts Compatibility'),
     description: 'How Drop-In Builds works, plus fit charts for Glock, Sig, S&W M&P 2.0, Springfield Hellcat and AR-15 parts: slides, frames, barrels, optics and more.',

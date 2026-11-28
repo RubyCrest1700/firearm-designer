@@ -41,8 +41,9 @@ export interface Guide {
   slug: string;
   /**
    * The day this guide's own text last changed (YYYY-MM-DD, UTC). The page shows it as its "Updated" date and search
-   * engines read it, so set it to the day of the change whenever the guide's words, charts or sources change.
-   * Prices and fit charts refresh with every build and don't count.
+   * engines read it, so set it to the day of the change whenever the guide's words, its sources or which charts it
+   * shows change. The rows the catalog fills into those charts, and the prices, refresh with every build and don't
+   * count. A test pins a hash of each guide's text beside its date (GUIDE_TEXT in scripts/unit.test.ts).
    */
   updated: string;
   /** <title> and the search result headline. */

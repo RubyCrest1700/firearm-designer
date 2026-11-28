@@ -3,6 +3,7 @@
 import { mock, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { awarenessFor } from '../src/awareness';
@@ -1999,7 +2000,6 @@ test('the price index leaves out parts with no price', () => {
 
 /** The owner-approved short notice (2026-10-26), byte for byte. */
 const SHORT_NOTICE_TEXT = 'May be regulated under the NFA. Not legal advice: check federal, state and local law.';
-const BUILT = '2026-10-26T00:00:00Z';
 const htmlEsc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 /** The static pages' Legal notice, with the builder's own label, carrying these messages. */
 const PAGE_LEGAL_NOTICE = (messages: string[]) =>
@@ -2045,7 +2045,7 @@ test('guide, FAQ and footer text state no flat legal conclusions', () => {
     const text = readFileSync(f, 'utf8');
     for (const re of FLAT) assert.doesNotMatch(text, re, `${f}: ${re}`);
   }
-  const pages = [indexPage(BUILT), ...GUIDES.map((g) => guidePage(g)), ...PAGE_VIEWS.map((v) => platformPage(v))];
+  const pages = [indexPage(), ...GUIDES.map((g) => guidePage(g)), ...PAGE_VIEWS.map((v) => platformPage(v))];
   for (const html of pages) for (const re of FLAT) assert.doesNotMatch(html, re);
   // The approved replacement wording.
   const g = GUIDES.find((x) => x.slug === 'ar-9-pistol-vs-sbr')!;
@@ -2178,6 +2178,88 @@ test('a guide page shows its own date, to readers and to search engines, not the
   assert.doesNotMatch(script, /guidePage\(g,/);
 });
 
+test("the FAQ index's Updated date is the newest of the guides' own dates, not the day the site was built", (t) => {
+  const newest = GUIDES.map((g) => g.updated).sort().pop()!;
+  assert.equal(newest, '2026-11-11');
+  // Drawn on a day years later, as a nightly build would be.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2031-05-06T08:17:00Z') });
+  const first = indexPage();
+  // The sentence as it was, with the newest guide's day.
+  assert.ok(first.includes(`<p class="muted">Every fit chart is checked part against part with the same rules the builder uses. Updated ${guideDay(newest)}.</p>`));
+  assert.ok(first.includes('with the same rules the builder uses. Updated Nov 11, 2026.</p>'));
+  assert.equal(first.split('Updated ').length, 2, 'one Updated date');
+  assert.doesNotMatch(first, /May 6, 2031|2031-05-06|Invalid Date/);
+  // Drawn again a night later it is the same page.
+  t.mock.timers.setTime(Date.parse('2031-05-07T08:17:00Z'));
+  assert.equal(indexPage(), first);
+  // The build script hands the index no date of its own, and reads no clock.
+  const script = readFileSync('scripts/build-guides.ts', 'utf8');
+  assert.ok(script.includes("write('dist/faq/index.html', indexPage());"));
+  assert.doesNotMatch(script, /new Date|Date\.now|builtAt/);
+});
+
+/**
+ * Each guide's date and a short hash of its own text: its entry in src/guides/content.ts as written, without the
+ * `updated` line, with line endings as \n (so Windows and Linux agree). Editing a guide fails the test below until
+ * someone decides about its date and writes the new hash here.
+ */
+const GUIDE_TEXT: Record<string, [updated: string, hash: string]> = {
+  'glock-19-slide-compatibility': ['2026-10-07', 'cb1e65eee6df'],
+  'glock-red-dot-footprints': ['2026-10-08', 'd1780cd33f1f'],
+  'glock-19-threaded-barrels': ['2026-10-07', 'fe1e32ade83b'],
+  'glock-43x-48-slide-swap': ['2026-11-11', '7493644807be'],
+  'sig-p320-grip-module-compatibility': ['2026-10-04', 'd3af329589b3'],
+  'sig-p365-slide-grip-compatibility': ['2026-10-07', 'efe6864c7a3e'],
+  'glock-magazine-compatibility': ['2026-10-08', '2cbe601777c5'],
+  'glock-trigger-upgrade-compatibility': ['2026-10-07', 'df7a98bd5680'],
+  'pistol-weapon-light-compatibility': ['2026-10-08', '13e5df2c1ec1'],
+  'sig-p320-red-dot-compatibility': ['2026-10-10', '3850cc29e0b3'],
+  'ar-15-barrel-compatibility': ['2026-10-10', 'a544fdc0a8e6'],
+  'ar-15-handguard-length-chart': ['2026-10-24', '0e673784a66b'],
+  'ar-15-buffer-tube-stock-compatibility': ['2026-10-05', 'ccb3fb1cb7cf'],
+  'ar-10-dpms-vs-armalite': ['2026-10-05', 'b4efa2f9ba4f'],
+  'glock-20-vs-21-parts-compatibility': ['2026-11-11', 'e2d607ce48c2'],
+  'glock-20-red-dot-mos': ['2026-10-05', '9003fcbe746c'],
+  'mp-2-0-red-dot-optic-plates': ['2026-10-10', 'f12305a6634e'],
+  'mp-2-0-full-size-vs-compact-parts': ['2026-10-10', 'c7ad90e0860d'],
+  'hellcat-red-dot-compatibility': ['2026-10-10', '5e782b652e44'],
+  'hellcat-pro-slide-on-hellcat': ['2026-10-10', '385a75342a2e'],
+  'ar-9-glock-vs-colt-magazines': ['2026-10-09', '02634663cff7'],
+  'ar-9-last-round-bolt-hold-open': ['2026-10-26', '7399f47919ef'],
+  'ar-9-buffer-and-muzzle-device': ['2026-10-26', '241eb3747950'],
+  'ar-9-pistol-vs-sbr': ['2026-10-26', '536c1bdc0b48'],
+  'ar-9-handguard-length-chart': ['2026-10-09', '7c137e931b33'],
+};
+const guideEntries = () => {
+  const file = readFileSync('src/guides/content.ts', 'utf8').replace(/\r\n/g, '\n');
+  const list = file.slice(file.indexOf('\nexport const GUIDES: Guide[] = [\n'));
+  return [...list.matchAll(/^  \{\n(.*?)^  \},\n/gms)].map((m) => {
+    const slug = m[1].match(/^    slug: '([^']+)',\n/)?.[1] ?? '';
+    const text = m[1].replace(/^    updated: '[^']*',\n/m, '');
+    return { slug, updated: m[1].match(/^    updated: '([^']*)',\n/m)?.[1] ?? '', lines: m[1].split('\n').length - text.split('\n').length, hash: createHash('sha256').update(text).digest('hex').slice(0, 12) };
+  });
+};
+
+test("a guide's text can't change without a decision about its date: each guide's text is pinned by a hash beside its date", () => {
+  const entries = guideEntries();
+  // Every guide in the file is read, in order, and each loses exactly its one `updated` line before hashing.
+  assert.deepEqual(entries.map((e) => e.slug), GUIDES.map((g) => g.slug));
+  assert.deepEqual(entries.map((e) => e.updated), GUIDES.map((g) => g.updated));
+  for (const e of entries) assert.equal(e.lines, 1, e.slug);
+  assert.deepEqual(Object.keys(GUIDE_TEXT), GUIDES.map((g) => g.slug));
+  for (const e of entries) {
+    const say = `${e.slug}: this guide's text changed: update its \`updated\` date (or confirm it stays) and this hash (now ['${e.updated}', '${e.hash}'])`;
+    assert.equal(e.hash, GUIDE_TEXT[e.slug][1], say);
+    assert.equal(e.updated, GUIDE_TEXT[e.slug][0], say);
+  }
+  // The hash follows the words and nothing else: a changed word moves it, a changed date or Windows line endings don't.
+  const hashOf = (text: string) => createHash('sha256').update(text.replace(/\r\n/g, '\n').replace(/^    updated: '[^']*',\n/m, '')).digest('hex').slice(0, 12);
+  const sample = "    slug: 'made-up',\n    updated: '2026-10-07',\n    lede: 'Some words.',\n";
+  assert.equal(hashOf(sample.replace('2026-10-07', '2026-12-01')), hashOf(sample));
+  assert.equal(hashOf(sample.replace(/\n/g, '\r\n')), hashOf(sample));
+  assert.notEqual(hashOf(sample.replace('Some words.', 'Some other words.')), hashOf(sample));
+});
+
 test("a guide's link preview shows its builder's card, as that builder's own page does; a guide across builders shows the site's card", () => {
   const builders = PLATFORMS.map((p) => p.id);
   const picture = (html: string) => html.match(/<meta property="og:image" content="([^"]*)" \/>/)?.[1];
@@ -2235,7 +2317,7 @@ test('every page links the PNG tab icon, the home-screen icon and the manifest, 
   // The SVG stays listed after the PNG, so a browser that can draw it still picks it.
   for (const tag of links('./')) assert.equal(home.split(tag).length, 2, `index.html: ${tag}`);
   assert.ok(home.indexOf(links('./')[0]) < home.indexOf(links('./')[1]));
-  const pages = [privacyPage(), termsPage(), indexPage(BUILT), feedbackPage(), notFoundPage(), allPlatformsPage(), ...GUIDES.map((g) => guidePage(g)), ...PAGE_VIEWS.map((v) => platformPage(v))];
+  const pages = [privacyPage(), termsPage(), indexPage(), feedbackPage(), notFoundPage(), allPlatformsPage(), ...GUIDES.map((g) => guidePage(g)), ...PAGE_VIEWS.map((v) => platformPage(v))];
   for (const html of pages) {
     const where = html.match(/<title>(.*?)<\/title>/)?.[1];
     for (const tag of links('/')) assert.equal(html.split(tag).length, 2, `${where}: ${tag}`);
@@ -2271,7 +2353,7 @@ const OLD_COMMISSION_CLAIM = /may earn us|small commission|earn us a\b|at no ext
 
 test('no page or footer claims retailer commissions', () => {
   for (const f of ['src/App.tsx', 'src/guides/render.ts']) assert.doesNotMatch(readFileSync(f, 'utf8'), OLD_COMMISSION_CLAIM, f);
-  const pages = [indexPage(BUILT), guidePage(GUIDES[0]), platformPage(PAGE_VIEWS[0])];
+  const pages = [indexPage(), guidePage(GUIDES[0]), platformPage(PAGE_VIEWS[0])];
   for (const html of pages) assert.doesNotMatch(html, OLD_COMMISSION_CLAIM);
 });
 
@@ -2470,14 +2552,14 @@ test('the sitemap lists every page once, in order, with an address and no date',
 });
 
 test('the only commission wording anywhere is "we earn no commission"', () => {
-  const pages = [privacyPage(), termsPage(), indexPage(BUILT), feedbackPage(), notFoundPage(), ...GUIDES.map((g) => guidePage(g)), ...PAGE_VIEWS.map((v) => platformPage(v))];
+  const pages = [privacyPage(), termsPage(), indexPage(), feedbackPage(), notFoundPage(), ...GUIDES.map((g) => guidePage(g)), ...PAGE_VIEWS.map((v) => platformPage(v))];
   for (const html of pages) for (const m of html.matchAll(/commission/gi)) assert.equal(html.slice(m.index! - 11, m.index), 'we earn no ', html.slice(m.index! - 40, m.index! + 20));
   assert.doesNotMatch(readFileSync('src/App.tsx', 'utf8'), /commission/i);
 });
 const FOOT_LINKS = ['<a class="foot-link" href="/privacy/">Privacy Policy</a>', '<a class="foot-link" href="/terms/">Terms of Use</a>'];
 
 test('every static page footer and the app footer link the Privacy Policy and the Terms of Use', () => {
-  const pages = [privacyPage(), termsPage(), indexPage(BUILT), feedbackPage(), notFoundPage(), ...GUIDES.map((g) => guidePage(g)), ...PAGE_VIEWS.map((v) => platformPage(v))];
+  const pages = [privacyPage(), termsPage(), indexPage(), feedbackPage(), notFoundPage(), ...GUIDES.map((g) => guidePage(g)), ...PAGE_VIEWS.map((v) => platformPage(v))];
   for (const html of pages) {
     const footer = html.slice(html.indexOf('<footer class="site-footer">'), html.indexOf('</footer>'));
     for (const link of FOOT_LINKS) assert.ok(footer.includes(link), link);
@@ -2494,7 +2576,7 @@ test('the alerts signup panel, the feedback form and the FAQ email answer link t
   const fb = feedbackPage();
   const form = fb.slice(fb.indexOf('<form id="feedback"'), fb.indexOf('</form>'));
   assert.ok(form.includes('Please don&#39;t include personal details you wouldn&#39;t want stored. See our <a href="/privacy/">Privacy Policy</a>.') || form.includes("Please don't include personal details you wouldn't want stored. See our <a href=\"/privacy/\">Privacy Policy</a>."), 'feedback form');
-  const faq = indexPage(BUILT);
+  const faq = indexPage();
   const answer = "We only use it to send the price alerts you asked for. We don't sell it. Our email provider (Resend) and host (Cloudflare) process it to deliver the emails. Unsubscribing deletes it from our database; the providers may keep delivery logs for a limited time. See our Privacy Policy.";
   assert.ok(faq.includes(`<p>${htmlEsc(answer).replace('Privacy Policy.', '<a href="/privacy/">Privacy Policy</a>.')}</p>`), 'FAQ answer links the policy');
   // The FAQPage structured data carries the same answer as plain text.
@@ -2506,7 +2588,7 @@ test('the alerts signup panel, the feedback form and the FAQ email answer link t
 const MONEY_ANSWER = 'No. There are no affiliate links, and we earn no commission from retailers. Retailer links carry a tag so the store can see the visit came from Drop-In Builds.';
 
 test('the FAQ answers "Do you make money from the links?" with the approved wording, on the page and in its structured data', () => {
-  const faq = indexPage(BUILT);
+  const faq = indexPage();
   assert.ok(faq.includes(`<details><summary>Do you make money from the links?</summary><p>${htmlEsc(MONEY_ANSWER)}</p></details>`), 'on the page');
   const ld = [...faq.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
   const qa = ld.find((j) => j['@type'] === 'FAQPage').mainEntity.filter((e: { name: string }) => e.name === 'Do you make money from the links?');
@@ -2517,7 +2599,7 @@ test('the FAQ answers "Do you make money from the links?" with the approved word
 });
 
 test('the FAQ states the owner-approved drawings wording and credits the CC BY photo with its licence and changes', () => {
-  const faq = indexPage(BUILT);
+  const faq = indexPage();
   assert.ok(faq.includes(htmlEsc("Drawings are simplified illustrations for planning. They aren't exact or to scale.")));
   for (const s of ['Tony Webster and LeoPavouk', 'CC BY 2.0', 'creativecommons.org/licenses/by/2.0', 'Changes: redrawn as a simplified line drawing', 'https://commons.wikimedia.org/wiki/File:Glock_17_Gen_5_Gun_white_bg_crop.png']) assert.ok(faq.includes(s), s);
 });
@@ -3127,7 +3209,7 @@ const APP_PRICES = 'Prices marked Estimate are rough figures, not current store 
 const SAVED_LEDE = 'Builds are saved in this browser. We check prices every night at the stores we track, and each build shows what changed since you saved it. Use Copy Link to open one on another device or send it to someone.';
 
 test('the FAQ, footers and page text keep the approved estimate wording', () => {
-  const faq = indexPage(BUILT);
+  const faq = indexPage();
   // The FAQ's structured data carries the raw answers, so the exact text is checked there.
   assert.ok(faq.includes(FAQ_PRICES), 'prices answer');
   assert.ok(faq.includes(FAQ_RETAILERS), 'retailers answer');
@@ -4047,6 +4129,8 @@ test('a plain click on a header link changes the page in place; a click that ask
   assert.equal(plainClick({ ...click, button: 1 }), false);
   // The link stops the browser's own move only for a plain click.
   assert.ok(readFileSync('src/App.tsx', 'utf8').includes('onClick={(e) => { if (plainClick(e)) { e.preventDefault(); onClick(); } }}'));
+  // The brand link at the left of the header does the same.
+  assert.ok(readFileSync('src/App.tsx', 'utf8').includes(`<a className="brand" href="./" onClick={(e) => { if (plainClick(e)) { e.preventDefault(); go('home'); } }}>`));
 });
 
 test("after a page change focus moves to the new page's heading, without scrolling and without making it a Tab stop", () => {
@@ -4073,8 +4157,41 @@ test("after a page change focus moves to the new page's heading, without scrolli
   assert.ok(app.includes("    document.title = page ? `${page} | Drop-In Builds` : HOME_TITLE;\n  }, [route, platformId]);\n"));
 });
 
+test('the heading does not take focus from a toast or from a drawer; from the page itself, or from nowhere, it does', () => {
+  /** What happens to focus when the page changes while `active` has it: 'heading' when the heading takes it. */
+  const after = (active: unknown) => {
+    let took = 'stays';
+    const h1 = { setAttribute: noop, focus: () => { took = 'heading'; } };
+    focusHeading({ querySelector: () => h1, activeElement: active } as unknown as Parameters<typeof focusHeading>[0]);
+    return took;
+  };
+  /** A made-up element inside the things these selectors match; `is` for what it matches itself. */
+  const el = (inside: string[], is = '') => ({ closest: (sel: string) => (inside.includes(sel) ? {} : null), matches: (sel: string) => sel === is });
+  // Nothing has focus (the button just used left with its page): the heading takes it.
+  assert.equal(after(null), 'heading');
+  assert.equal(after(el([], 'body, html')), 'heading');
+  // The header link just used, or anything else in the page.
+  assert.equal(after(el(['#root'])), 'heading');
+  // A toast's own button or field (the Undo button, the link field): it keeps focus, though the toast is in the page.
+  assert.equal(after(el(['#root', '.toast'])), 'stays');
+  // A drawer or dialog, drawn outside the page.
+  assert.equal(after(el([])), 'stays');
+  assert.equal(after(el(['.drawer'])), 'stays');
+  // Left alone, the heading isn't touched at all.
+  const touched: string[] = [];
+  focusHeading({ querySelector: () => ({ setAttribute: (k: string) => { touched.push(k); }, focus: () => { touched.push('focus'); } }), activeElement: el(['#root', '.toast']) } as unknown as Parameters<typeof focusHeading>[0]);
+  assert.deepEqual(touched, []);
+  // Those names are the real ones: every toast carries the class, the page is drawn in #root and the drawers beside it.
+  const ui = readFileSync('src/ui.tsx', 'utf8');
+  assert.ok(ui.includes('<div className="toast" role="status">'));
+  assert.ok(ui.includes('<div className="toast toast-link" role="status"'));
+  assert.ok(readFileSync('index.html', 'utf8').includes('<div id="root"></div>'));
+  assert.ok(readFileSync('src/main.tsx', 'utf8').includes("document.getElementById('root')"));
+  for (const f of ['src/Picker.tsx', 'src/OwnedFinder.tsx']) assert.match(readFileSync(f, 'utf8'), /createPortal\([\s\S]*?\n    document\.body,/, f);
+});
+
 test('sort and source choices are plain pressed buttons, not radios or tabs without arrow keys', () => {
-  for (const f of ['src/Picker.tsx', 'src/Compare.tsx', 'src/CommunityPage.tsx']) assert.doesNotMatch(readFileSync(f, 'utf8'), /role="(radio|radiogroup|tab|tablist)"|aria-checked|aria-selected/, f);
+  for (const f of ['src/Picker.tsx', 'src/Compare.tsx', 'src/CommunityPage.tsx', 'src/BuilderPage.tsx']) assert.doesNotMatch(readFileSync(f, 'utf8'), /role="(radio|radiogroup|tab|tablist)"|aria-checked|aria-selected/, f);
   const pressedIn = (html: string, label: string) => {
     const group = html.match(new RegExp(`<div class="[a-z ]+" role="group" aria-label="${label}">(.*?)</div>`))?.[1];
     assert.ok(group, label);
@@ -4099,6 +4216,10 @@ test('sort and source choices are plain pressed buttons, not radios or tabs with
   assert.ok(picker.includes("<button aria-pressed={allModels} className={allModels ? 'on' : ''}"));
   assert.ok(picker.includes('<div className="segctl" role="group" aria-label="Sort by">'));
   assert.ok(picker.includes("<button key={k} aria-pressed={sort === k} className={sort === k ? 'on' : ''}"));
+  // An add-on's side (left, right, top, bottom) in the builder's parts list, as written.
+  const builder = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.ok(builder.includes('<div className="segctl small" role="group" aria-label={`${slot.name} side`}>'));
+  assert.ok(builder.includes("<button key={sd} aria-pressed={m.side === sd} className={m.side === sd ? 'on' : ''} onClick={() => onMount(sd, m.at)}>{SIDE_LABEL[sd]}</button>"));
 });
 
 test("the builder summary ends with up to four of the open platform's fit guides, under the home page's own heading", () => {

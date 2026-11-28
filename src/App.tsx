@@ -235,7 +235,7 @@ export default function App() {
     <div className="site">
       <header className="site-header">
         <div className="wrap header-row">
-          <a className="brand" href="./" onClick={(e) => { e.preventDefault(); go('home'); }}>
+          <a className="brand" href="./" onClick={(e) => { if (plainClick(e)) { e.preventDefault(); go('home'); } }}>
             <Mark />
             <span className="brand-name">Drop-In <b>Builds</b></span>
           </a>

@@ -301,9 +301,9 @@ function MountControl({ slot, m, onMount }: { slot: Slot; m: Resolved; onMount: 
   return (
     <div className="mount-ctl">
       {sides.length > 1 && (
-        <div className="segctl small" role="radiogroup" aria-label={`${slot.name} side`}>
+        <div className="segctl small" role="group" aria-label={`${slot.name} side`}>
           {sides.map((sd) => (
-            <button key={sd} role="radio" aria-checked={m.side === sd} className={m.side === sd ? 'on' : ''} onClick={() => onMount(sd, m.at)}>{SIDE_LABEL[sd]}</button>
+            <button key={sd} aria-pressed={m.side === sd} className={m.side === sd ? 'on' : ''} onClick={() => onMount(sd, m.at)}>{SIDE_LABEL[sd]}</button>
           ))}
         </div>
       )}
