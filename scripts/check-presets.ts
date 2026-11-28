@@ -6,7 +6,7 @@ import { INLINE_OFFERS, PAUSED, SBR_MESSAGE, UNKNOWN_RETAILER_OFFERS, VERTICAL_G
 import { RETAILERS } from '../src/data/retailers';
 import { baseSelection, issuesFor, ownedOf, placementOf, presetSelection, selectionTokens, toBuild, toBuyIds } from '../src/engine';
 import { GUIDES } from '../src/guides/content';
-import { FAQ_PICKS } from '../src/guides/picks';
+import { FAQ_PICKS, GUIDE_LINKS } from '../src/guides/picks';
 import { selectionFromParts } from '../src/store';
 import { buildWeight, formatWeight } from '../src/weight';
 import type { Issue } from '../src/types';
@@ -353,6 +353,15 @@ for (const problem of approvalProblems(APPROVALS, { partIds: new Set(PLATFORMS.f
 for (const pick of FAQ_PICKS) {
   const g = GUIDES.find((x) => x.slug === pick.slug);
   if (g?.h1 !== pick.h1) { console.log(`home FAQ link ${pick.slug}: ${g ? `guide question is now "${g.h1}"` : 'no such guide'} (src/guides/picks.ts)`); bad++; }
+}
+// The builder's guide links keep their own copy of every guide's address, question and platform, in the same order.
+{
+  const real = GUIDES.map((g) => ({ slug: g.slug, h1: g.h1, platform: g.platform }));
+  if (JSON.stringify(GUIDE_LINKS) !== JSON.stringify(real)) {
+    const at = real.findIndex((g, i) => JSON.stringify(g) !== JSON.stringify(GUIDE_LINKS[i]));
+    console.log(`builder guide links: ${at < 0 ? `GUIDE_LINKS has ${GUIDE_LINKS.length - real.length} more than content.ts's ${real.length} guides` : `entry ${at + 1} should be ${JSON.stringify(real[at])}`} (GUIDE_LINKS in src/guides/picks.ts)`);
+    bad++;
+  }
 }
 // RETAILERS.md matches what `npm run retailers` would write, last column aside (scripts/retailer-list.mjs).
 {

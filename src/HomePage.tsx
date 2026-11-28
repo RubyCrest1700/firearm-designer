@@ -6,7 +6,7 @@ import { Blueprint } from './drawings';
 import { statesFor } from './status';
 import { buildOf, estimatedOf, totalOf, unpricedOf } from './store';
 import { biggestDrops } from './data/history';
-import { FAQ_PICKS } from './guides/picks';
+import { FAQ_ALL, FAQ_HEADING, FAQ_PICKS } from './guides/picks';
 import type { Part } from './types';
 import { FAMILIES } from './ui';
 
@@ -110,11 +110,11 @@ export function HomePage({ onPick, onStart, onBrowse }: { onPick: (id: string, p
             <button className="btn" onClick={onBrowse}>Browse Community Builds</button>
           </div>
           <div className="card home-panel">
-            <h2 className="home-h2">Common Questions</h2>
+            <h2 className="home-h2">{FAQ_HEADING}</h2>
             <ul className="faq-links">
               {FAQ_PICKS.map((g) => <li key={g.slug}><a href={`./faq/${g.slug}/`}>{g.h1}</a></li>)}
             </ul>
-            <a className="link" href="./faq/">See All Questions</a>
+            <a className="link" href="./faq/">{FAQ_ALL}</a>
           </div>
         </section>
       </div>

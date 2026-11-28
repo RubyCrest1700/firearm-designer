@@ -15,6 +15,7 @@ import { MOVABLE, SIDE_LABEL, mountsFor, railLength, type Resolved } from './dat
 import { withArticle } from './text';
 import { CLEARED_TEXT, startedOverText, switchedText } from './draft';
 import type { Build, Issue, Part, Platform, Side, Slot, Tier } from './types';
+import { GuideLinks } from './GuideLinks';
 import { OwnedFinder } from './OwnedFinder';
 import { Picker } from './Picker';
 import { ChangeChip, FitTag, LegalNotice, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, issueClass, issueLabel, legalOnly } from './ui';
@@ -363,9 +364,9 @@ function MountControl({ slot, m, onMount }: { slot: Slot; m: Resolved; onMount: 
   return (
     <div className="mount-ctl">
       {sides.length > 1 && (
-        <div className="segctl small" role="radiogroup" aria-label={`${slot.name} side`}>
+        <div className="segctl small" role="group" aria-label={`${slot.name} side`}>
           {sides.map((sd) => (
-            <button key={sd} role="radio" aria-checked={m.side === sd} className={m.side === sd ? 'on' : ''} onClick={() => onMount(sd, m.at)}>{SIDE_LABEL[sd]}</button>
+            <button key={sd} aria-pressed={m.side === sd} className={m.side === sd ? 'on' : ''} onClick={() => onMount(sd, m.at)}>{SIDE_LABEL[sd]}</button>
           ))}
         </div>
       )}
@@ -569,6 +570,8 @@ export function Summary({ platform, build, issues, aware, states, status, total,
           </tbody>
         </table>
       </section>}
+
+      <GuideLinks platformId={platform.id} />
     </aside>
   );
 }

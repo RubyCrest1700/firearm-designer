@@ -3,14 +3,13 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { GUIDES } from '../src/guides/content';
 import { PAGE_VIEWS, feedbackPage, guidePage, indexPage, notFoundPage, platformPage, platformSlug, platformsIndexPage, privacyPage, redirectPage, robots, sitemap, termsPage } from '../src/guides/render';
 
-const builtAt = new Date().toISOString();
 const write = (path: string, text: string) => {
   mkdirSync(path.slice(0, path.lastIndexOf('/')), { recursive: true });
   writeFileSync(path, text);
 };
 
-for (const g of GUIDES) write(`dist/faq/${g.slug}/index.html`, guidePage(g, builtAt));
-write('dist/faq/index.html', indexPage(builtAt));
+for (const g of GUIDES) write(`dist/faq/${g.slug}/index.html`, guidePage(g));
+write('dist/faq/index.html', indexPage());
 // Old /guides/ addresses (already in Google and shared links) forward to the same page under /faq/.
 for (const g of GUIDES) write(`dist/guides/${g.slug}/index.html`, redirectPage(`/faq/${g.slug}/`));
 write('dist/guides/index.html', redirectPage('/faq/'));

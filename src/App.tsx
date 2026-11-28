@@ -11,6 +11,7 @@ import { BuilderPage } from './BuilderPage';
 import { CommunityPage } from './CommunityPage';
 import { PARTS_COPIED, copyText } from './partsList';
 import { HomePage } from './HomePage';
+import { focusHeading, plainClick } from './nav';
 import { AlertsPanel, SavedPage } from './SavedPage';
 import { DRAWER_OPEN, ToastView, noteDue, priceStatus, toastAfterChange, toastHideMs, useLinkToastFocus, type Toast } from './ui';
 
@@ -288,6 +289,9 @@ export default function App() {
     const page = { home: '', build: `Build Your ${name}`, saved: 'My Builds', community: 'Community Builds', compare: 'Compare Builds' }[route];
     document.title = page ? `${page} | Drop-In Builds` : HOME_TITLE;
   }, [route, platformId]);
+  // After a move to another page, focus goes to that page's heading (not on the first draw, which leaves focus alone).
+  const drawnRoute = useRef(route);
+  useEffect(() => { if (drawnRoute.current !== route) { drawnRoute.current = route; focusHeading(); } }, [route]);
 
   // The header's price line, worked out against the visitor's clock each time the page draws.
   const prices = priceStatus(PRICES_READ_AT);
@@ -296,18 +300,18 @@ export default function App() {
     <div className="site">
       <header className="site-header">
         <div className="wrap header-row">
-          <a className="brand" href="./" onClick={(e) => { e.preventDefault(); go('home'); }}>
+          <a className="brand" href="./" onClick={(e) => { if (plainClick(e)) { e.preventDefault(); go('home'); } }}>
             <Mark />
             <span className="brand-name">Drop-In <b>Builds</b></span>
           </a>
           <nav className="site-nav" aria-label="Main">
-            <NavLink active={route === 'home'} onClick={() => go('home')}>Home</NavLink>
-            <NavLink active={route === 'build'} onClick={() => go('build')}>Build</NavLink>
-            <NavLink active={route === 'saved'} onClick={() => go('saved')}>
+            <NavLink active={route === 'home'} href="./" onClick={() => go('home')}>Home</NavLink>
+            <NavLink active={route === 'build'} href="#build" onClick={() => go('build')}>Build</NavLink>
+            <NavLink active={route === 'saved'} href="#saved" onClick={() => go('saved')}>
               My Builds{saved.length > 0 && <span className="count">{saved.length}</span>}
               {dropped.length > 0 && <span className="count drop" title={`Prices dropped on ${dropped.length} saved build${dropped.length > 1 ? 's' : ''}`}>↓</span>}
             </NavLink>
-            <NavLink active={route === 'community'} onClick={() => go('community')}>Community</NavLink>
+            <NavLink active={route === 'community'} href="#community" onClick={() => go('community')}>Community</NavLink>
             <a className="nav-link" href="./faq/">FAQ</a>
           </nav>
           <p className="price-status">
@@ -408,8 +412,9 @@ export default function App() {
   );
 }
 
-function NavLink({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
-  return <button className={'nav-link' + (active ? ' active' : '')} aria-current={active ? 'page' : undefined} onClick={onClick}>{children}</button>;
+/** A header link to one of the app's pages: a real link, so it opens in a new tab like any other. A plain click changes the page in place. */
+function NavLink({ active, href, onClick, children }: { active: boolean; href: string; onClick: () => void; children: ReactNode }) {
+  return <a className={'nav-link' + (active ? ' active' : '')} href={href} aria-current={active ? 'page' : undefined} onClick={(e) => { if (plainClick(e)) { e.preventDefault(); onClick(); } }}>{children}</a>;
 }
 
 function Mark() {

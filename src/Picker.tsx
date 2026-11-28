@@ -48,14 +48,14 @@ export function Picker({ platform, slot, focusId: focusProp, number, model, buil
         </header>
         <div className="drawer-tools">
           {model && forModel.length < inSlot.length && (
-            <div className="segctl" role="radiogroup" aria-label="Show parts for">
-              <button role="radio" aria-checked={!allModels} className={allModels ? '' : 'on'} onClick={() => setAllModels(false)}>{model.short} Parts ({forModel.length})</button>
-              <button role="radio" aria-checked={allModels} className={allModels ? 'on' : ''} onClick={() => setAllModels(true)}>All Models ({inSlot.length})</button>
+            <div className="segctl" role="group" aria-label="Show parts for">
+              <button aria-pressed={!allModels} className={allModels ? '' : 'on'} onClick={() => setAllModels(false)}>{model.short} Parts ({forModel.length})</button>
+              <button aria-pressed={allModels} className={allModels ? 'on' : ''} onClick={() => setAllModels(true)}>All Models ({inSlot.length})</button>
             </div>
           )}
-          <div className="segctl" role="radiogroup" aria-label="Sort by">
+          <div className="segctl" role="group" aria-label="Sort by">
             {([['fit', 'Best Fit'], ['price', 'Lowest Price'], ['picks', 'Our Picks']] as [SortKey, string][]).map(([k, label]) => (
-              <button key={k} role="radio" aria-checked={sort === k} className={sort === k ? 'on' : ''} onClick={() => setSort(k)}>{label}</button>
+              <button key={k} aria-pressed={sort === k} className={sort === k ? 'on' : ''} onClick={() => setSort(k)}>{label}</button>
             ))}
           </div>
           {conflicts > 0 && (

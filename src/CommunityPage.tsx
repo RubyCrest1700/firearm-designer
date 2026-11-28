@@ -127,9 +127,9 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
       <section className="community-section">
         <div className="section-head">
           <h2 className="section-title">All Shared Builds</h2>
-          <div className="segctl" role="radiogroup" aria-label="Sort by">
+          <div className="segctl" role="group" aria-label="Sort by">
             {SORT_LABEL.map(([k, label]) => (
-              <button key={k} role="radio" aria-checked={sort === k} className={sort === k ? 'on' : ''} onClick={() => setSort(k)}>{label}</button>
+              <button key={k} aria-pressed={sort === k} className={sort === k ? 'on' : ''} onClick={() => setSort(k)}>{label}</button>
             ))}
           </div>
         </div>
