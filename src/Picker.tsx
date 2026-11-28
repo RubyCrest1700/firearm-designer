@@ -11,13 +11,28 @@ import type { Build, Issue, Part, Placement, Platform, PlatformModel, Severity, 
 import { ChangeChip, FitTag, issueClass, legalOnly, offerAgeText, shortDate, useDrawer } from './ui';
 
 type SortKey = 'fit' | 'price' | 'picks';
+const SORT_KEYS: SortKey[] = ['fit', 'price', 'picks'];
+
+/**
+ * The picker's sort and "hide conflicts" choice, remembered from one slot's picker to the next for as long as the
+ * page stays open in this tab. It is held in the page's memory and never written to the device, so a reload
+ * starts again from Best Fit (the Privacy Policy lists what the site keeps on the device; this adds nothing to it).
+ */
+const remembered: { sort: SortKey; hideConflicts: boolean } = { sort: 'fit', hideConflicts: false };
+/** What the next picker opens with (a copy). */
+export const pickerChoice = () => ({ ...remembered });
+/** Remembers a change to either choice. A sort that isn't one of the three is ignored. */
+export function rememberPicker(change: { sort?: SortKey; hideConflicts?: boolean }) {
+  if (change.sort !== undefined && SORT_KEYS.includes(change.sort)) remembered.sort = change.sort;
+  if (change.hideConflicts !== undefined) remembered.hideConflicts = change.hideConflicts;
+}
 
 export function Picker({ platform, slot, focusId: focusProp, number, model, build, place, selectedId, ownsSelected, onChoose, onToggleOwn, onOwnOther, onRemove, onClose, onBuyClick }: {
   platform: Platform; slot: Slot; focusId?: string; number: number; model?: PlatformModel; build: Build; place: Placement; selectedId?: string; ownsSelected: boolean;
   onChoose: (id: string, own: boolean) => void; onToggleOwn: () => void; onOwnOther: () => void; onRemove?: () => void; onClose: () => void; onBuyClick: () => void;
 }) {
-  const [sort, setSort] = useState<SortKey>('fit');
-  const [hideConflicts, setHideConflicts] = useState(false);
+  const [sort, setSort] = useState<SortKey>(() => pickerChoice().sort);
+  const [hideConflicts, setHideConflicts] = useState(() => pickerChoice().hideConflicts);
   // A part opened from a home page price drop is listed first, with its prices open, even if it's for another model.
   const [focusId] = useState(focusProp);
   const [allModels, setAllModels] = useState(!!focusId && !!model?.parts && !model.parts(platform.parts.find((p) => p.id === focusId)!));
@@ -31,8 +46,10 @@ export function Picker({ platform, slot, focusId: focusProp, number, model, buil
     const iss = candidateIssues(platform, build, p, place);
     return { part: p, issues: iss, sev: worst(iss) ?? ('ok' as const), price: bestOffer(p)?.price ?? Infinity };
   });
-  const conflicts = all.filter((c) => c.sev === 'error').length;
-  const candidates = sortCandidates(all.filter((c) => !hideConflicts || c.sev !== 'error'), sort, focusId, selectedId);
+  // "Hide conflicts" never hides the part already in the build: on a phone the picker is the one place its
+  // I Own This button is. So the box counts, and hides, only the other parts that conflict.
+  const conflicts = all.filter((c) => c.sev === 'error' && c.part.id !== selectedId).length;
+  const candidates = sortCandidates(all.filter((c) => !hideConflicts || c.sev !== 'error' || c.part.id === selectedId), sort, focusId, selectedId);
 
   return createPortal(
     <div className="drawer-wrap">
@@ -55,12 +72,12 @@ export function Picker({ platform, slot, focusId: focusProp, number, model, buil
           )}
           <div className="segctl" role="group" aria-label="Sort by">
             {([['fit', 'Best Fit'], ['price', 'Lowest Price'], ['picks', 'Our Picks']] as [SortKey, string][]).map(([k, label]) => (
-              <button key={k} aria-pressed={sort === k} className={sort === k ? 'on' : ''} onClick={() => setSort(k)}>{label}</button>
+              <button key={k} aria-pressed={sort === k} className={sort === k ? 'on' : ''} onClick={() => { rememberPicker({ sort: k }); setSort(k); }}>{label}</button>
             ))}
           </div>
           {conflicts > 0 && (
             <label className="toggle" htmlFor={`hide-${slot.id}`}>
-              <input id={`hide-${slot.id}`} type="checkbox" checked={hideConflicts} onChange={(e) => setHideConflicts(e.target.checked)} />
+              <input id={`hide-${slot.id}`} type="checkbox" checked={hideConflicts} onChange={(e) => { rememberPicker({ hideConflicts: e.target.checked }); setHideConflicts(e.target.checked); }} />
               <span>Hide {conflicts} That Conflict</span>
             </label>
           )}

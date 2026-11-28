@@ -6,7 +6,7 @@ import { CONFIRM_PRICE_NOTE, COPY_BY_HAND_LABEL, COPY_PARTS_LABEL, WHERE_TO_BUY_
 import type { Offer } from './types';
 import type { RegionState } from './Blueprint';
 import { Blueprint, useDrawings } from './drawings';
-import { buildStatus, statesFor } from './status';
+import { buildStatus, nextPartLabel, nextRequired, statesFor } from './status';
 import { TIER_LABEL, estimatedOf, totalOf, unpricedOf, type SavedBuild } from './store';
 import { type CommunityBuild } from './community';
 import { awarenessFor, type Aware } from './awareness';
@@ -18,7 +18,7 @@ import type { Build, Issue, Part, Platform, Side, Slot, Tier } from './types';
 import { GuideLinks } from './GuideLinks';
 import { OwnedFinder } from './OwnedFinder';
 import { Picker } from './Picker';
-import { ChangeChip, FitTag, LegalNotice, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, issueClass, issueLabel, legalOnly } from './ui';
+import { ChangeChip, FitTag, LegalNotice, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, issueClass, issueLabel, legalOnly, useMedia } from './ui';
 
 export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts }: {
   platformId: string; startPart: Part | null; setPlatformId: (id: string) => void; selection: Selection; setSelection: (s: Selection) => void;
@@ -37,6 +37,10 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
   const [finding, setFinding] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
   const [zoom, setZoom] = useState(false);
+  /** Phones: whether the Start Over button's starter builds are showing. */
+  const [startOpen, setStartOpen] = useState(false);
+  const startButton = useRef<HTMLButtonElement>(null);
+  const phone = useMedia(PHONE_QUERY);
   const canvasRef = useRef<HTMLDivElement>(null);
   const platform = PLATFORMS.find((p) => p.id === platformId) ?? PLATFORMS[0];
   // Zooming in on a phone widens the drawing; start the view on its middle.
@@ -53,11 +57,14 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
   const setMount = (slot: string, side: Side, at: number) => setSelection({ ...selection, ['@' + slot]: encodeMount(side, at) });
   const owned = ownedOf(selection);
   const status = buildStatus(platform, build, issues, owned.other);
+  const next = nextRequired(platform, build, owned.other);
   const total = totalOf(platform, build, owned.owned);
   const noPrice = noPriceNote(unpricedOf(platform, build, owned.owned));
   const estimates = estimateNote(estimatedOf(platform, build, owned.owned));
   const ownsSome = owned.owned.size + owned.other.size > 0;
   const chosen = platform.slots.filter((s) => build[s.id] || owned.other.has(s.id)).length;
+  // The Start Over choices close when the build is cleared or the platform changes, so they aren't standing open on the next build.
+  useEffect(() => setStartOpen(false), [platformId, chosen === 0]);
   const rifle = platform.family === 'Rifle';
   const weight = buildWeight(platform, build);
   const weightTitle = `Unloaded, as built (not counting the case or holster). ${weight.estimated ? `${weight.estimated} of ${weight.counted} part weights are estimates.` : 'All part weights are listed figures.'}`;
@@ -117,8 +124,19 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
 
         <div className="workbench">
           <div className="wb-center">
-            <div className="bp-toolbar" role="toolbar" aria-label="Build actions">
+            <div className={'bp-toolbar' + (chosen > 0 ? ' has-build' : '') + (startOpen ? ' open' : '')} role="toolbar" aria-label="Build actions">
               <span className="tb-label">{chosen === 0 ? 'Start From' : 'Start Over From'}</span>
+              {/* Phones, once the build has a part: the starter builds fold away behind this one button (styles.css). Wider screens never show it. */}
+              {chosen > 0 && (
+                <button ref={startButton} type="button" className="chip start-over" aria-expanded={startOpen} aria-controls={START_MENU_ID} onClick={() => setStartOpen(!startOpen)}>
+                  {START_OVER_LABEL}
+                  <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" /></svg>
+                </button>
+              )}
+              {/* A choice closes the list, which hides the chip that was pressed: the focus goes to the Start Over button
+                  instead of falling to the top of the page (and the Undo toast can hand it back there). Wider screens
+                  have no such button to take it, so the pressed chip keeps it. */}
+              <div className="start-menu" id={START_MENU_ID} onClick={() => { setStartOpen(false); startButton.current?.focus({ preventScroll: true }); }}>
               <button className="chip" title={baseNote} onClick={() => { startOver(baseSelection(starter), startedOverText('Base')); setOpenSlot(null); }}>
                 Base{model ? ` ${model.short}` : ''} <ChipTotal platform={platform} sel={baseSelection(starter)} />
               </button>
@@ -133,9 +151,10 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
                 );
               })}
               <button className="chip" onClick={onBrowseFeatured}>Community Builds</button>
+              <p className="tb-note">{baseNote} Budget, Best Value and Premium are builds from our parts list.</p>
+              </div>
               <button className="chip chip-own" onClick={() => setFinding(true)}>Parts I Own</button>
               {chosen > 0 && <button className="chip chip-clear" onClick={() => { startOver({}, CLEARED_TEXT); setOpenSlot(null); }}>Clear Build</button>}
-              <p className="tb-note">{baseNote} Budget, Best Value and Premium are builds from our parts list.</p>
             </div>
             <figure className="blueprint">
               <div className="bp-strip">
@@ -150,7 +169,7 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
               </div>
               <div className={'bp-canvas' + (zoom ? ' zoomed ' + platform.family.toLowerCase() : '')} ref={canvasRef}>
                 <Blueprint platform={platform} build={build} place={place} states={states} active={hover ?? openSlot} onPick={setOpenSlot} onHover={setHover}
-                  onMove={(slot, at) => setMount(slot, mounts[slot]?.side ?? MOVABLE[slot].side, at)} />
+                  onMove={(slot, at) => setMount(slot, mounts[slot]?.side ?? MOVABLE[slot].side, at)} bigCallouts={phone} />
               </div>
               <figcaption className="title-block">
                 <div>{platform.models ? <><span>Model</span><b>{made?.name ?? '—'}</b></> : <><span>Platform</span><b>{platform.name}</b></>}</div>
@@ -168,12 +187,12 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
           <Summary
             platform={platform} build={build} issues={issues} aware={awarenessFor(platform, build)} states={states} status={status} total={total}
             owned={owned} openSaved={openSaved} onSave={onSave} onShare={onShare} onCopyLink={onCopyLink} onOpen={setOpenSlot} onCompare={onCompare}
-            onFindOwned={() => setFinding(true)} onBuyClick={onBuyClick} onCopyParts={onCopyParts}
+            onFindOwned={() => setFinding(true)} onBuyClick={onBuyClick} onCopyParts={onCopyParts} next={next}
           />
         </div>
       </div>
 
-      <Dock total={total} status={status} toBuy={ownsSome} noPrice={noPrice} estimates={estimates} legal={issues.some((i) => i.legal)} />
+      <Dock total={total} status={status} toBuy={ownsSome} noPrice={noPrice} estimates={estimates} next={next} onNext={setOpenSlot} legal={issues.some((i) => i.legal)} />
 
       {openSlotObj && (
         <Picker
@@ -205,6 +224,20 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
       )}
     </>
   );
+}
+
+/** Owner-approved wording (2026-11-27). The phone button that opens the starter builds once the build has a part. */
+export const START_OVER_LABEL = 'Start Over';
+/** The id of the starter builds the Start Over button shows and hides. */
+const START_MENU_ID = 'start-menu';
+
+/**
+ * The button that opens the picker for the next required part still missing ("Next: choose a barrel"), in the
+ * summary under the status line and in the phone's bottom bar. Nothing when no required part is missing.
+ */
+export function NextPart({ slot, onOpen }: { slot?: Slot | null; onOpen?: (slotId: string) => void }) {
+  if (!slot) return null;
+  return <button type="button" className="btn next-part" onClick={() => onOpen?.(slot.id)}>{nextPartLabel(slot)}</button>;
 }
 
 /** A starter build's total on its chip, with notes when some of its prices are estimates or some of its parts have no price. */
@@ -309,7 +342,7 @@ export function PartsList({ platform, build, issues, states, hover, onHover, onO
                   <button className="part-main" onClick={() => onOpen(slot.id)}>
                     <span className="part-slot">{slot.name}{!slot.required && <span className="opt">Optional</span>}</span>
                     {part ? (
-                      <span className="part-name"><span className="brand-dim">{part.brand}</span> {part.name}<FflTag part={part} /><span className="sr">. Change</span></span>
+                      <span className="part-name picked"><span className="part-text"><span className="brand-dim">{part.brand}</span> {part.name}</span><FflTag part={part} /><span className="sr">. Change</span></span>
                     ) : other ? (
                       <span className="part-name">Your own {slot.name.toLowerCase()} <span className="brand-dim">(not in our list, so its fit isn't checked)</span></span>
                     ) : (
@@ -332,6 +365,8 @@ export function PartsList({ platform, build, issues, states, hover, onHover, onO
                     {other ? <span className="fit-tag empty">Not Checked</span> : <FitTag state={states[slot.id]} legal={legalOnly(rowIssues)} />}
                     {(part || other) && !slot.required && <button className="x" onClick={() => onRemove(slot.id)} aria-label={`Remove ${slot.name}`} title="Remove">×</button>}
                   </span>
+                  {/* Phones: shows that the row opens the picker. A picture of the row's own button, so a tap on it does the same and screen readers skip it. */}
+                  <span className="part-chev" aria-hidden="true" onClick={() => onOpen(slot.id)}>›</span>
                   {mounts[slot.id] && <MountControl slot={slot} m={mounts[slot.id]} onMount={(side, at) => onMount(slot.id, side, at)} />}
                 </li>
               );
@@ -381,11 +416,13 @@ function MountControl({ slot, m, onMount }: { slot: Slot; m: Resolved; onMount: 
   );
 }
 
-export function Summary({ platform, build, issues, aware, states, status, total, owned, openSaved, onSave, onShare, onCopyLink, onOpen, onCompare, onFindOwned, onBuyClick, onCopyParts }: {
+export function Summary({ platform, build, issues, aware, states, status, total, owned, openSaved, onSave, onShare, onCopyLink, onOpen, onCompare, onFindOwned, onBuyClick, onCopyParts, next }: {
   platform: Platform; build: Build; issues: Issue[]; aware: Aware[]; states: Record<string, RegionState>; status: { cls: string; text: string; complete: boolean }; total: number;
   owned: Owned; openSaved: SavedBuild | null; onSave: (name: string, asNew: boolean) => void; onShare: (name: string, note: string) => Promise<void>;
   onCopyLink: () => void; onOpen: (s: string) => void; onCompare: () => void; onFindOwned: () => void;
   onBuyClick?: () => void; onCopyParts?: (text: string) => Promise<boolean>;
+  /** The next required part still missing, if any: a button under the status line opens its picker. */
+  next?: Slot | null;
 }) {
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState('');
@@ -449,6 +486,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
           ))}
         </div>
         <p className={'status ' + status.cls}>{status.text}</p>
+        <NextPart slot={next} onOpen={onOpen} />
         <LegalNotice issues={issues} id={SUMMARY_LEGAL_ID} />
 
         {sharing ? (
@@ -584,8 +622,14 @@ export function toLegalNotice(doc: Pick<Document, 'getElementById'> = document) 
   el.focus({ preventScroll: true });
 }
 
-/** The phone's bottom bar. `legal`: the build has a Legal notice, so a small badge leads to it in the summary. */
-export function Dock({ total, status, toBuy, noPrice, estimates = '', legal }: { total: number; status: { cls: string; text: string }; toBuy: boolean; noPrice: string; estimates?: string; legal: boolean }) {
+/**
+ * The phone's bottom bar. `legal`: the build has a Legal notice, so a small badge leads to it in the summary.
+ * `next`: the next required part still missing, if any; its button (on a row of its own) opens that part's picker.
+ */
+export function Dock({ total, status, toBuy, noPrice, estimates = '', legal, next, onNext }: {
+  total: number; status: { cls: string; text: string }; toBuy: boolean; noPrice: string; estimates?: string; legal: boolean;
+  next?: Slot | null; onNext?: (slotId: string) => void;
+}) {
   const toSummary = () => document.getElementById('summary')?.scrollIntoView({ behavior: 'smooth' });
   return (
     <div className="dock" role="region" aria-label="Build total">
@@ -594,6 +638,7 @@ export function Dock({ total, status, toBuy, noPrice, estimates = '', legal }: {
         <p className={'status ' + status.cls}>{status.text}{legal && <> <button className="dock-legal" aria-label="Legal notice: see the summary" aria-controls={SUMMARY_LEGAL_ID} onClick={() => toLegalNotice()}>Legal</button></>}</p>
       </div>
       <button className="btn" onClick={toSummary}>Summary</button>
+      <NextPart slot={next} onOpen={onNext} />
     </div>
   );
 }

@@ -3,7 +3,7 @@
 import { mock, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { createElement } from 'react';
+import { createElement, isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { awarenessFor } from '../src/awareness';
 import { PLATFORMS } from '../src/data/index';
@@ -23,6 +23,10 @@ import { findParts } from '../src/find';
 import { isLink, LINK_MAX, QUERY_MAX } from '../src/find';
 import { Candidate } from '../src/Picker';
 import { buildStatus, statesFor } from '../src/status';
+import * as Status from '../src/status';
+import * as DrawerBack from '../src/drawerHistory';
+import * as Callouts from '../src/callouts';
+import { isPlural as slotIsPlural } from '../src/text';
 import { droppedBuilds, savedPrices } from '../src/store';
 import { loadSavedBuilds, priceChanges, priceSnapshot, readSharedBuild, selectionFromParts, storeSavedBuilds, totalOf, unpricedOf, type SavedBuild } from '../src/store';
 import { Dock, PartsList, Summary, toLegalNotice } from '../src/BuilderPage';
@@ -51,6 +55,7 @@ import * as BuyList from '../src/partsList';
 import { LegalNotice } from '../src/ui';
 import * as Builder from '../src/BuilderPage';
 import * as Picking from '../src/Picker';
+import { PHONE_QUERY, useMedia } from '../src/ui';
 import { UNKNOWN_RETAILER_OFFERS } from '../src/data/helpers';
 import { priceHtml } from '../src/guides/render';
 import { ERROR_MESSAGE, ErrorBoundary } from '../src/ui';
@@ -146,6 +151,181 @@ test('a missing required part counts unless the builder has their own', () => {
   const { other } = ownedOf({ ...sel, '+barrel': 'other' });
   assert.deepEqual(buildStatus(ar15, build, issues, other), { cls: 'ok', text: 'Complete and compatible', complete: true });
   assert.equal(buildStatus(ar15, {}, []).text, `${ar15.slots.filter((s) => s.required).length} required parts missing`);
+});
+
+test('the status names the next required part in build order, and its button says "Next: choose a barrel"', () => {
+  const noop = () => {};
+  const required = ar15.slots.filter((s) => s.required);
+  // Nothing chosen: the first required slot in build order.
+  assert.equal(Status.nextRequired(ar15, {})?.id, required[0].id);
+  // One missing: that one. The wording is the owner's pattern, the slot name in lower case.
+  const { barrel, ...sel } = baseSelection(ar15);
+  assert.ok(barrel);
+  const build = toBuild(ar15, sel);
+  assert.equal(Status.nextRequired(ar15, build)?.id, 'barrel');
+  assert.equal(Status.nextPartLabel(Status.nextRequired(ar15, build)!), 'Next: choose a barrel');
+  // Two missing: the earlier one in build order, whichever was removed first.
+  const [first, second] = required;
+  const two = { ...baseSelection(ar15) };
+  delete two[second.id];
+  delete two[first.id];
+  assert.equal(Status.nextRequired(ar15, toBuild(ar15, two))?.id, first.id);
+  // The builder's own unlisted part fills its slot, a missing optional part is never next, and a complete build has nothing next.
+  assert.equal(Status.nextRequired(ar15, build, ownedOf({ ...sel, '+barrel': 'other' }).other), null);
+  assert.equal(Status.nextRequired(ar15, toBuild(ar15, baseSelection(ar15))), null);
+  assert.ok(ar15.slots.some((s) => !s.required && !baseSelection(ar15)[s.id]), 'the base build leaves an optional slot empty');
+  // It still names the missing part while a conflict leads the status line.
+  assert.equal(Status.nextRequired(ar15, build)?.id, 'barrel');
+  // Every required slot on every platform: "a", or "an" before a vowel sound, and no article for a plural name.
+  for (const p of PLATFORMS) for (const s of p.slots.filter((x) => x.required)) {
+    const label = Status.nextPartLabel(s);
+    const name = s.name.toLowerCase();
+    const want = slotIsPlural(name) ? name : `${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name}`;
+    assert.equal(label, `Next: choose ${want}`, `${p.id} ${s.id}`);
+  }
+  assert.equal(Status.nextPartLabel({ ...required[0], name: 'Optic Plate' }), 'Next: choose an optic plate');
+  assert.equal(Status.NEXT_PART_LEAD, 'Next: choose');
+
+  // The phone dock and the summary each show it as a real button, and nothing when no required part is missing.
+  const slot = Status.nextRequired(ar15, build)!;
+  const opened: string[] = [];
+  const dock = (next: typeof slot | null) => renderToStaticMarkup(createElement(Dock, { total: 100, status: { cls: 'warn', text: '1 required part missing' }, toBuy: false, noPrice: '', legal: false, next, onNext: (id: string) => opened.push(id) }));
+  assert.ok(dock(slot).includes('<button type="button" class="btn next-part">Next: choose a barrel</button>'), dock(slot));
+  assert.doesNotMatch(dock(null), /next-part/);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(Dock, { total: 100, status: { cls: 'ok', text: 'x' }, toBuy: false, noPrice: '', legal: false })), /next-part/);
+  const summary = (b: typeof build) => {
+    const { issues, states } = statesFor(ar15, b);
+    return renderToStaticMarkup(createElement(Summary, {
+      platform: ar15, build: b, issues, aware: [], states, status: buildStatus(ar15, b, issues), total: totalOf(ar15, b), owned: ownedOf({}), openSaved: null,
+      onSave: noop, onShare: async () => {}, onCopyLink: noop, onOpen: noop, onCompare: noop, onFindOwned: noop, next: Status.nextRequired(ar15, b),
+    }));
+  };
+  assert.ok(summary(build).includes('<p class="status warn">1 required part missing</p><button type="button" class="btn next-part">Next: choose a barrel</button>'), 'right under the status line');
+  assert.doesNotMatch(summary(toBuild(ar15, baseSelection(ar15))), /next-part/);
+  // The button opens that slot's picker (the piece both places share).
+  const el = Builder.NextPart({ slot, onOpen: (id: string) => opened.push(id) })!;
+  el.props.onClick();
+  assert.deepEqual(opened, ['barrel']);
+  assert.equal(Builder.NextPart({ slot: null, onOpen: noop }), null);
+  // The builder works it out once, from the same build and own-part slots as the status, and hands it to both.
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.ok(src.includes('  const next = nextRequired(platform, build, owned.other);'));
+  assert.equal(src.match(/nextRequired\(/g)?.length, 1);
+  assert.match(src, /<Dock [^>]*\bnext=\{next\} onNext=\{setOpenSlot\}/);
+  assert.ok(src.includes(' next={next}\n') || src.includes(' next={next}\r\n'), 'the summary gets it too');
+  assert.equal(src.match(/<NextPart /g)?.length, 2);
+});
+
+/** Every element in a tree a component handed back, outermost first. It doesn't draw the components inside. */
+function elementsIn(node: unknown, out: ReactElement[] = []): ReactElement[] {
+  if (Array.isArray(node)) for (const n of node) elementsIn(n, out);
+  else if (isValidElement(node)) { out.push(node); elementsIn((node.props as { children?: unknown }).children, out); }
+  return out;
+}
+
+/**
+ * Runs a component that keeps state as a plain function inside a throwaway render and hands back the last tree it
+ * returned. Each step gets the tree as it stands and presses something in it; the state change that causes makes
+ * React run the component again, and the next step sees the new tree. Effects don't run (there is no page).
+ */
+function treeAfter<P>(component: (props: P) => unknown, props: P, steps: ((tree: ReactElement[]) => void)[] = []): ReactElement[] {
+  let tree: ReactElement[] = [];
+  let step = 0;
+  const Probe = () => {
+    tree = elementsIn(component(props));
+    if (step < steps.length) steps[step++](tree);
+    return null;
+  };
+  renderToStaticMarkup(createElement(Probe));
+  assert.equal(step, steps.length, 'every step ran');
+  return tree;
+}
+const withClass = (tree: ReactElement[], name: string) => tree.filter((e) => typeof e.props.className === 'string' && e.props.className.split(' ').includes(name));
+
+test('the Next button opens the picker for the first required part still missing, from the dock and from the summary; a row\'s chevron opens that row\'s picker', () => {
+  const sel = { ...baseSelection(ar15) };
+  delete sel.barrel;
+  const build = toBuild(ar15, sel);
+  const { issues, states } = statesFor(ar15, build);
+  const slot = Status.nextRequired(ar15, build)!;
+  assert.equal(slot.id, 'barrel');
+  /** Presses the Next button a piece of the page drew, and says which picker it asked for. */
+  const pressNext = (tree: ReactElement[]) => {
+    const buttons = tree.filter((e) => e.type === Builder.NextPart);
+    assert.equal(buttons.length, 1);
+    Builder.NextPart(buttons[0].props)!.props.onClick();
+  };
+  // The dock's own button.
+  let opened: string[] = [];
+  pressNext(treeAfter(Dock, { total: 100, status: { cls: 'warn', text: '1 required part missing' }, toBuy: false, noPrice: '', legal: false, next: slot, onNext: (id: string) => opened.push(id) }));
+  assert.deepEqual(opened, ['barrel']);
+  // The summary's own button.
+  opened = [];
+  pressNext(treeAfter(Summary, {
+    platform: ar15, build, issues, aware: [], states, status: buildStatus(ar15, build, issues), total: totalOf(ar15, build), owned: ownedOf({}), openSaved: null,
+    onSave: noop, onShare: async () => {}, onCopyLink: noop, onOpen: (id: string) => opened.push(id), onCompare: noop, onFindOwned: noop, next: slot,
+  }));
+  assert.deepEqual(opened, ['barrel']);
+
+  // The builder page hands both the same missing part, and pressing either opens that part's picker.
+  const page = { platformId: 'ar15', startPart: null, setPlatformId: noop, selection: sel, setSelection: noop, startOver: noop, openSaved: null, communityOpen: null,
+    onSave: noop, onShare: async () => {}, onCopyLink: noop, onBuyClick: noop, onBrowseFeatured: noop, onCompare: noop };
+  const pickers = (tree: ReactElement[]) => tree.filter((e) => e.type === Picking.Picker).map((e) => e.props.slot.id);
+  const one = <T,>(list: T[]) => { assert.equal(list.length, 1); return list[0]; };
+  const first = treeAfter(Builder.BuilderPage, page);
+  assert.deepEqual(pickers(first), [], 'no picker until something is pressed');
+  assert.equal(one(first.filter((e) => e.type === Dock)).props.next.id, 'barrel');
+  assert.equal(one(first.filter((e) => e.type === Summary)).props.next.id, 'barrel');
+  assert.deepEqual(pickers(treeAfter(Builder.BuilderPage, page, [(tree) => { const dock = one(tree.filter((e) => e.type === Dock)); dock.props.onNext(dock.props.next.id); }])), ['barrel']);
+  assert.deepEqual(pickers(treeAfter(Builder.BuilderPage, page, [(tree) => { const summary = one(tree.filter((e) => e.type === Summary)); summary.props.onOpen(summary.props.next.id); }])), ['barrel']);
+  // A complete build has nothing next in either place.
+  const full = treeAfter(Builder.BuilderPage, { ...page, selection: baseSelection(ar15) });
+  assert.equal(one(full.filter((e) => e.type === Dock)).props.next, null);
+  assert.equal(one(full.filter((e) => e.type === Summary)).props.next, null);
+
+  // The chevron at the end of each row: a tap on it opens that row's own picker.
+  opened = [];
+  const rows = treeAfter(PartsList, { platform: ar15, build, issues, states, hover: null, onHover: noop, onOpen: (id: string) => opened.push(id), onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf({}), onToggleOwn: noop, onBuyClick: noop });
+  const chevrons = withClass(rows, 'part-chev');
+  assert.equal(chevrons.length, ar15.slots.length);
+  for (const c of chevrons) c.props.onClick();
+  assert.deepEqual(opened, groupedSlotIds(ar15));
+  assert.ok(opened.includes('barrel'));
+});
+
+/** A platform's slot ids in the order the parts list draws them (group by group). */
+function groupedSlotIds(p: Platform) {
+  const groups = [...new Set(p.slots.map((s) => s.group))];
+  return groups.flatMap((g) => p.slots.filter((s) => s.group === g).map((s) => s.id));
+}
+
+test('the phone layout is asked for at 599px and below, and the page follows the screen as it changes', () => {
+  assert.equal(PHONE_QUERY, '(max-width: 599px)');
+  // No page (the pre-built home page, these tests): not a phone, and nothing is asked of a window that isn't there.
+  let seen: boolean | null = null;
+  treeAfter(() => { seen = useMedia(PHONE_QUERY); return null; }, {});
+  assert.equal(seen, false);
+  // Reading the screen needs a page, so the lines that do it are pinned: the answer is the query's own, read as the
+  // page opens and again on every change, and the listener goes when the page does.
+  const ui = readFileSync('src/ui.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(ui.includes(`export function useMedia(query: string) {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const m = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query) : null;
+    if (!m) return;
+    const read = () => setOn(m.matches);
+    read();
+    m.addEventListener('change', read);
+    return () => m.removeEventListener('change', read);
+  }, [query]);
+  return on;
+}
+`));
+  // The style sheet's phone blocks use the same figure, and nothing else in it is keyed to a nearby width.
+  const css = readFileSync('src/styles.css', 'utf8');
+  assert.equal(css.match(/@media \(max-width: 599px\) \{/g)?.length, 2, 'the toolbar block and the parts list block');
+  assert.equal(css.match(/@media \(min-width: 600px\)/g)?.length, 2, 'the tablet column widths, and the Next button\'s hide');
+  assert.deepEqual([...new Set(css.match(/\b(59\d|60\d)px\)/g))].sort(), ['599px)', '600px)']);
 });
 
 test('placements and owned marks ride along without becoming parts', () => {
@@ -3264,7 +3444,41 @@ test('the picker lists the part in the build first, with its retailers open, in 
   assert.deepEqual(list.map((x) => x.part.id), ['cheap', 'pick', 'mine', 'clash', 'mid']);
   const src = readFileSync('src/Picker.tsx', 'utf8');
   assert.ok(src.includes('open={c.part.id === focusId || c.part.id === selectedId}'));
-  assert.ok(src.includes('sortCandidates(all.filter((c) => !hideConflicts || c.sev !== \'error\'), sort, focusId, selectedId)'));
+  // "Hide conflicts" never hides the part in the build (on a phone the picker is where its I Own This button is), and the box counts only what it hides.
+  assert.ok(src.includes('sortCandidates(all.filter((c) => !hideConflicts || c.sev !== \'error\' || c.part.id === selectedId), sort, focusId, selectedId)'));
+  assert.ok(src.includes('  const conflicts = all.filter((c) => c.sev === \'error\' && c.part.id !== selectedId).length;'));
+});
+
+test('the picker remembers its sort and hide-conflicts choice while the tab stays open, and stores nothing on the device', () => {
+  try {
+    // A fresh page: Best Fit, nothing hidden.
+    assert.deepEqual(Picking.pickerChoice(), { sort: 'fit', hideConflicts: false });
+    Picking.rememberPicker({ sort: 'price' });
+    assert.deepEqual(Picking.pickerChoice(), { sort: 'price', hideConflicts: false });
+    Picking.rememberPicker({ hideConflicts: true });
+    assert.deepEqual(Picking.pickerChoice(), { sort: 'price', hideConflicts: true });
+    Picking.rememberPicker({ sort: 'picks' });
+    assert.deepEqual(Picking.pickerChoice(), { sort: 'picks', hideConflicts: true });
+    // What it hands out is a copy: changing that doesn't change what's remembered.
+    Picking.pickerChoice().sort = 'fit';
+    assert.equal(Picking.pickerChoice().sort, 'picks');
+    // A sort it doesn't know is not remembered.
+    Picking.rememberPicker({ sort: 'cheapest' as 'fit' });
+    assert.equal(Picking.pickerChoice().sort, 'picks');
+  } finally {
+    Picking.rememberPicker({ sort: 'fit', hideConflicts: false });
+  }
+  assert.deepEqual(Picking.pickerChoice(), { sort: 'fit', hideConflicts: false });
+  // The picker opens on what was remembered and remembers each change, for every slot.
+  const src = readFileSync('src/Picker.tsx', 'utf8');
+  assert.ok(src.includes('  const [sort, setSort] = useState<SortKey>(() => pickerChoice().sort);'));
+  assert.ok(src.includes('  const [hideConflicts, setHideConflicts] = useState(() => pickerChoice().hideConflicts);'));
+  assert.ok(src.includes('onClick={() => { rememberPicker({ sort: k }); setSort(k); }}'));
+  assert.ok(src.includes('onChange={(e) => { rememberPicker({ hideConflicts: e.target.checked }); setHideConflicts(e.target.checked); }}'));
+  assert.equal(src.match(/setSort\(/g)?.length, 1);
+  assert.equal(src.match(/setHideConflicts\(/g)?.length, 1);
+  // It lives in the page's memory only. The Privacy Policy lists what the site keeps on the device, and this isn't on it.
+  assert.doesNotMatch(src, /sessionStorage|localStorage|document\.cookie/);
 });
 
 test('the builder rows, Compare cells and the owned finder label an estimate; saved rows leave it out', (t) => {
@@ -3902,7 +4116,7 @@ test('Where to Buy lists each part still to buy with its best price and a link t
   const lower = whereToBuyWithLower();
   const { issues, states } = statesFor(lower.platform, lower.build);
   const list = strip(renderToStaticMarkup(createElement(PartsList, { platform: lower.platform, build: lower.build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: lower.owned, onToggleOwn: noop })));
-  assert.ok(list.includes(`Test lower${FFL_TAG}`), 'the parts-list row');
+  assert.ok(list.includes(`Test lower</span>${FFL_TAG}`), 'the parts-list row');
   assert.equal(list.split(FFL_TAG).length - 1, 1);
   const lowerRows = [...strip(summaryHtml(lower.platform, lower.sel)).match(/<section class="card where-to-buy">.*?<\/section>/)![0].matchAll(/<li>(.*?)<\/li>/g)].map((m) => m[1]);
   assert.equal(lowerRows.length, 5);
@@ -3945,6 +4159,185 @@ test('each parts-list row links its store name the same way, and an owned or unk
   // The page's own prop reaches four places: the parts list, the summary, the picker, and nothing else.
   assert.equal(src.match(/onBuyClick=\{onBuyClick\}/g)?.length, 3 + 4, 'PartsList, Summary and Picker; the link itself, the row, the card and the cart');
   assert.equal(src.match(/<StoreLink /g)?.length, 3);
+});
+
+/** The builder page as first drawn, for a build on the AR-15. */
+const builderHtml = (selection: Selection) => strip(renderToStaticMarkup(createElement(Builder.BuilderPage, {
+  platformId: 'ar15', startPart: null, setPlatformId: noop, selection, setSelection: noop, startOver: noop, openSaved: null, communityOpen: null,
+  onSave: noop, onShare: async () => {}, onCopyLink: noop, onBuyClick: noop, onBrowseFeatured: noop, onCompare: noop,
+})));
+
+test('once a build has parts, a phone folds the starter builds into one Start Over button; an empty build keeps the full row', () => {
+  const toolbar = (html: string) => html.match(/<div class="bp-toolbar[^"]*" role="toolbar"[\s\S]*?<figure/)![0];
+  // An empty build: the chips as they were, and no Start Over button.
+  const blank = toolbar(builderHtml({}));
+  assert.match(blank, /^<div class="bp-toolbar" role="toolbar" aria-label="Build actions"><span class="tb-label">Start From<\/span>/);
+  assert.doesNotMatch(blank, /start-over|Start Over/);
+  assert.doesNotMatch(blank, /Clear Build/);
+  // A build with parts: one real button that says whether its choices are open and which element they are.
+  const built = toolbar(builderHtml(baseSelection(ar15)));
+  assert.match(built, /^<div class="bp-toolbar has-build" role="toolbar" aria-label="Build actions"><span class="tb-label">Start Over From<\/span><button type="button" class="chip start-over" aria-expanded="false" aria-controls="start-menu">Start Over<svg /);
+  assert.equal(Builder.START_OVER_LABEL, 'Start Over');
+  // The same choices as before, in the same order, inside the element the button opens; the helper sentence is with them.
+  const menu = built.match(/<div class="start-menu" id="start-menu">([\s\S]*?)<\/div>/)![1];
+  const names = [...menu.matchAll(/<button class="chip[^"]*"[^>]*>([^<]*)/g)].map((m) => m[1].trim());
+  assert.deepEqual(names, ['Base', 'Budget', 'Best Value', 'Premium', 'Community Builds']);
+  assert.match(menu, /<p class="tb-note">Base is a plain rifle: standard parts, no sights or optic\. Budget, Best Value and Premium are builds from our parts list\.<\/p>$/);
+  // Parts I Own and Clear Build stay beside it, outside the folded part.
+  assert.match(built, /<\/div><button class="chip chip-own">Parts I Own<\/button><button class="chip chip-clear">Clear Build<\/button><\/div>/);
+  // The empty build has the same pieces in the same order, so a wide screen draws both the way it always did.
+  assert.match(blank, /<div class="start-menu" id="start-menu">[\s\S]*<\/div><button class="chip chip-own">Parts I Own<\/button><\/div>/);
+  const css = readFileSync('src/styles.css', 'utf8').replace(/\r\n/g, '\n');
+  // Wide screens: the button is hidden, its wrapper draws nothing of its own, and the sentence still comes last.
+  assert.ok(css.includes('.start-over { display: none; }\n.start-menu { display: contents; }\n'));
+  assert.match(css, /\.tb-note \{ flex-basis: 100%; order: 1; /);
+  // Phones, and only with parts in the build: the button shows and the choices wait until it's opened.
+  const phone = css.match(/@media \(max-width: 599px\) \{\n  \/\* Start Over[\s\S]*?\n\}\n/)![0];
+  assert.ok(phone.includes('  .bp-toolbar.has-build .start-over { display: inline-flex;'));
+  assert.ok(phone.includes('  .bp-toolbar.has-build .start-menu { display: none;'));
+  assert.ok(phone.includes('  .bp-toolbar.has-build.open .start-menu { display: flex; }'));
+  for (const rule of phone.split('\n').filter((l) => /^  \./.test(l))) assert.match(rule, /^  \.bp-toolbar\.has-build[ .]/, rule);
+  // Each choice still goes through the one replace routine (pinned with the Undo tests); choosing one closes the list.
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.ok(src.includes('<div className="start-menu" id={START_MENU_ID} onClick={() => { setStartOpen(false); startButton.current?.focus({ preventScroll: true }); }}>'));
+  assert.ok(src.includes(`aria-expanded={startOpen} aria-controls={START_MENU_ID} onClick={() => setStartOpen(!startOpen)}`));
+});
+
+test('pressing Start Over opens its choices and pressing it again closes them; a choice closes them and leaves the focus on the Start Over button', () => {
+  const page = { platformId: 'ar15', startPart: null, setPlatformId: noop, selection: baseSelection(ar15), setSelection: noop, startOver: noop, openSaved: null, communityOpen: null,
+    onSave: noop, onShare: async () => {}, onCopyLink: noop, onBuyClick: noop, onBrowseFeatured: noop, onCompare: noop };
+  const one = (tree: ReactElement[], name: string) => { const found = withClass(tree, name); assert.equal(found.length, 1, name); return found[0]; };
+  const press = (name: string) => (tree: ReactElement[]) => one(tree, name).props.onClick();
+  /** What the phone's style rules go by: the toolbar's classes, and what the button tells a screen reader. */
+  const state = (tree: ReactElement[]) => [one(tree, 'bp-toolbar').props.className, one(tree, 'start-over').props['aria-expanded']];
+  assert.deepEqual(state(treeAfter(Builder.BuilderPage, page)), ['bp-toolbar has-build', false]);
+  // The `open` class is what shows the choices on a phone (pinned with the style rules above).
+  assert.deepEqual(state(treeAfter(Builder.BuilderPage, page, [press('start-over')])), ['bp-toolbar has-build open', true]);
+  assert.deepEqual(state(treeAfter(Builder.BuilderPage, page, [press('start-over'), press('start-over')])), ['bp-toolbar has-build', false]);
+  // A choice: the list closes, and the focus goes to the Start Over button. The chip that was pressed is hidden as the
+  // list closes, so without this a keyboard user's focus would fall to the top of the page, and the Undo toast would
+  // have nowhere to hand it back to. Nothing is scrolled.
+  const focused: unknown[] = [];
+  const choose = (tree: ReactElement[]) => {
+    (one(tree, 'start-over') as unknown as { ref: { current: unknown } }).ref.current = { focus: (how: unknown) => focused.push(how) };
+    one(tree, 'start-menu').props.onClick();
+  };
+  assert.deepEqual(state(treeAfter(Builder.BuilderPage, page, [press('start-over'), choose])), ['bp-toolbar has-build', false]);
+  assert.deepEqual(focused, [{ preventScroll: true }]);
+  // Each choice sits inside that element, so its press reaches it: the four starter builds and Community Builds.
+  const open = treeAfter(Builder.BuilderPage, page, [press('start-over')]);
+  assert.equal(elementsIn(one(open, 'start-menu')).filter((e) => e.type === 'button').length, 5);
+  // An empty build has no Start Over button, so nothing can be left open on it.
+  assert.deepEqual(withClass(treeAfter(Builder.BuilderPage, { ...page, selection: {} }), 'start-over'), []);
+  assert.equal(one(treeAfter(Builder.BuilderPage, { ...page, selection: {} }), 'bp-toolbar').props.className, 'bp-toolbar');
+  // Clear Build and a change of platform close the list too, so it isn't standing open on the next build. That runs
+  // as the page redraws (no page here), so the line is pinned.
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.ok(src.includes('  useEffect(() => setStartOpen(false), [platformId, chosen === 0]);'));
+  assert.ok(src.includes(`<div className={'bp-toolbar' + (chosen > 0 ? ' has-build' : '') + (startOpen ? ' open' : '')} role="toolbar" aria-label="Build actions">`));
+  assert.ok(src.includes('<button ref={startButton} type="button" className="chip start-over" aria-expanded={startOpen} aria-controls={START_MENU_ID} onClick={() => setStartOpen(!startOpen)}>'));
+  assert.equal(src.match(/setStartOpen\(/g)?.length, 3, 'the button, a choice, and the reset');
+});
+
+test('a phone part row is two lines with a chevron: the name is cut at two lines, the tags and the store link stay, and I Own This moves to the picker', () => {
+  const { platform, sel } = whereToBuyFixture();
+  const lower = whereToBuyWithLower();
+  const html = (p: Platform, build: ReturnType<typeof toBuild>, owned = ownedOf({})) => {
+    const { issues, states } = statesFor(p, build);
+    return strip(renderToStaticMarkup(createElement(PartsList, { platform: p, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned, onToggleOwn: noop, onBuyClick: noop })));
+  };
+  const list = html(platform, toBuild(platform, sel), ownedOf(sel));
+  const rows = [...list.matchAll(/<li class="part-row[^"]*">(.*?)<\/li>/g)].map((m) => m[1]);
+  assert.equal(rows.length, platform.slots.length);
+  // Every row ends with the chevron (a picture of what the row's button does, so hidden from screen readers).
+  for (const row of rows) assert.match(row, /<span class="part-chev" aria-hidden="true">›<\/span>(<div class="mount-ctl">.*)?$/, row);
+  // A chosen part's brand and name sit in their own piece, which is what a phone cuts at two lines; the FFL tag is outside it.
+  const named = rows.filter((r) => r.includes('class="part-name picked"'));
+  assert.ok(named.length > 0);
+  for (const row of named) assert.match(row, /<span class="part-name picked"><span class="part-text"><span class="brand-dim">[^<]*<\/span> [^<]*<\/span>(<span class="ffl"[^>]*>FFL<\/span>)?<span class="sr">\. Change<\/span><\/span>/, row);
+  const lowerList = html(lower.platform, lower.build, lower.owned);
+  assert.match(lowerList, /<span class="part-text"><span class="brand-dim">Acme<\/span> Test lower<\/span><span class="ffl" title="Serialized: ships to an FFL">FFL<\/span><span class="sr">/);
+  // The row's own I Own This button is still in the page for wider screens.
+  assert.ok(list.includes('>I Own This</button>'));
+  const css = readFileSync('src/styles.css', 'utf8').replace(/\r\n/g, '\n');
+  const phone = css.match(/@media \(max-width: 599px\) \{\n  \.parts-head \{ display: none; \}[\s\S]*?\n\}\n/)![0];
+  // Two lines: the slot label and fit tag, then the name beside the price and store; the chevron runs down the right.
+  assert.ok(phone.includes(`grid-template-areas: 'main fit chev' 'main price chev';`));
+  assert.match(phone, /\.part-main \{[^}]*min-height: 44px;/, 'a 44px tap target');
+  assert.match(phone, /\.part-text \{[^}]*-webkit-line-clamp: 2;[^}]*overflow: hidden;/);
+  assert.match(phone, /\.part-chev \{[^}]*display: flex;/);
+  // On a phone the row's I Own This is hidden; the picker lists the part in the build first with the same button.
+  assert.ok(phone.includes('  .part-price .own-btn { display: none; }'));
+  const picker = readFileSync('src/Picker.tsx', 'utf8');
+  assert.ok(picker.includes(`<button className={'own-btn' + (owned ? ' on' : '')} aria-pressed={owned} onClick={() => onChoose(true)}>{owned ? '✓ Owned' : 'I Own This'}</button>`));
+  assert.ok(picker.includes('onChoose={(own) => (c.part.id === selectedId ? onToggleOwn() : onChoose(c.part.id, own))}'));
+  assert.doesNotMatch(css, /\.cand-buy \.own-btn \{[^}]*display: none/);
+  // Nothing else in a filled row is hidden on a phone: fit tag, FFL tag, price label and store link all draw.
+  // (An empty row drops its Optional badge, price cell and chevron: "Add one" and the Empty tag say the rest.)
+  for (const hidden of [...phone.matchAll(/^  ([^{\n]*) \{[^}]*display: none;/gm)].map((m) => m[1])) {
+    assert.ok(['.parts-head', '.part-row.empty .part-price', '.part-row.empty .part-chev', '.part-row.empty .opt', '.part-price .own-btn'].includes(hidden), hidden);
+  }
+  // Wider screens never see the chevron.
+  assert.ok(css.includes('\n.part-chev { display: none; }\n'));
+  // Outside the phone block that is the only rule that names it: nothing can show it, or style it, on a wider screen.
+  assert.deepEqual(css.replace(phone, '').split('\n').filter((l) => l.includes('part-chev')), ['.part-chev { display: none; }']);
+  // The phone's slot label and name rules reach only the parts list's rows. The Parts I Own drawer uses the same two
+  // class names outside a row, and is left as it was (no 27px indent, its own text size).
+  assert.ok(phone.includes('\n  .part-row .part-slot { flex-wrap: wrap; row-gap: 3px; min-height: 20px; padding-left: 27px; }\n'));
+  assert.ok(phone.includes('\n  .part-row .part-name { font-size: 14.5px; line-height: 1.3; }\n'));
+  assert.doesNotMatch(phone, /^  \.part-(slot|name) \{/m);
+  const finder = readFileSync('src/OwnedFinder.tsx', 'utf8');
+  assert.ok(finder.includes('<span className="part-slot">') && finder.includes('<span className="part-name">'));
+  assert.doesNotMatch(finder, /part-row/);
+});
+
+test('the Next button is a phone\'s: from 600px up neither the summary nor the bottom bar draws it, and on a phone nothing hides it', () => {
+  const css = readFileSync('src/styles.css', 'utf8').replace(/\r\n/g, '\n');
+  // One rule hides it, and only from 600px up (the phone layout ends at 599px), so desktop and tablet are as they were.
+  assert.ok(css.includes('\n@media (min-width: 600px) { .next-part { display: none; } }\n'));
+  const naming = css.split('\n').filter((l) => l.includes('next-part'));
+  assert.deepEqual(naming.filter((l) => /display:/.test(l)), ['@media (min-width: 600px) { .next-part { display: none; } }']);
+  // On a phone the bottom bar's button is drawn on a row of its own; no rule there takes it away.
+  assert.deepEqual(naming.filter((l) => l.includes('.dock')), ['  .dock .next-part { flex: 1 0 100%; padding: 10px 16px; }']);
+  assert.equal(naming.length, 4, naming.join('\n'));
+  // The bottom bar itself is never hidden at phone widths (it shows up to 979px), and a `.btn` has no display rule to lose.
+  assert.ok(css.includes('\n.dock { display: none; }\n@media (max-width: 979px) {\n  .dock { display: flex;'));
+  assert.equal(css.match(/\.dock \{ display: none; \}/g)?.length, 1);
+});
+
+test('the drawing\'s callout numbers are drawn at a readable size on a phone and left alone everywhere else', () => {
+  const { calloutScale, CALLOUT_PX } = Callouts;
+  assert.equal(CALLOUT_PX, 12);
+  // Not asked for (any screen wider than a phone), or not measured yet: the drawing as designed.
+  assert.equal(calloutScale(0, 1000, 7), 1);
+  // A rifle drawing 343px wide: the 12-unit numbers come out at 12px, not 4px.
+  const k = calloutScale(343, 1000, 7);
+  assert.ok(Math.abs(12 * k * (343 / 1000) - 12) < 0.01, String(k));
+  assert.ok(12 * k * (343 / 1000) >= 11);
+  // Zoomed in, they need less help; drawn at full size or larger, none. Never smaller than designed.
+  assert.ok(calloutScale(720, 1000, 7) < k);
+  assert.ok(calloutScale(720, 1000, 7) > 1);
+  assert.equal(calloutScale(1000, 1000, 7), 1);
+  assert.equal(calloutScale(1400, 1000, 7), 1);
+  // A crowded row caps the size, so the bubbles (30 units apart at full size) still fit side by side inside the drawing.
+  const crowded = calloutScale(343, 1000, 14);
+  assert.ok(crowded < k);
+  assert.ok(crowded * (30 * 13 + 2 * 24) <= 1000 + 0.001, String(crowded));
+  assert.ok(12 * crowded * (343 / 1000) >= 7, 'still far larger than the 4px it replaces');
+  assert.equal(calloutScale(343, 1000, 0), calloutScale(343, 1000, 1));
+  // The pistol drawing (720 wide).
+  assert.ok(Math.abs(12 * calloutScale(343, 720, 5) * (343 / 720) - 12) < 0.01);
+  // The builder asks for it on phones only; thumbnails and wide screens pass nothing, so they draw as before.
+  const builder = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.ok(builder.includes(`  const phone = useMedia(PHONE_QUERY);`));
+  assert.ok(builder.includes(' bigCallouts={phone}'));
+  assert.equal(readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx$/.test(f) && readFileSync(`src/${f}`, 'utf8').includes('bigCallouts={')).join(), 'BuilderPage.tsx');
+  const bp = readFileSync('src/Blueprint.tsx', 'utf8');
+  assert.ok(bp.includes('const k = compact || !bigCallouts ? 1 : calloutScale(shown, scene.width, perRow);'));
+  // At the designed size nothing in the drawing's markup changes: the same view box, rows, radius and no size override.
+  assert.ok(bp.includes(': `0 ${f(-grow)} ${scene.width} ${f(scene.height + 2 * grow)}`;'));
+  assert.ok(bp.includes('const grow = (k - 1) * 24;'));
+  assert.ok(bp.includes('style={k === 1 ? undefined : { fontSize: f(12 * k) }}'));
 });
 
 test('each one-store cart opens to the parts that store carries, with links, and names the slots it leaves out', () => {
@@ -4149,6 +4542,340 @@ test('a link the browser will not copy stays in a read-only field with a Close b
   const css = readFileSync('src/styles.css', 'utf8');
   assert.match(css, /\.toast \{[^}]*max-width: calc\(100% - 32px\);/);
   assert.match(css, /\.toast-link input \{[^}]*min-width: 0;/);
+});
+
+/**
+ * A stand-in for the browser's history: a stack of entries, with back() answered later (as browsers do) by flush().
+ * It starts on the builder (entry 1) with the home page behind it (entry 0); `at() < 1` means the builder was left.
+ */
+function fakeHistoryWindow() {
+  const stack: { state: unknown; url: string }[] = [{ state: null, url: '/' }, { state: null, url: '/#build' }];
+  let at = 1;
+  const listeners = new Set<() => void>();
+  const queued: (() => void)[] = [];
+  const pushes: { state: unknown; url: unknown }[] = [];
+  let hashChanges = 0;
+  let backs = 0;
+  /** The browser's Forward button, answered at once: onto the entry ahead, if there is one. */
+  const pressForward = () => {
+    if (at === stack.length - 1) return;
+    const from = stack[at].url;
+    at++;
+    if (stack[at].url !== from) hashChanges++;
+    for (const f of [...listeners]) f();
+  };
+  const win = {
+    history: {
+      get state() { return stack[at].state; },
+      pushState(state: unknown, _unused: string, url?: string | null) {
+        pushes.push({ state, url });
+        stack.splice(at + 1, stack.length, { state, url: url ?? stack[at].url });
+        at++;
+      },
+      replaceState(state: unknown, _unused: string, url?: string | null) { stack[at] = { state, url: url ?? stack[at].url }; },
+      back() {
+        backs++;
+        queued.push(() => {
+          if (at === 0) return;
+          const from = stack[at].url;
+          at--;
+          if (stack[at].url !== from) hashChanges++;
+          for (const f of [...listeners]) f();
+        });
+      },
+    },
+    addEventListener(type: string, f: () => void) { if (type === 'popstate') listeners.add(f); },
+    removeEventListener(type: string, f: () => void) { if (type === 'popstate') listeners.delete(f); },
+  };
+  const flush = () => { while (queued.length) queued.shift()!(); };
+  return { win, flush, at: () => at, url: () => stack[at].url, pushes, hashChanges: () => hashChanges, pressBack: () => { win.history.back(); flush(); }, pressForward, backs: () => backs };
+}
+
+test('Back closes an open drawer without leaving the builder, and a drawer closed another way takes its history entry with it', () => {
+  // Back with a drawer open: the drawer is told to close, and the page is still the builder.
+  let h = fakeHistoryWindow();
+  let hold = DrawerBack.createDrawerHistory(h.win);
+  let closed = 0;
+  let release = hold(() => { closed++; });
+  assert.equal(h.at(), 2, 'opening a drawer adds one entry');
+  assert.equal(h.pushes.length, 1);
+  assert.equal(h.pushes[0].url, undefined, 'the entry has the page\'s own address, so the app\'s hashchange listener hears nothing');
+  assert.equal(h.url(), '/#build');
+  h.pressBack();
+  assert.equal(closed, 1);
+  assert.equal(h.at(), 1, 'still on the builder');
+  // The drawer then goes (React runs the release as it unmounts): nothing more happens to the history.
+  release();
+  h.flush();
+  assert.equal(h.at(), 1);
+  assert.equal(closed, 1);
+  // The next Back is the browser's own: it leaves the builder as it always did, and no drawer is told anything.
+  h.pressBack();
+  assert.equal(h.at(), 0);
+  assert.equal(closed, 1);
+
+  // Closed another way (the Close button, Escape, the scrim, choosing a part): its entry is removed, and nothing closes twice.
+  h = fakeHistoryWindow();
+  hold = DrawerBack.createDrawerHistory(h.win);
+  closed = 0;
+  release = hold(() => { closed++; });
+  assert.equal(h.at(), 2);
+  release();
+  h.flush();
+  assert.equal(h.at(), 1, 'back on the builder\'s own entry');
+  assert.equal(closed, 0);
+  assert.equal(h.hashChanges(), 0, 'the address never changed');
+  release();
+  h.flush();
+  assert.equal(h.at(), 1, 'a second release does nothing');
+  // The same page then opens another drawer: Back closes that one, and it isn't mistaken for the earlier removal.
+  let second = 0;
+  const releaseSecond = hold(() => { second++; });
+  assert.equal(h.at(), 2);
+  h.pressBack();
+  assert.equal(second, 1);
+  assert.equal(h.at(), 1);
+  releaseSecond();
+  h.flush();
+  assert.equal(h.at(), 1);
+
+  // One drawer closes and another opens before the browser has answered the first one's removal:
+  // the second stays open, on an entry of its own, and Back still closes it without leaving.
+  h = fakeHistoryWindow();
+  hold = DrawerBack.createDrawerHistory(h.win);
+  let a = 0;
+  let b = 0;
+  const releaseA = hold(() => { a++; });
+  releaseA();
+  const releaseB = hold(() => { b++; });
+  h.flush();
+  assert.deepEqual([a, b], [0, 0], 'the removal of the first is not read as Back for the second');
+  assert.ok(h.at() >= 2, 'the open drawer still has an entry between it and the builder');
+  h.pressBack();
+  assert.deepEqual([a, b], [0, 1]);
+  assert.ok(h.at() >= 1, 'still on the builder');
+  releaseB();
+  h.flush();
+  assert.ok(h.at() >= 1);
+  assert.equal(h.url(), '/#build');
+
+  // The app moved to another page while the drawer was open (its own pushState): the drawer's release leaves that alone.
+  h = fakeHistoryWindow();
+  hold = DrawerBack.createDrawerHistory(h.win);
+  release = hold(noop);
+  h.win.history.pushState(null, '', '/#saved');
+  release();
+  h.flush();
+  assert.equal(h.url(), '/#saved', 'no step back that would undo the page change');
+  assert.equal(h.hashChanges(), 0);
+
+  // Forward onto a drawer's old entry (the drawer was closed by Back) opens nothing, and leaves that entry current
+  // with no drawer open: the next drawer reuses it rather than adding one.
+  h = fakeHistoryWindow();
+  hold = DrawerBack.createDrawerHistory(h.win);
+  closed = 0;
+  release = hold(() => { closed++; });
+  h.pressBack();
+  release();
+  h.flush();
+  h.pressForward();
+  assert.equal(h.at(), 2, 'on the old drawer entry');
+  assert.equal(closed, 1, 'Forward closes nothing');
+  let reopened = 0;
+  const releaseReopened = hold(() => { reopened++; });
+  assert.equal(h.at(), 2, 'no second entry');
+  assert.equal(h.pushes.length, 1);
+  h.pressBack();
+  assert.equal(reopened, 1);
+  assert.equal(h.at(), 1);
+  releaseReopened();
+  h.flush();
+  assert.equal(h.at(), 1);
+
+  // A browser that refuses history changes (a sandboxed frame): the drawer just works as before.
+  const refused = { history: { state: null, pushState() { throw new Error('no'); }, replaceState() { throw new Error('no'); }, back() { throw new Error('never asked'); } }, addEventListener: noop, removeEventListener: noop };
+  const none = DrawerBack.createDrawerHistory(refused)(() => assert.fail('never closed by Back'));
+  none();
+
+  // The shared drawer hook: every drawer built on it (the picker, Parts I Own) gets this, with the newest close routine.
+  const ui = readFileSync('src/ui.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(ui.includes(`    const release = holdDrawer(() => closeFn.current());\n`));
+  assert.ok(ui.includes(`      release();\n`));
+  assert.equal(ui.match(/ = holdDrawer\(/g)?.length, 1);
+  // One keeper for the page, made once as the page opens and shared by every drawer: a keeper per drawer would each
+  // hear every Back press, and each would count the other's steps as the visitor's.
+  assert.equal(ui.match(/createDrawerHistory\(window\)/g)?.length, 1, 'one history keeper for the page');
+  assert.ok(ui.includes(`const drawerHistory = typeof window === 'undefined' ? null : createDrawerHistory(window);\n`));
+  assert.ok(ui.includes(`function holdDrawer(onBack: () => void) {\n  return drawerHistory ? drawerHistory(onBack) : () => {};\n}\n`));
+  assert.equal(ui.match(/\bdrawerHistory\b(?!\.ts|')/g)?.length, 3, 'made once, used in one place');
+  // The app's own routing is untouched: it listens for hashchange only, and the drawer never changes the address.
+  const app = readFileSync('src/App.tsx', 'utf8');
+  assert.doesNotMatch(app, /popstate/);
+  assert.ok(app.includes(`window.addEventListener('hashchange', onHash);`));
+  const keeper = readFileSync('src/drawerHistory.ts', 'utf8');
+  assert.doesNotMatch(keeper, /location|hashchange/);
+  assert.equal(keeper.match(/\.pushState\(/g)?.length, 1);
+  assert.match(keeper, /\.pushState\(entry, ''\);/);
+});
+
+test('two drawers open at once each have their own history entry: Back closes the newest, then the one under it, and never leaves the builder early', () => {
+  // The page can't open two today (the page behind a drawer can't be used), but the keeper doesn't rely on that.
+  let h = fakeHistoryWindow();
+  let hold = DrawerBack.createDrawerHistory(h.win);
+  let told: string[] = [];
+  let releaseA = hold(() => { told.push('a'); });
+  let releaseB = hold(() => { told.push('b'); });
+  assert.equal(h.at(), 3, 'an entry each');
+  assert.equal(h.pushes.length, 2);
+  assert.equal(h.url(), '/#build');
+  // Back, Back: the newest drawer first, then the older one, each still on the builder.
+  h.pressBack();
+  assert.deepEqual(told, ['b']);
+  assert.equal(h.at(), 2);
+  releaseB();
+  h.flush();
+  assert.equal(h.at(), 2, 'the drawer Back closed has no entry left to remove, and the other drawer keeps its own');
+  h.pressBack();
+  assert.deepEqual(told, ['b', 'a']);
+  assert.equal(h.at(), 1, 'still on the builder');
+  releaseA();
+  h.flush();
+  assert.equal(h.at(), 1);
+  assert.equal(h.hashChanges(), 0);
+  // Only now does Back leave, and it tells no drawer anything.
+  h.pressBack();
+  assert.equal(h.at(), 0);
+  assert.deepEqual(told, ['b', 'a']);
+
+  // The newest is closed by its Close button: one entry goes, and Back then closes the one under it.
+  h = fakeHistoryWindow();
+  hold = DrawerBack.createDrawerHistory(h.win);
+  told = [];
+  releaseA = hold(() => { told.push('a'); });
+  releaseB = hold(() => { told.push('b'); });
+  releaseB();
+  h.flush();
+  assert.equal(h.at(), 2);
+  assert.deepEqual(told, []);
+  h.pressBack();
+  assert.deepEqual(told, ['a']);
+  assert.equal(h.at(), 1);
+  releaseA();
+  h.flush();
+  assert.equal(h.at(), 1);
+
+  // The older one goes first while the newer stays open: the newer one is the one Back then closes, and only once.
+  h = fakeHistoryWindow();
+  hold = DrawerBack.createDrawerHistory(h.win);
+  told = [];
+  releaseA = hold(() => { told.push('a'); });
+  releaseB = hold(() => { told.push('b'); });
+  releaseA();
+  h.flush();
+  assert.equal(h.at(), 2, 'one entry left for the one drawer left');
+  assert.deepEqual(told, []);
+  h.pressBack();
+  assert.deepEqual(told, ['b'], 'not the drawer that had already gone');
+  assert.equal(h.at(), 1);
+  releaseB();
+  h.flush();
+  assert.equal(h.at(), 1);
+
+  // A drawer closed by its Close button is forgotten: a later Back is the browser's own and tells it nothing.
+  h = fakeHistoryWindow();
+  hold = DrawerBack.createDrawerHistory(h.win);
+  told = [];
+  releaseA = hold(() => { told.push('a'); });
+  releaseA();
+  h.flush();
+  h.pressBack();
+  assert.deepEqual(told, []);
+  assert.equal(h.at(), 0);
+
+  // A second drawer opened while the first one's entry is current never takes that entry over.
+  const keeper = readFileSync('src/drawerHistory.ts', 'utf8');
+  assert.ok(keeper.includes('if (isDrawerEntry(win.history.state) && ownSteps === 0 && open.length === 0) win.history.replaceState(entry, \'\');'));
+});
+
+test('a page that opens on a drawer\'s leftover history entry steps back off it once, so the first Back press is not a dead one', () => {
+  // A reload (or a tab the phone discarded and restored) with a drawer open: the drawer is gone, its entry is current.
+  let h = fakeHistoryWindow();
+  DrawerBack.createDrawerHistory(h.win)(noop);
+  assert.equal(h.at(), 2);
+  let closed = 0;
+  // The page opens again: a new keeper, no drawer.
+  let hold = DrawerBack.createDrawerHistory(h.win);
+  assert.equal(h.backs(), 1, 'one step back, asked for as the page opens');
+  h.flush();
+  assert.equal(h.at(), 1, 'on the builder\'s own entry');
+  assert.equal(h.url(), '/#build');
+  assert.equal(h.hashChanges(), 0, 'the address is the same, so the app\'s page routing hears nothing');
+  // The first Back now does what it says.
+  h.pressBack();
+  assert.equal(h.at(), 0);
+
+  // It is one step, once: nothing more is asked for however long the page stays open, drawers or not.
+  h = fakeHistoryWindow();
+  DrawerBack.createDrawerHistory(h.win)(noop);
+  hold = DrawerBack.createDrawerHistory(h.win);
+  h.flush();
+  assert.equal(h.backs(), 1);
+  let release = hold(() => { closed++; });
+  assert.equal(h.at(), 2, 'the next drawer gets an entry of its own');
+  h.pressBack();
+  assert.equal(closed, 1);
+  assert.equal(h.at(), 1);
+  release();
+  h.flush();
+  assert.equal(h.at(), 1);
+  assert.equal(h.backs(), 2, 'the page-open step and the visitor\'s own Back, nothing else');
+
+  // A page that opens on an ordinary entry is left alone: no step back, so it can never leave the site.
+  h = fakeHistoryWindow();
+  hold = DrawerBack.createDrawerHistory(h.win);
+  h.flush();
+  assert.equal(h.backs(), 0);
+  assert.equal(h.at(), 1);
+  // Even two leftover entries in a row cost one step, never a run of them (the second heals when a drawer next opens and closes).
+  h = fakeHistoryWindow();
+  h.win.history.pushState({ drawer: 1 }, '');
+  h.win.history.pushState({ drawer: 2 }, '');
+  hold = DrawerBack.createDrawerHistory(h.win);
+  h.flush();
+  assert.equal(h.backs(), 1);
+  assert.equal(h.at(), 2);
+  release = hold(noop);
+  assert.equal(h.at(), 2, 'reused');
+  release();
+  h.flush();
+  assert.equal(h.at(), 1);
+
+  // A drawer that opens before the browser has answered that step (a price-drop link opens the picker with the page):
+  // it stays open, it isn't told to close by our own step, and Back still closes it on the builder.
+  h = fakeHistoryWindow();
+  DrawerBack.createDrawerHistory(h.win)(noop);
+  hold = DrawerBack.createDrawerHistory(h.win);
+  closed = 0;
+  release = hold(() => { closed++; });
+  h.flush();
+  assert.equal(closed, 0);
+  assert.ok(h.at() >= 2, 'an entry still stands between the drawer and the builder');
+  h.pressBack();
+  assert.equal(closed, 1);
+  assert.ok(h.at() >= 1, 'still on the builder');
+  assert.equal(h.url(), '/#build');
+  release();
+  h.flush();
+  assert.ok(h.at() >= 1);
+  assert.equal(h.hashChanges(), 0);
+
+  // A browser that refuses: nothing breaks, and nothing is counted as a step on its way.
+  const refused = { history: { state: { drawer: 1 }, pushState() { throw new Error('no'); }, replaceState() { throw new Error('no'); }, back() { throw new Error('no'); } }, addEventListener: noop, removeEventListener: noop };
+  DrawerBack.createDrawerHistory(refused)(() => assert.fail('never closed by Back'))();
+  // The step is taken only on our own mark, and only where the keeper is made.
+  const keeper = readFileSync('src/drawerHistory.ts', 'utf8');
+  assert.equal(keeper.match(/\.back\(\)/g)?.length, 2, 'the page-open step and a closed drawer\'s own');
+  assert.doesNotMatch(keeper, /\.go\(|\.forward\(|while \(|for \(/);
 });
 
 /* ------------------------------------------------------------------ Undo for every whole-build replace */

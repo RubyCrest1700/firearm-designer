@@ -1,4 +1,5 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { calloutScale } from './callouts';
 import { mountsFor } from './data/addons';
 import { AR_PROFILES, type ArPiece } from './data/arProfiles';
 import { OPTIC_PROFILES } from './data/opticProfiles';
@@ -2977,7 +2978,7 @@ export function sceneFor(platform: Platform, build: Build, place: Placement = {}
   return platform.family === 'Rifle' ? rifle(platform, build, place) : pistol(platform, build);
 }
 
-export function Blueprint({ platform, build, place, states, active, onPick, onHover, onMove, compact }: {
+export function Blueprint({ platform, build, place, states, active, onPick, onHover, onMove, compact, bigCallouts }: {
   platform: Platform;
   build: Build;
   place?: Placement;
@@ -2989,8 +2990,22 @@ export function Blueprint({ platform, build, place, states, active, onPick, onHo
   onMove?: (slot: string, at: number) => void;
   /** Thumbnail mode: no callouts, dimensions or interaction. */
   compact?: boolean;
+  /** Phones: draw the callout numbers larger, so they are readable when the drawing is shown small (see `k` below). */
+  bigCallouts?: boolean;
 }) {
   const scene = sceneFor(platform, build, place);
+  const svgRef = useRef<SVGSVGElement>(null);
+  /** The drawing's width on screen in px, measured only when larger callouts are asked for; 0 until then. */
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!bigCallouts || !el || typeof ResizeObserver === 'undefined') { setShown(0); return; }
+    const read = () => setShown(Math.round(el.getBoundingClientRect().width));
+    read();
+    const seen = new ResizeObserver(read);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [bigCallouts]);
   const drag = useRef<{ slot: string; x: number; at: number; k: number; moved: boolean } | null>(null);
   const dragged = useRef(false);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -3008,15 +3023,25 @@ export function Blueprint({ platform, build, place, states, active, onPick, onHo
     .sort((a, b) => a.z - b.z);
   // One callout per slot: when a part is drawn in several pieces (a base gun with factory parts), the first gets it.
   const labeled = pieces.filter((p, i) => p.slot && (build[p.slot] || p.factoryOf || !optional.has(p.slot)) && pieces.findIndex((q) => q.slot === p.slot) === i);
-  const labels = compact ? [] : placeLabels(labeled, 24, scene.width - 24, scene.rows);
+  // On a phone the drawing is shown at about a third of its designed size, which makes the callout numbers too small
+  // to read. There (bigCallouts) they are drawn k times larger, so they come out at their designed size on screen.
+  // Each bubble then grows outward by `grow`, away from the gun, and the drawing gets that much taller at the top and
+  // the bottom to hold them. At k = 1 (every other screen) all of this leaves the drawing exactly as it was.
+  const perRow = Math.max(...(['top', 'bottom'] as const).map((row) => labeled.filter((p) => p.row === row).length));
+  const k = compact || !bigCallouts ? 1 : calloutScale(shown, scene.width, perRow);
+  const r = 12 * k;
+  const grow = (k - 1) * 24;
+  const labels = compact ? [] : placeLabels(labeled, 24 * k, scene.width - 24 * k, [scene.rows[0] - grow / 2, scene.rows[1] + grow / 2], 30 * k);
+  /** A dimension line below the bottom row of callouts moves down with that row's growth. */
+  const dimY = (y: number) => (y > scene.rows[1] ? y + grow : y);
   const [cx0, cx1, cy] = scene.center;
   // Thumbnails crop to the drawing itself.
   const viewBox = compact
     ? (platform.family === 'Rifle' ? `20 60 ${scene.width - 40} ${scene.height - 140}` : '90 40 540 400')
-    : `0 0 ${scene.width} ${scene.height}`;
+    : `0 ${f(-grow)} ${scene.width} ${f(scene.height + 2 * grow)}`;
 
   return (
-    <svg className={'bp' + (compact ? ' bp-thumb' : '')} viewBox={viewBox} role={compact ? 'img' : 'group'} aria-label={`${platform.name} build drawing`}>
+    <svg ref={svgRef} className={'bp' + (compact ? ' bp-thumb' : '')} viewBox={viewBox} role={compact ? 'img' : 'group'} aria-label={`${platform.name} build drawing`}>
       <path className="bp-center" d={`M${cx0},${cy} L${cx1},${cy}`} />
       {pieces.map((p, i) => {
         const own = p.slot ? states[p.slot] ?? 'empty' : 'static';
@@ -3070,11 +3095,11 @@ export function Blueprint({ platform, build, place, states, active, onPick, onHo
         return (
           <g key={'c-' + slot} className={'bp-callout ' + (states[slot] ?? 'empty') + (slot === active ? ' active' : '')} aria-hidden="true"
             onClick={() => onPick?.(slot)} onMouseEnter={() => onHover?.(slot)} onMouseLeave={() => onHover?.(null)}>
-            <path d={`M${x},${y + dir * 12} L${x},${y + dir * 22} L${tx},${ty}`} />
+            <path d={`M${x},${f(y + dir * r)} L${x},${f(y + dir * (r + 10))} L${tx},${ty}`} />
             <circle cx={tx} cy={ty} r="2.4" className="tip" />
-            <circle cx={x} cy={y} r="12" className="bubble" />
-            <text x={x} y={y} dy="0.36em" textAnchor="middle">{numberOf.get(slot)}</text>
-            <circle cx={x} cy={y} r="16" className="hit" />
+            <circle cx={x} cy={y} r={f(r)} className="bubble" />
+            <text x={x} y={y} dy="0.36em" textAnchor="middle" style={k === 1 ? undefined : { fontSize: f(12 * k) }}>{numberOf.get(slot)}</text>
+            <circle cx={x} cy={y} r={f(16 * k)} className="hit" />
           </g>
         );
       })}
@@ -3088,7 +3113,7 @@ export function Blueprint({ platform, build, place, states, active, onPick, onHo
           </g>
         </g>
       ))}
-      {!compact && [...scene.dims, ...pieces.filter((p) => p.dim && p.slot && (p.slot === active || p.slot === dragging)).map((p) => p.dim!)].map(([x0, x1, y, text], i) => (
+      {!compact && [...scene.dims, ...pieces.filter((p) => p.dim && p.slot && (p.slot === active || p.slot === dragging)).map((p) => p.dim!)].map(([x0, x1, y0, text]) => [x0, x1, dimY(y0), text] as const).map(([x0, x1, y, text], i) => (
         <g key={i} className="bp-dim" aria-hidden="true">
           <path d={`M${x0},${y - 9} L${x0},${y + 9} M${x1},${y - 9} L${x1},${y + 9} M${x0},${y} L${x1},${y}`} />
           <path d={`M${x0 + 9},${y - 4} L${x0},${y} L${x0 + 9},${y + 4} M${x1 - 9},${y - 4} L${x1},${y} L${x1 - 9},${y + 4}`} />
@@ -3101,9 +3126,8 @@ export function Blueprint({ platform, build, place, states, active, onPick, onHo
 }
 
 /** Spread callout bubbles along a top and a bottom row so they never overlap. */
-function placeLabels(pieces: Piece[], minX: number, maxX: number, rows: [number, number]) {
+function placeLabels(pieces: Piece[], minX: number, maxX: number, rows: [number, number], GAP = 30) {
   const out: { slot: string; x: number; y: number; tx: number; ty: number }[] = [];
-  const GAP = 30;
   for (const [i, row] of (['top', 'bottom'] as const).entries()) {
     const items = pieces.filter((p) => p.row === row).sort((a, b) => a.target[0] - b.target[0]);
     const xs = items.map((p) => p.target[0]);

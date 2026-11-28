@@ -336,7 +336,7 @@ h1 { font: 700 clamp(28px, 4.2vw, 40px)/1.08 var(--f-head); letter-spacing: -.00
 .chip:hover { border-color: var(--ink); }
 .chip-amt { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; margin-left: 2px; }
 .chip-tag { margin-left: 2px; padding: 1px 6px; border-radius: 99px; background: var(--note-soft); color: var(--note); font-size: 11px; font-weight: 600; vertical-align: 1px; }
-.tb-note { flex-basis: 100%; margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.tb-note { flex-basis: 100%; order: 1; margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
 /* A starter chip carries a price and up to three tags: wrap between the tags when it won't fit its line, never mid-tag. */
 .bp-toolbar .chip { white-space: normal; border-radius: 18px; }
 .chip-amt, .chip-tag { white-space: nowrap; }
@@ -350,6 +350,22 @@ h1 { font: 700 clamp(28px, 4.2vw, 40px)/1.08 var(--f-head); letter-spacing: -.00
 @media (max-width: 479px) { .bp-toolbar .chip { text-align: left; } }
 .chip-clear { margin-left: auto; color: var(--err); border-color: transparent; background: none; }
 .chip-clear:hover { background: var(--err-soft); border-color: transparent; }
+/* The Start Over button is for phones. Wider screens hide it, and the wrapper around the starter builds draws nothing
+   of its own there, so the toolbar is laid out exactly as before (the helper sentence still comes last: order above). */
+.start-over { display: none; }
+.start-menu { display: contents; }
+@media (max-width: 599px) {
+  /* Start Over: once the build has a part, the starter builds and their helper sentence wait behind one button,
+     with Parts I Own and Clear Build beside it. An empty build keeps the full row of chips. */
+  .bp-toolbar.has-build .tb-label { display: none; }
+  .bp-toolbar.has-build .start-over { display: inline-flex; align-items: center; gap: 6px; }
+  .bp-toolbar.has-build .start-over svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+  .bp-toolbar.has-build.open .start-over { border-color: var(--ink); }
+  .bp-toolbar.has-build.open .start-over svg { transform: rotate(180deg); }
+  .bp-toolbar.has-build .start-menu { display: none; order: 2; flex: 1 0 100%; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  .bp-toolbar.has-build.open .start-menu { display: flex; }
+  .bp-toolbar.has-build .tb-note { margin-top: 4px; }
+}
 
 /* parts list */
 .parts { overflow: hidden; }
@@ -387,19 +403,37 @@ h1 { font: 700 clamp(28px, 4.2vw, 40px)/1.08 var(--f-head); letter-spacing: -.00
 .mount-pos span { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .weight-line { font-size: 13.5px; margin: 6px 0 0; color: var(--muted); line-height: 1.45; }
 .weight-line b { color: var(--ink); }
+.part-chev { display: none; }
 .x { border: 0; background: none; color: var(--faint); font-size: 18px; line-height: 1; padding: 2px 4px; border-radius: 4px; }
 .x:hover { color: var(--err); background: var(--err-soft); }
 @media (max-width: 599px) {
   .parts-head { display: none; }
-  .part-row { grid-template-columns: 30px minmax(0, 1fr) auto; grid-template-areas: 'no main fit' 'no main price'; row-gap: 2px; padding: 12px 14px; }
-  .part-no { grid-area: no; align-self: start; }
-  .part-main { grid-area: main; }
-  .part-fit { grid-area: fit; }
-  .part-price { grid-area: price; }
-  .part-price .src { max-width: 130px; }
-  .part-row.empty { grid-template-areas: 'no main fit'; }
+  /* Two lines a row: the slot label (its number in front) and the fit tag, then the name, two lines at most, beside
+     the price and store. The chevron down the right edge shows that the row opens the picker. */
+  .part-row { grid-template-columns: minmax(0, 1fr) auto 14px; grid-template-areas: 'main fit chev' 'main price chev'; gap: 0 8px; padding: 8px 8px 8px 12px; align-items: start; }
+  .part-no { grid-row: 1; grid-column: 1; width: 20px; height: 20px; font-size: 11px; }
+  .part-main { grid-area: main; min-height: 44px; padding: 0; gap: 3px; }
+  /* These two are scoped to the row: the Parts I Own drawer uses the same class names and keeps its own layout. */
+  .part-row .part-slot { flex-wrap: wrap; row-gap: 3px; min-height: 20px; padding-left: 27px; }
+  .part-row .part-name { font-size: 14.5px; line-height: 1.3; }
+  .part-name.picked { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+  .part-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+  .part-name.picked .ffl { margin: 1px 0 0 6px; }
+  .part-fit { grid-area: fit; min-height: 20px; }
+  .part-price { grid-area: price; max-width: 136px; }
+  .part-price .src { max-width: none; }
+  /* I Own This is in the picker on a phone, on the part in the build, which the picker lists first. */
+  .part-price .own-btn { display: none; }
+  .part-chev { grid-area: chev; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; font: 400 22px/1 var(--f-sans); color: var(--faint); cursor: pointer; }
+  /* An empty slot is one line when its label and "Add one" fit side by side, in a button still 44px tall. */
+  .part-row.empty { grid-template-areas: 'main fit chev'; padding-top: 2px; padding-bottom: 2px; }
+  .part-row.empty .part-main { flex-direction: row; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 2px 10px; padding: 12px 0 4px; }
+  .part-row.empty .part-no, .part-row.empty .part-fit { margin-top: 12px; }
+  /* "Add one" already says the slot is optional (a required one says "Choose a barrel"), as in the side column on wide screens. */
+  .part-row.empty .opt { display: none; }
   .part-row.empty .part-price { display: none; }
-  .part-slot { flex-wrap: wrap; row-gap: 3px; }
+  .part-row.empty .part-chev { display: none; }
+  .mount-ctl { grid-column: 1 / -1; }
   .src { font-size: 12.5px; }
 }
 @media (min-width: 600px) and (max-width: 979px) {
@@ -521,7 +555,16 @@ tr:first-child td { border-top: 0; }
   .dock-lead { white-space: nowrap; }
   .dock .status { font-size: 13px; margin-top: 3px; }
   .dock .btn { padding: 11px 18px; }
+  /* The next required part's button takes a row of its own under the total. */
+  .dock { flex-wrap: wrap; row-gap: 8px; }
+  .dock > div { flex: 1 1 0; min-width: 0; }
+  .dock .next-part { flex: 1 0 100%; padding: 10px 16px; }
 }
+/* "Next: choose a barrel": opens the picker for the next required part still missing. It belongs to the phone layout
+   (599px and below): from 600px up it isn't drawn, in the summary or the bottom bar, so wider screens are as they were. */
+.next-part { border-color: var(--cta); color: var(--cta); white-space: normal; }
+.summary .next-part { width: 100%; margin-top: 10px; }
+@media (min-width: 600px) { .next-part { display: none; } }
 
 /* ------------------------------------------------------------------- picker */
 
