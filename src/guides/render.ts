@@ -8,7 +8,7 @@ import { buyUrl, retailerName } from '../data/retailers';
 import { bestOffer, estimateNote, estimatedCount, isEstimate, money, noPriceNote, partsLabel, presetSelection, priceLabel, priceText, unpricedCount, worst } from '../engine';
 import type { Part, Platform, Severity, Tier } from '../types';
 import { GUIDES, type AcrossChart, type FitChart, type Guide, type PairChart } from './content';
-import { titleCase } from '../text';
+import { nameWithArticle, titleCase } from '../text';
 import { COMMUNITY_API, CONTENT_SECURITY_POLICY } from '../config';
 import { fontTags } from '../fonts';
 import { SBR_MESSAGE } from '../data/helpers';
@@ -260,7 +260,10 @@ function layout(o: { title: string; description: string; path: string; body: str
 <title>${esc(o.title)}</title>${o.notFound ? '\n<meta name="robots" content="noindex" />' : ''}
 <meta name="description" content="${esc(o.description)}" />
 <link rel="canonical" href="${SITE}${o.path}" />
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+<link rel="manifest" href="/site.webmanifest" />
 <meta name="theme-color" content="#0e2a47" />
 <meta property="og:site_name" content="Drop-In Builds" />
 <meta property="og:type" content="article" />
@@ -289,11 +292,34 @@ ${o.jsonLd.map((j) => `<script type="application/ld+json">${JSON.stringify(j).re
 `;
 }
 
-export function guidePage(g: Guide, builtAt: string) {
+/**
+ * The one builder a guide is about, or nothing when its charts reach into more than one (a light guide that covers
+ * Glock and Sig pistols).
+ */
+function guideBuilder(g: Guide) {
+  const ids = new Set([g.platform, ...g.charts.flatMap((c) => ('slot' in c ? c.models.map((m) => m.platform) : []))].map((id) => platformOf(id).id));
+  return ids.size === 1 ? platformOf(g.platform) : undefined;
+}
+
+/**
+ * The platform page a guide's breadcrumb leads to: its own model's page, or the whole builder's page when the guide
+ * has a wider breadcrumb label of its own. Nothing for a guide that covers more than one builder.
+ */
+function guideHome(g: Guide) {
+  const platform = guideBuilder(g);
+  if (!platform) return undefined;
+  return g.crumb ? PAGE_VIEWS.find((p) => p.pageId === platform.id) : platform;
+}
+
+export function guidePage(g: Guide) {
   const platform = platformOf(g.platform);
   const path = `/faq/${g.slug}/`;
+  const home = guideHome(g);
+  const crumb = esc(g.crumb ?? platform.name);
+  // The link-preview picture: the builder's own card, as on its platform page, or the site's card.
+  const image = guideBuilder(g) ? `/og/${platform.id}.png` : '/og/site.png';
   const body = `
-  <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> › <a href="/faq/">FAQ</a> › <span>${esc(g.crumb ?? platform.name)}</span></nav>
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> › <a href="/faq/">FAQ</a> › ${home ? `<a href="/build/${platformSlug(home)}/">${crumb}</a>` : `<span>${crumb}</span>`}</nav>
   <article>
     <h1>${esc(g.h1)}</h1>
     <p class="lede">${esc(g.lede)}</p>${legalNoticeHtml(raisesShortBarrelNotice(platform, guideBarrels(platform, g)))}
@@ -316,7 +342,7 @@ export function guidePage(g: Guide, builtAt: string) {
     <section class="sources">
       ${g.sources.length ? `<h2>Sources</h2>
       <ul>${g.sources.map((s) => `<li><a href="${esc(s.url)}" rel="noopener" target="_blank">${esc(s.label)}</a></li>`).join('')}</ul>` : ''}
-      <p class="muted">Updated ${shortDate(builtAt)}.</p>
+      <p class="muted">Updated ${shortDate(g.updated)}.</p>
     </section>
     ${relatedHtml(g)}
   </article>`;
@@ -325,8 +351,9 @@ export function guidePage(g: Guide, builtAt: string) {
     description: g.description,
     path,
     body,
+    image,
     jsonLd: [
-      { '@context': 'https://schema.org', '@type': 'Article', headline: g.title, description: g.description, dateModified: builtAt, mainEntityOfPage: SITE + path, publisher: { '@type': 'Organization', name: 'Drop-In Builds', url: SITE } },
+      { '@context': 'https://schema.org', '@type': 'Article', headline: g.title, description: g.description, image: SITE + image, dateModified: g.updated, mainEntityOfPage: SITE + path, publisher: { '@type': 'Organization', name: 'Drop-In Builds', url: SITE } },
       { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [
         { '@type': 'ListItem', position: 1, name: 'Home', item: SITE + '/' },
         { '@type': 'ListItem', position: 2, name: 'FAQ', item: SITE + '/faq/' },
@@ -389,7 +416,12 @@ const answerHtml = (f: (typeof FAQ_ITEMS)[number]) => {
   return `${html.slice(0, at)}<a href="${esc(f.link.href)}">${t}</a>${html.slice(at + t.length)}`;
 };
 
-export function indexPage(builtAt: string) {
+/**
+ * The FAQ index carries no date of its own: its "Updated" day is the newest of the guides' own days, so it moves
+ * when a guide's text does and not with every build.
+ */
+export function indexPage() {
+  const updated = GUIDES.map((g) => g.updated).sort().pop()!;
   const makers = [...new Set(GUIDES.map((g) => platformOf(g.platform).maker))];
   const body = `
   <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> › <span>FAQ</span></nav>
@@ -410,7 +442,7 @@ export function indexPage(builtAt: string) {
     </ul>
   </section>`).join('')}
   <p><a class="cta" href="/#build">Open the Builder</a></p>
-  <p class="muted">Every fit chart is checked part against part with the same rules the builder uses. Updated ${shortDate(builtAt)}.</p>`;
+  <p class="muted">Every fit chart is checked part against part with the same rules the builder uses. Updated ${shortDate(updated)}.</p>`;
   return layout({
     title: pageTitle('FAQ: Glock, Sig, M&P, Hellcat and AR-15 Parts Compatibility'),
     description: 'How Drop-In Builds works, plus fit charts for Glock, Sig, S&W M&P 2.0, Springfield Hellcat and AR-15 parts: slides, frames, barrels, optics and more.',
@@ -521,7 +553,8 @@ export function platformPage(platform: PageView) {
   </article>`;
   return layout({
     title: pageTitle(`${platform.name} Build Planner: Parts, Fit and Prices`, `${platform.name} Build Planner`),
-    description: `Plan a ${platform.name} build part by part. ${platform.parts.length} parts checked for fit, prices compared across retailers, and starter builds from ${money(budget)}.${budgetEstimates ? ' Some prices are estimates.' : ''}`,
+    /** Owner-approved wording (2026-11-27). The name takes "a" or "an" by how it's said: "Plan an AR-15 build", "Plan a Glock 19 build". */
+    description: `Plan ${nameWithArticle(platform.name)} build part by part. ${platform.parts.length} parts checked for fit, prices compared across retailers, and starter builds from ${money(budget)}.${budgetEstimates ? ' Some prices are estimates.' : ''}`,
     path,
     body,
     image: `/og/${platform.id}.png`,
