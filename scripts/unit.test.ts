@@ -2433,13 +2433,15 @@ test("the Worker's own copy of the short NFA notice is the site's, character for
 
 test("the Worker says \"a\" or \"an\" before a platform or model name exactly as the site does (owner-approved D10, 2026-11-27)", () => {
   // worker/src/share.js can't import src/text.ts, so it keeps its own nameWithArticle. Both run here on every name the
-  // Worker can show: the price index's platform names (the site's own), its fallback names, the model names and the ids.
+  // Worker can show: the price index's platform names (the site's own), its fallback names, the model names and the ids,
+  // plus made-up names so the two copies are compared beyond today's names.
+  // The Worker's fallback names are deliberately not pinned to the site's platform names: a site-only PR that renames or
+  // adds a platform must not force a Worker change (site and Worker PRs stay separate). Only the articles are compared.
   const names = new Set([
     ...PLATFORMS.flatMap((p) => [p.name, p.id, ...(p.models ?? []).flatMap((m) => [m.name, m.id])]),
     ...Object.keys(WORKER_PLATFORM_NAMES), ...Object.values(WORKER_PLATFORM_NAMES),
+    'Ed Brown', 'Uzi', 'HK VP9', 'FN 509', 'X-Five', '1911', 'ar15', 'SIG', 'Unity', '8 Series',
   ]);
-  for (const p of PLATFORMS) assert.equal(WORKER_PLATFORM_NAMES[p.id], p.name, `the Worker's fallback name for ${p.id}`);
-  assert.equal(Object.keys(WORKER_PLATFORM_NAMES).length, PLATFORMS.length);
   for (const name of names) {
     for (const start of [false, true]) assert.equal(workerNameWithArticle(name, start), nameWithArticle(name, start), `${name} ${start}`);
   }

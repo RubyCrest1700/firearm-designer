@@ -116,9 +116,8 @@ function page({ title, description, image, url, target, priced = false, notice =
 <meta name="twitter:image" content="${esc(image)}">
 <meta http-equiv="refresh" content="0; url=${esc(target)}">
 <link rel="icon" type="image/png" sizes="32x32" href="${SITE}/favicon-32.png">
-<link rel="icon" href="${SITE}/favicon.svg">
+<link rel="icon" type="image/svg+xml" href="${SITE}/favicon.svg">
 <link rel="apple-touch-icon" href="${SITE}/apple-touch-icon.png">
-<link rel="manifest" href="${SITE}/site.webmanifest">
 </head>
 <body style="font-family: system-ui, sans-serif; background: #0e2a47; color: #e8eef5; padding: 32px;">
 <p>Opening <a style="color: #ec8a45" href="${esc(target)}">${esc(title)}</a> on Drop-In Builds…</p>
@@ -129,7 +128,7 @@ ${priced ? `<p>${esc(CONFIRM_PRICE)}</p>\n` : ''}${notice ? `<p>${esc(notice)}</
 
 /**
  * The page's only script is its redirect, allowed by its hash; the meta refresh covers browsers that block it.
- * Styles are inline attributes; the only outside files are the site's icons and its manifest.
+ * Styles are inline attributes; the only outside files are the site's icons.
  */
 async function html(args, status = 200) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(redirect(args.target)));
@@ -139,7 +138,7 @@ async function html(args, status = 200) {
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': status === 200 ? 'public, max-age=300' : 'no-store',
-      'content-security-policy': `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src ${SITE}; manifest-src ${SITE}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      'content-security-policy': `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src ${SITE}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     },
   });
 }

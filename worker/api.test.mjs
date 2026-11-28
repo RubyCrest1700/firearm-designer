@@ -1355,7 +1355,19 @@ test('a share link with no known parts says "An AR-15 build." and "A Glock … b
   assert.equal(meta((await page(env(), '/b/glock19~x-part', null)).text, 'og:description'), `${NO_PARTS_OPENING.glock9} build. Open it to check the fit and compare retailers.`);
 });
 
-test('share pages link the same icons and manifest as the site\'s static pages, from the site, and their policy allows them', async () => {
+/** A tag's attributes, e.g. { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/favicon-32.png' }. */
+const attrsOf = (tag) => Object.fromEntries([...tag.matchAll(/([a-z][a-z-]*)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+const headOf = (html) => html.slice(html.indexOf('<head>'), html.indexOf('</head>'));
+
+test('share pages link the same icons as the site\'s static pages, from the site, and their policy is unchanged', async () => {
+  // The site's static pages (src/guides/render.ts, layout's head) are the reference: same rel, type and sizes, with
+  // each href made absolute on the site. Their manifest link is left out on purpose: a share page redirects at once,
+  // and the manifest's start_url is on another origin, so it would do nothing there (review S1, 2026-11-28).
+  const render = readFileSync(new URL('../src/guides/render.ts', import.meta.url), 'utf8');
+  const siteIcons = [...headOf(render).matchAll(/<link rel="(?:icon|apple-touch-icon)"[^>]*>/g)]
+    .map((m) => attrsOf(m[0])).map((a) => ({ ...a, href: new URL(a.href, 'https://dropinbuilds.com').href }));
+  assert.equal(siteIcons.length, 3, 'the site\'s head has three icon links');
+  assert.ok(siteIcons.some((a) => a.type === 'image/svg+xml'), 'the site\'s SVG icon link has its type');
   const { default: worker } = await import('./src/index.js');
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(JSON.stringify(INDEX));
@@ -1363,18 +1375,13 @@ test('share pages link the same icons and manifest as the site\'s static pages, 
     for (const path of ['/b/glock19~g19-frame-g5.g-fcg-apex5', '/b/ar15~x-part', '/b/%E0', '/b/nope~x']) {
       const r = await worker.fetch(new Request(`https://share.example${path}`), env());
       const text = await r.text();
-      const head = text.slice(text.indexOf('<head>'), text.indexOf('</head>'));
-      const links = [...head.matchAll(/<link [^>]*>/g)].map((m) => m[0]);
-      assert.deepEqual(links, [
-        '<link rel="icon" type="image/png" sizes="32x32" href="https://dropinbuilds.com/favicon-32.png">',
-        '<link rel="icon" href="https://dropinbuilds.com/favicon.svg">',
-        '<link rel="apple-touch-icon" href="https://dropinbuilds.com/apple-touch-icon.png">',
-        '<link rel="manifest" href="https://dropinbuilds.com/site.webmanifest">',
-      ], path);
-      const csp = r.headers.get('content-security-policy');
-      assert.match(csp, /(^|; )img-src https:\/\/dropinbuilds\.com(;|$)/, path);
-      assert.match(csp, /(^|; )manifest-src https:\/\/dropinbuilds\.com(;|$)/, path);
-      assert.match(csp, /default-src 'none'/, path);
+      const links = [...headOf(text).matchAll(/<link [^>]*>/g)].map((m) => attrsOf(m[0]));
+      assert.deepEqual(links, siteIcons, path);
+      // The policy is main's, character for character (no manifest-src).
+      const script = text.match(/<script>([^<]*)<\/script>/)[1];
+      const hash = createHash('sha256').update(script).digest('base64');
+      assert.equal(r.headers.get('content-security-policy'),
+        `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src https://dropinbuilds.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, path);
     }
   } finally {
     globalThis.fetch = realFetch;
