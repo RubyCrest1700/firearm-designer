@@ -26,7 +26,17 @@ export const includingEstimates = (n) => (n > 0 ? `, including ${n} estimate${n 
 const PART_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const MAX_PARTS = 40;
 /** Used when the price index can't be reached. */
-const PLATFORM_NAMES = { ar15: 'AR-15', ar10: 'AR-10', ar9: 'AR-9', glock9: 'Glock 17 / 19 / 19X / 26 / 34 / 45 / 47', glock43x: 'Glock 43X / 48', glock20: 'Glock 20 / 21', p320: 'Sig P320', p365: 'Sig P365', mp2: 'S&W M&P 2.0', hellcat: 'Springfield Hellcat' };
+export const PLATFORM_NAMES = { ar15: 'AR-15', ar10: 'AR-10', ar9: 'AR-9', glock9: 'Glock 17 / 19 / 19X / 26 / 34 / 45 / 47', glock43x: 'Glock 43X / 48', glock20: 'Glock 20 / 21', p320: 'Sig P320', p365: 'Sig P365', mp2: 'S&W M&P 2.0', hellcat: 'Springfield Hellcat' };
+/**
+ * A platform or model name with its article, the name's own capitals kept: "an AR-15", "an S&W M&P 2.0", "a Glock 19".
+ * The same rule as nameWithArticle in src/text.ts (owner-approved D10, 2026-11-27), which this can't import; a drift
+ * test in scripts/unit.test.ts runs both on every name. `sentenceStart` capitalises the article: "An AR-15".
+ */
+export const nameWithArticle = (name, sentenceStart = false) => {
+  const spelledOut = /^[A-Z](?![a-z])/.test(name);
+  const an = spelledOut ? /^[AEFHILMNORSX]/.test(name) : /^[aeiou]/i.test(name);
+  return `${sentenceStart ? 'A' : 'a'}${an ? 'n' : ''} ${name}`;
+};
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const money = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
@@ -69,7 +79,7 @@ export function describe(index, platform, parts, name, note) {
   const estimates = estimateIds(p);
   const estimated = includingEstimates(parts.filter((id) => indexPart(p, id) && estimates.has(id)).length);
   const title = name || `${platformName} build${total ? ` · ${money(total)}${estimated}` : ''}`;
-  const facts = known.length ? `${platformName} · ${known.length === 1 ? '1 part' : `${known.length} parts`} · ${money(total)} at the best prices we found${estimated}. ${CONFIRM_PRICE}` : `A ${platformName} build.`;
+  const facts = known.length ? `${platformName} · ${known.length === 1 ? '1 part' : `${known.length} parts`} · ${money(total)} at the best prices we found${estimated}. ${CONFIRM_PRICE}` : `${nameWithArticle(platformName, true)} build.`;
   const names = known.map(([label]) => label);
   const highlights = names.length ? ` Includes ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}.` : '';
   const notice = nfaNoticeFor(platform);
@@ -105,7 +115,9 @@ function page({ title, description, image, url, target, priced = false, notice =
 <meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="${esc(image)}">
 <meta http-equiv="refresh" content="0; url=${esc(target)}">
-<link rel="icon" href="${SITE}/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="${SITE}/favicon-32.png">
+<link rel="icon" type="image/svg+xml" href="${SITE}/favicon.svg">
+<link rel="apple-touch-icon" href="${SITE}/apple-touch-icon.png">
 </head>
 <body style="font-family: system-ui, sans-serif; background: #0e2a47; color: #e8eef5; padding: 32px;">
 <p>Opening <a style="color: #ec8a45" href="${esc(target)}">${esc(title)}</a> on Drop-In Builds…</p>
@@ -116,7 +128,7 @@ ${priced ? `<p>${esc(CONFIRM_PRICE)}</p>\n` : ''}${notice ? `<p>${esc(notice)}</
 
 /**
  * The page's only script is its redirect, allowed by its hash; the meta refresh covers browsers that block it.
- * Styles are inline attributes; the only outside file is the site's icon.
+ * Styles are inline attributes; the only outside files are the site's icons.
  */
 async function html(args, status = 200) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(redirect(args.target)));

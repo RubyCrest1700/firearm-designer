@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
-import { cleanText, handle, networkOf, visitorOf } from './src/api.js';
+import { PLATFORM_IDS, cleanText, handle, networkOf, visitorOf } from './src/api.js';
 import { NFA_SHORT_NOTICE } from './src/share.js';
 
 /**
@@ -1325,6 +1325,67 @@ test('share-page totals say to confirm the price at the retailer; no total, no p
   assert.ok(priced.text.includes(`<p>${CONFIRM_PRICE}</p>`), 'next to the total on the page too');
   const unpriced = await page(env(), '/b/glock19~g19-frame-g5', null);
   assert.ok(!unpriced.text.includes(CONFIRM_PRICE));
+});
+
+// Owner-approved rule (D10, 2026-11-27): "a" or "an" by how the name is said, as the site's nameWithArticle does.
+const NO_PARTS_OPENING = {
+  ar15: 'An AR-15', ar9: 'An AR-9', ar10: 'An AR-10', mp2: 'An S&#38;W M&#38;P 2.0',
+  glock9: 'A Glock 17 / 19 / 19X / 26 / 34 / 45 / 47', glock43x: 'A Glock 43X / 48', glock20: 'A Glock 20 / 21',
+  p320: 'A Sig P320', p365: 'A Sig P365', hellcat: 'A Springfield Hellcat',
+};
+const NO_PARTS_NAMES = {
+  ar15: 'AR-15', ar9: 'AR-9', ar10: 'AR-10', mp2: 'S&W M&P 2.0', glock9: 'Glock 17 / 19 / 19X / 26 / 34 / 45 / 47',glock43x: 'Glock 43X / 48',
+  glock20: 'Glock 20 / 21', p320: 'Sig P320', p365: 'Sig P365', hellcat: 'Springfield Hellcat',
+};
+
+test('a share link with no known parts says "An AR-15 build." and "A Glock … build.", with or without the price index', async () => {
+  assert.deepEqual(Object.keys(NO_PARTS_OPENING).sort(), [...PLATFORM_IDS].sort(), 'every platform the Worker serves');
+  const named = { platforms: Object.fromEntries(Object.entries(NO_PARTS_NAMES).map(([id, name]) => [id, { name, parts: {} }])) };
+  for (const index of [null, named]) {
+    for (const [id, opening] of Object.entries(NO_PARTS_OPENING)) {
+      const r = await page(env(), `/b/${id}~x-part`, index);
+      assert.equal(r.status, 200, id);
+      const notice = ['ar15', 'ar9', 'ar10'].includes(id) ? `${SHORT_NOTICE_TEXT} ` : '';
+      for (const prop of ['og:description', 'twitter:description', 'description'])
+        assert.equal(meta(r.text, prop), `${notice}${opening} build. Open it to check the fit and compare retailers.`, `${id} ${prop}`);
+      assert.doesNotMatch(r.text, /\bA (AR-|S&#38;W)|\bAn (Glock|Sig|Springfield)/, id);
+    }
+  }
+  // An old Glock id opens in the one Glock builder, under its name.
+  assert.equal(meta((await page(env(), '/b/glock19~x-part', null)).text, 'og:description'), `${NO_PARTS_OPENING.glock9} build. Open it to check the fit and compare retailers.`);
+});
+
+/** A tag's attributes, e.g. { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/favicon-32.png' }. */
+const attrsOf = (tag) => Object.fromEntries([...tag.matchAll(/([a-z][a-z-]*)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+const headOf = (html) => html.slice(html.indexOf('<head>'), html.indexOf('</head>'));
+
+test('share pages link the same icons as the site\'s static pages, from the site, and their policy is unchanged', async () => {
+  // The site's static pages (src/guides/render.ts, layout's head) are the reference: same rel, type and sizes, with
+  // each href made absolute on the site. Their manifest link is left out on purpose: a share page redirects at once,
+  // and the manifest's start_url is on another origin, so it would do nothing there (review S1, 2026-11-28).
+  const render = readFileSync(new URL('../src/guides/render.ts', import.meta.url), 'utf8');
+  const siteIcons = [...headOf(render).matchAll(/<link rel="(?:icon|apple-touch-icon)"[^>]*>/g)]
+    .map((m) => attrsOf(m[0])).map((a) => ({ ...a, href: new URL(a.href, 'https://dropinbuilds.com').href }));
+  assert.equal(siteIcons.length, 3, 'the site\'s head has three icon links');
+  assert.ok(siteIcons.some((a) => a.type === 'image/svg+xml'), 'the site\'s SVG icon link has its type');
+  const { default: worker } = await import('./src/index.js');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify(INDEX));
+  try {
+    for (const path of ['/b/glock19~g19-frame-g5.g-fcg-apex5', '/b/ar15~x-part', '/b/%E0', '/b/nope~x']) {
+      const r = await worker.fetch(new Request(`https://share.example${path}`), env());
+      const text = await r.text();
+      const links = [...headOf(text).matchAll(/<link [^>]*>/g)].map((m) => attrsOf(m[0]));
+      assert.deepEqual(links, siteIcons, path);
+      // The policy is main's, character for character (no manifest-src).
+      const script = text.match(/<script>([^<]*)<\/script>/)[1];
+      const hash = createHash('sha256').update(script).digest('base64');
+      assert.equal(r.headers.get('content-security-policy'),
+        `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src https://dropinbuilds.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, path);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 const AR_ALERT_INDEX = (barrel = 200) => ({ platforms: { ...ALERT_INDEX().platforms, ar15: { name: 'AR-15', parts: { 'ar-bbl-ba10': ['BA 10.3" barrel', barrel] } } } });
