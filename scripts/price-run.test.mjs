@@ -531,12 +531,24 @@ test('a hostile availability value gives one safe, capped out-of-stock line, and
   const page = `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', offers: { price: '120.00', availability } })}</script>`;
   const { out, summary } = night(dir, { now: NIGHT_1, reads: { ...READS, [UP_A]: { html: page } }, updated: 5, held: 0 });
   const line = safeLine(out, { start: 'part-up @ SHA: ' });
-  assert.ok(line.startsWith('part-up @ SHA: $120 (out of stock; jsonld: "OutOfStock%0A%3A:error%3A:x%23#[error]yaaaa'), line.slice(0, 200));
-  assert.ok(line.endsWith('a...")'), line.slice(-200));
-  assert.ok(line.length < 60 + CAPPED, `${line.length} characters`);
+  // The store's text is cut to 80 characters (and "...") after cleaning: the public log quotes very little of a page.
+  const cleaned = 'OutOfStock%0A%3A:error%3A:x%23#[error]y';
+  assert.equal(line, `part-up @ SHA: $120 (out of stock; jsonld: "${cleaned}${'a'.repeat(80 - cleaned.length)}...")`);
   noCommands(out);
   assert.equal(summary, '');
   assert.deepEqual(json(dir, 'prices.json').offers['part-up'], { SHA: offer(UP_A, 120, NIGHT_1, false) });
+});
+
+test('a meta-path out-of-stock line shows the markup that decided it without quotes around it, cut to 80 characters', (t) => {
+  const dir = fixture(t);
+  const short = '<meta property="product:price:amount" content="120.00"><link itemprop="availability" href="https://schema.org/OutOfStock">';
+  const long = `<meta property="product:price:amount" content="180.00"><link itemprop="availability" data-x="${'b'.repeat(200)}" href="https://schema.org/SoldOut">`;
+  const { out, summary } = night(dir, { now: NIGHT_1, reads: { ...READS, [UP_A]: { html: short }, [DOWN_B]: { html: long } }, updated: 5, held: 0 });
+  assert.equal(safeLine(out, { start: 'part-up @ SHA: ' }), 'part-up @ SHA: $120 (out of stock; meta: itemprop="availability" href="https://schema.org/OutOfStock)');
+  const cut = 'itemprop="availability" data-x="';
+  assert.equal(safeLine(out, { start: 'part-down @ SHB: ' }), `part-down @ SHB: $180 (out of stock; meta: ${cut}${'b'.repeat(80 - cut.length)}...)`);
+  noCommands(out);
+  assert.equal(summary, '');
 });
 
 test('the step summary lists moved reads by part, then store, whatever order the stores were read in', (t) => {

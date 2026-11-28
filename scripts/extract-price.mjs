@@ -23,7 +23,7 @@ function fromJsonLd(html) {
       const type = [].concat(node['@type'] ?? []);
       if (!type.includes('Product')) continue;
       const result = readOffers(node.offers);
-      if (result) return { price: result.price, inStock: result.inStock, via: 'jsonld', ...(result.inStock ? {} : { availability: result.availability }) };
+      if (result) return { price: result.price, inStock: result.inStock, via: 'jsonld', ...(result.inStock ? {} : { availability: rawText(result.availability) }) };
     }
   }
   return null;
@@ -46,7 +46,7 @@ function readOffers(offers) {
     const price = toNumber(o?.price ?? o?.lowPrice ?? o?.priceSpecification?.price);
     if (price == null) continue;
     const inStock = /InStock|LimitedAvailability|OnlineOnly/i.test(String(o.availability ?? 'InStock'));
-    if (!best || (inStock && !best.inStock) || (inStock === best.inStock && price < best.price)) best = { price, inStock, availability: rawText(o.availability) };
+    if (!best || (inStock && !best.inStock) || (inStock === best.inStock && price < best.price)) best = { price, inStock, availability: o.availability };
   }
   return best;
 }
@@ -86,8 +86,19 @@ function fromTwitterCard(html) {
   return null;
 }
 
-/** A JSON-LD availability as the log shows it: text as it is, anything else (an object, a number) as JSON. */
-const rawText = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
+/**
+ * A JSON-LD availability as the log shows it: text as it is, anything else (an object, a number) as JSON. Only an
+ * out-of-stock result is written out, after the offer is chosen. A value JSON can't write out (nested too deep, say)
+ * shows as its type, so it can never break the read.
+ */
+function rawText(v) {
+  if (typeof v === 'string') return v;
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return typeof v;
+  }
+}
 
 function toNumber(v) {
   if (v == null) return null;

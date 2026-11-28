@@ -43,6 +43,11 @@ test('returns null when there is no price', () => {
 // (scripts/extract-price.mjs reads them as out of stock today): a fix to the stock reading changes those rows on
 // purpose, and this logging change must not.
 const jsonLd = (offers) => `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', offers })}</script>`;
+/** An availability nested 5,000 objects deep: JSON.parse reads it, but JSON.stringify runs out of stack on it. */
+const DEEP = `${'{"a":'.repeat(5000)}1${'}'.repeat(5000)}`;
+const deepPage = (offers) => `<script type="application/ld+json">{"@type":"Product","offers":[${offers.join(',')}]}</script>`;
+const DEEP_THEN_IN_STOCK = deepPage([`{"price":"10","availability":${DEEP}}`, '{"price":"20","availability":"InStock"}']);
+const DEEP_ONLY = deepPage([`{"price":"10","availability":${DEEP}}`]);
 const READ_BEFORE = [
   [`<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"M4E1 Lower",
     "offers":{"@type":"Offer","price":"109.99","priceCurrency":"USD","availability":"https://schema.org/InStock"}}</script>`, { price: 109.99, inStock: true }],
@@ -65,6 +70,9 @@ const READ_BEFORE = [
   [jsonLd({ price: '19.95', availability: 'in_stock' }), { price: 19.95, inStock: false }],
   [jsonLd({ price: '19.95', availability: '' }), { price: 19.95, inStock: false }],
   ['<meta property="product:price:amount" content="19.95"><div class="related"><link itemprop="availability" href="https://schema.org/OutOfStock"></div>', { price: 19.95, inStock: false }],
+  // A hostile availability can't break the read: the in-stock offer still wins, and a lone one still reads out of stock.
+  [DEEP_THEN_IN_STOCK, { price: 20, inStock: true }],
+  [DEEP_ONLY, { price: 10, inStock: false }],
 ];
 
 test('stock-decision logging leaves every price and stock result as it was', () => {
@@ -89,6 +97,10 @@ test('says which path decided the stock, and the raw availability only when it r
   assert.deepEqual(via(jsonLd({ price: '19.95', availability: 'in stock' })), ['jsonld', 'in stock']);
   assert.deepEqual(via(jsonLd({ price: '19.95', availability: '' })), ['jsonld', '']);
   assert.deepEqual(via(jsonLd({ price: '19.95', availability: 7 })), ['jsonld', '7']);
+  // A value too deep to write out as JSON shows as its type, and only when it decided an out-of-stock read.
+  assert.throws(() => JSON.stringify(JSON.parse(DEEP)), RangeError, 'DEEP is no longer too deep for JSON.stringify');
+  assert.deepEqual(extractPrice(DEEP_THEN_IN_STOCK), { price: 20, inStock: true, via: 'jsonld' });
+  assert.deepEqual(extractPrice(DEEP_ONLY), { price: 10, inStock: false, via: 'jsonld', availability: 'object' });
 
   assert.deepEqual(via('<meta property="product:price:amount" content="19.95">'), ['meta']);
   // The meta path checks the whole page, so it shows the markup that decided it, wherever on the page that was.
