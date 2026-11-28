@@ -114,7 +114,8 @@ async function readOffer(partId, retailer, url) {
         entry = { price: found.price, inStock: found.inStock, url, checkedAt: now.toISOString() };
         passed.add(holdKey(partId, retailer));
         report.ok++;
-        console.log(`${partId} @ ${retailer}: $${found.price}${found.inStock ? '' : ' (out of stock)'}`);
+        // Log only: which path read it as out of stock and what it saw there (from the store's page, so made safe to print).
+        console.log(`${partId} @ ${retailer}: $${found.price}${found.inStock ? '' : ` (out of stock; ${found.via}: "${logSafe(found.availability)}")`}`);
       }
     }
   } catch (err) {

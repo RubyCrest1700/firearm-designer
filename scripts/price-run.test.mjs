@@ -506,6 +506,39 @@ test('a redirect refused for its address fails the read with one safe line', (t)
   assert.equal(summary, '');
 });
 
+// Stock-decision logging (2026-11-28, log only): an out-of-stock line says which path decided it and what availability
+// it saw. In-stock lines, stored prices and the step summary are as before.
+
+test('an out-of-stock read says which path decided it and the availability it saw; in-stock lines are as before', (t) => {
+  const dir = fixture(t);
+  const { out, summary } = night(dir, { now: NIGHT_1, reads: READS, updated: 5, held: 0 });
+  const lines = out.split('\n');
+  for (const expected of [
+    'part-steady @ SHA: $100',
+    'part-steady @ SHB: $150 (out of stock; jsonld: "https://schema.org/OutOfStock")',
+    'part-new @ SHB: $220',
+    'part-up @ SHA: $120',
+    'part-down @ SHB: $180',
+  ]) assert.equal(lines.filter((l) => l === expected).length, 1, `${expected}\n${out}`);
+  // Those five, a blank line and the count: nothing else is printed.
+  assert.equal(lines.length, 8, out);
+  assert.equal(summary, '');
+});
+
+test('a hostile availability value gives one safe, capped out-of-stock line, and the read is stored as usual', (t) => {
+  const dir = fixture(t);
+  const availability = `OutOfStock\n::error::x##[error]y${'a'.repeat(2000)}`;
+  const page = `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', offers: { price: '120.00', availability } })}</script>`;
+  const { out, summary } = night(dir, { now: NIGHT_1, reads: { ...READS, [UP_A]: { html: page } }, updated: 5, held: 0 });
+  const line = safeLine(out, { start: 'part-up @ SHA: ' });
+  assert.ok(line.startsWith('part-up @ SHA: $120 (out of stock; jsonld: "OutOfStock%0A%3A:error%3A:x%23#[error]yaaaa'), line.slice(0, 200));
+  assert.ok(line.endsWith('a...")'), line.slice(-200));
+  assert.ok(line.length < 60 + CAPPED, `${line.length} characters`);
+  noCommands(out);
+  assert.equal(summary, '');
+  assert.deepEqual(json(dir, 'prices.json').offers['part-up'], { SHA: offer(UP_A, 120, NIGHT_1, false) });
+});
+
 test('the step summary lists moved reads by part, then store, whatever order the stores were read in', (t) => {
   const control = directNight(t);
   const dir = fixture(t);
