@@ -3770,9 +3770,10 @@ test('a phone part row is two lines with a chevron: the name is cut at two lines
   assert.ok(picker.includes(`<button className={'own-btn' + (owned ? ' on' : '')} aria-pressed={owned} onClick={() => onChoose(true)}>{owned ? '✓ Owned' : 'I Own This'}</button>`));
   assert.ok(picker.includes('onChoose={(own) => (c.part.id === selectedId ? onToggleOwn() : onChoose(c.part.id, own))}'));
   assert.doesNotMatch(css, /\.cand-buy \.own-btn \{[^}]*display: none/);
-  // Nothing else in the row is hidden on a phone: fit tag, FFL tag, price label and store link all draw.
+  // Nothing else in a filled row is hidden on a phone: fit tag, FFL tag, price label and store link all draw.
+  // (An empty row drops its Optional badge, price cell and chevron: "Add one" and the Empty tag say the rest.)
   for (const hidden of [...phone.matchAll(/^  ([^{\n]*) \{[^}]*display: none;/gm)].map((m) => m[1])) {
-    assert.ok(['.parts-head', '.part-row.empty .part-price', '.part-row.empty .part-chev', '.part-price .own-btn'].includes(hidden), hidden);
+    assert.ok(['.parts-head', '.part-row.empty .part-price', '.part-row.empty .part-chev', '.part-row.empty .opt', '.part-price .own-btn'].includes(hidden), hidden);
   }
   // Wider screens never see the chevron.
   assert.ok(css.includes('\n.part-chev { display: none; }\n'));

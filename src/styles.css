@@ -423,7 +423,12 @@ h1 { font: 700 clamp(28px, 4.2vw, 40px)/1.08 var(--f-head); letter-spacing: -.00
   /* I Own This is in the picker on a phone, on the part in the build, which the picker lists first. */
   .part-price .own-btn { display: none; }
   .part-chev { grid-area: chev; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; font: 400 22px/1 var(--f-sans); color: var(--faint); cursor: pointer; }
-  .part-row.empty { grid-template-areas: 'main fit chev'; }
+  /* An empty slot is one line when its label and "Add one" fit side by side, in a button still 44px tall. */
+  .part-row.empty { grid-template-areas: 'main fit chev'; padding-top: 2px; padding-bottom: 2px; }
+  .part-row.empty .part-main { flex-direction: row; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 2px 10px; padding: 12px 0 4px; }
+  .part-row.empty .part-no, .part-row.empty .part-fit { margin-top: 12px; }
+  /* "Add one" already says the slot is optional (a required one says "Choose a barrel"), as in the side column on wide screens. */
+  .part-row.empty .opt { display: none; }
   .part-row.empty .part-price { display: none; }
   .part-row.empty .part-chev { display: none; }
   .mount-ctl { grid-column: 1 / -1; }
@@ -550,6 +555,7 @@ tr:first-child td { border-top: 0; }
   .dock .btn { padding: 11px 18px; }
   /* The next required part's button takes a row of its own under the total. */
   .dock { flex-wrap: wrap; row-gap: 8px; }
+  .dock > div { flex: 1 1 0; min-width: 0; }
   .dock .next-part { flex: 1 0 100%; padding: 10px 16px; }
 }
 /* "Next: choose a barrel": opens the picker for the next required part still missing. */
