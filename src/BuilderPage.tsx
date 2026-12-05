@@ -609,7 +609,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
         </table>
       </section>}
 
-      <GuideLinks platformId={platform.id} />
+      <GuideLinks platformId={platform.id} modelId={platform.modelOf?.(build)?.id} />
     </aside>
   );
 }

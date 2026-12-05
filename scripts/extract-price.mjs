@@ -1,8 +1,11 @@
 // Pulls a product's price and stock status out of a retailer's product page HTML.
 // Most retailers publish schema.org Product data (JSON-LD) for search engines; we read
 // that first and fall back to common price meta tags.
+// For the log only (2026-11-28): `via` names the path that decided the stock, and `availability`, on an out-of-stock
+// read only, is the raw value or markup that decided it. Neither is stored, and neither changes the price or stock.
+// The text came from the store's page: print it through logSafe (scripts/log-safe.mjs).
 
-/** @returns {{ price: number, inStock: boolean } | null} */
+/** @returns {{ price: number, inStock: boolean, via: 'jsonld' | 'meta' | 'twitter', availability?: string } | null} */
 export function extractPrice(html) {
   return fromJsonLd(html) ?? fromMeta(html) ?? fromTwitterCard(html);
 }
@@ -20,7 +23,7 @@ function fromJsonLd(html) {
       const type = [].concat(node['@type'] ?? []);
       if (!type.includes('Product')) continue;
       const result = readOffers(node.offers);
-      if (result) return result;
+      if (result) return { price: result.price, inStock: result.inStock, via: 'jsonld', ...(result.inStock ? {} : { availability: rawText(result.availability) }) };
     }
   }
   return null;
@@ -43,7 +46,7 @@ function readOffers(offers) {
     const price = toNumber(o?.price ?? o?.lowPrice ?? o?.priceSpecification?.price);
     if (price == null) continue;
     const inStock = /InStock|LimitedAvailability|OnlineOnly/i.test(String(o.availability ?? 'InStock'));
-    if (!best || (inStock && !best.inStock) || (inStock === best.inStock && price < best.price)) best = { price, inStock };
+    if (!best || (inStock && !best.inStock) || (inStock === best.inStock && price < best.price)) best = { price, inStock, availability: o.availability };
   }
   return best;
 }
@@ -58,8 +61,8 @@ function fromMeta(html) {
     const m = html.match(re);
     const price = m && toNumber(m[1]);
     if (price != null) {
-      const oos = /itemprop=["']availability["'][^>]+(?:OutOfStock|SoldOut)/i.test(html) || /product:availability["'][^>]+content=["']out of stock/i.test(html);
-      return { price, inStock: !oos };
+      const oos = html.match(/itemprop=["']availability["'][^>]+(?:OutOfStock|SoldOut)/i) ?? html.match(/product:availability["'][^>]+content=["']out of stock/i);
+      return oos ? { price, inStock: false, via: 'meta', availability: oos[0] } : { price, inStock: true, via: 'meta' };
     }
   }
   return null;
@@ -76,10 +79,25 @@ function fromTwitterCard(html) {
     const price = toNumber(value);
     if (price == null) return null;
     const avail = Object.keys(meta).find((k) => k.startsWith('label') && /^availability$/i.test(meta[k]));
-    const oos = avail && /out ?of ?stock|soldout|backorder/i.test(meta[`data${avail.slice(5)}`] ?? '');
-    return { price, inStock: !oos };
+    const seen = avail ? meta[`data${avail.slice(5)}`] ?? '' : '';
+    const oos = avail && /out ?of ?stock|soldout|backorder/i.test(seen);
+    return oos ? { price, inStock: false, via: 'twitter', availability: seen } : { price, inStock: true, via: 'twitter' };
   }
   return null;
+}
+
+/**
+ * A JSON-LD availability as the log shows it: text as it is, anything else (an object, a number) as JSON. Only an
+ * out-of-stock result is written out, after the offer is chosen. A value JSON can't write out (nested too deep, say)
+ * shows as its type, so it can never break the read.
+ */
+function rawText(v) {
+  if (typeof v === 'string') return v;
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return typeof v;
+  }
 }
 
 function toNumber(v) {

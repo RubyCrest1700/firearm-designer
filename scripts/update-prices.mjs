@@ -21,6 +21,8 @@ const USER_AGENT = 'FirearmDesignerPriceBot/0.1 (+https://github.com/RubyCrest17
 const HOST_DELAY_MS = 5000;
 const HOSTS_AT_ONCE = 6;
 const KEEP_STALE_DAYS = 7;
+/** The most of a store's availability text an out-of-stock log line shows (every other remote text keeps LOG_TEXT_MAX). */
+const STOCK_TEXT_MAX = 80;
 const dryRun = process.argv.includes('--dry-run');
 
 // Paused retailers ("paused" in data/sources.json) are left out: their pages aren't read and their prices drop out.
@@ -114,7 +116,14 @@ async function readOffer(partId, retailer, url) {
         entry = { price: found.price, inStock: found.inStock, url, checkedAt: now.toISOString() };
         passed.add(holdKey(partId, retailer));
         report.ok++;
-        console.log(`${partId} @ ${retailer}: $${found.price}${found.inStock ? '' : ' (out of stock)'}`);
+        // Log only: which path read it as out of stock and what it saw there (from the store's page, so made safe to print,
+        // and cut to STOCK_TEXT_MAX: the public log quotes very little of a store's page). The meta path's markup holds
+        // its own quotes, so it isn't wrapped in more.
+        if (found.inStock) console.log(`${partId} @ ${retailer}: $${found.price}`);
+        else {
+          const seen = logSafe(found.availability, STOCK_TEXT_MAX);
+          console.log(`${partId} @ ${retailer}: $${found.price} (out of stock; ${found.via}: ${found.via === 'meta' ? seen : `"${seen}"`})`);
+        }
       }
     }
   } catch (err) {
