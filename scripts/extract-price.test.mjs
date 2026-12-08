@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { extractPrice, extractWeight, implausiblePrice } from './extract-price.mjs';
+import * as extract from './extract-price.mjs';
 import { parseRobots, isAllowed } from './robots.mjs';
 
 test('reads a JSON-LD Product offer', () => {
@@ -91,6 +92,62 @@ test('the Nuxt payload is the last resort and never overrides another source', (
   assert.deepEqual(extractPrice(page + ld), { price: 50, inStock: false, via: 'jsonld', availability: 'https://schema.org/OutOfStock' });
   assert.deepEqual(extractPrice('<meta property="product:price:amount" content="61.00">' + page), { price: 61, inStock: true, via: 'meta' });
   assert.deepEqual(extractPrice('<meta property="twitter:label1" content="Price"><meta property="twitter:data1" content="$9.99">' + page), { price: 9.99, inStock: true, via: 'twitter' });
+});
+
+// Review round (2026-12-08).
+
+test('a Nuxt payload is read only when exactly one object has a price, and that object says its stock', () => {
+  // The page's own product has no stock field, and a related item has both fields: the related item's price is not the page's.
+  const related = [{ data: 1 }, { product: 2, related: 5 }, { name: 3, price: 4 }, 'Example Widget', 23.99, { name: 6, price: 7, isInStock: 8 }, 'Other Widget', 12.5, true];
+  assert.equal(extractPrice(nuxtPage(related)), null);
+  assert.equal(extractPrice(nuxtPage([...widget(), { price: 4 }])), null, 'a second object with only a price');
+  // A second object with only a stock field is no second price.
+  assert.deepEqual(extractPrice(nuxtPage([...widget(), { isInStock: 5 }])), { price: 23.99, inStock: true, via: 'nuxt' });
+});
+
+test('a Nuxt price is rounded to cents first, and must still be a real price after that', () => {
+  const priced = (price) => extractPrice(nuxtPage(widget({}, { 4: price })));
+  assert.deepEqual(priced(23.994), { price: 23.99, inStock: true, via: 'nuxt' });
+  assert.deepEqual(priced(23.996), { price: 24, inStock: true, via: 'nuxt' });
+  assert.deepEqual(priced(0.01), { price: 0.01, inStock: true, via: 'nuxt' });
+  assert.equal(priced(0.004), null, 'rounds to nothing');
+  assert.equal(priced(1e308), null, 'too big to round');
+  assert.equal(priced(-0.004), null);
+});
+
+test('a Nuxt index never counts back from the end, and the payload has to be a real array', () => {
+  // The last slot holds a good value, so an index of -1 read from the end would give a price.
+  assert.equal(extractPrice(nuxtPage([...widget({ price: -1 }), 19.99])), null);
+  assert.equal(extractPrice(nuxtPage([...widget({ isInStock: -1 }), true])), null);
+  assert.equal(extractPrice(nuxtPage([...widget({ price: -1, isInStock: -2 }), true, 19.99])), null);
+  // An object with the array's own slots under the same numbers is not the payload.
+  assert.equal(extractPrice(nuxtPage({ ...widget() })), null);
+  assert.equal(extractPrice(nuxtPage({ ...widget(), length: 9 })), null);
+});
+
+test('the Nuxt script tag is found whatever the case of the tag, but the id is exact', () => {
+  const upper = `<html><body><SCRIPT TYPE="application/json" ID="__NUXT_DATA__">${JSON.stringify(widget())}</SCRIPT></body></html>`;
+  assert.deepEqual(extractPrice(upper), { price: 23.99, inStock: true, via: 'nuxt' });
+  assert.equal(extractPrice(nuxtPage(widget(), '<script type="application/json" id="__nuxt_data__">')), null);
+  assert.equal(extractPrice(nuxtPage(widget(), '<script type="application/json" id="x__NUXT_DATA__">')), null);
+  // The first payload tag is the one read; an unclosed one reads as nothing.
+  assert.equal(extractPrice(`${NUXT_OPEN}${JSON.stringify(widget())}`), null);
+  assert.equal(extractPrice(`<p>__NUXT_DATA__</p>${nuxtPage(widget())}`)?.price, 23.99);
+});
+
+test('a page built to stall the Nuxt lookup is answered at once', () => {
+  // Never-closed copies of the payload's own opening tag. The lookup is timed by itself: the older extractors have their
+  // own cost on a page of unclosed script tags, which is not this fallback's to add to.
+  const fragment = '<script id="__NUXT_DATA__" ';
+  const hostile = fragment.repeat(Math.ceil(200_000 / fragment.length));
+  assert.equal(typeof extract.fromNuxtData, 'function');
+  for (const body of [hostile, `${hostile}>`, '<script '.repeat(25_000), `${'<script '.repeat(25_000)}__NUXT_DATA__`, `${'<script >'.repeat(22_000)}__NUXT_DATA__`]) {
+    const start = performance.now();
+    assert.equal(extract.fromNuxtData(body), null);
+    const took = performance.now() - start;
+    assert.ok(took < 500, `${Math.round(took)} ms for ${body.length} characters`);
+  }
+  assert.equal(extractPrice(fragment.repeat(1500)), null);
 });
 
 test('an empty JSON-LD tag alone gives no price and does not throw', () => {
