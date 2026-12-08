@@ -1,5 +1,6 @@
-import { PLATFORMS, canonicalPlatform } from './data';
+import { PLATFORMS, canonicalPlatform, currentSelection } from './data';
 import { baseSelection, toBuild, type Selection } from './engine';
+import { isRecord, isSelection, isText } from './store';
 import type { CommunityBuild } from './community';
 
 /**
@@ -86,6 +87,34 @@ export function keptOpen(entry: unknown): KeptOpen {
     ? { id: c.id, platform, name: c.name.slice(0, 200), note: '', parts: [], createdAt: '', votes: 0, clicks: 0 }
     : null;
   return { openSavedId, community };
+}
+
+/** The tab's two keys (sessionStorage): the build in progress, and the two builds on the Compare page. */
+export const TAB_DRAFT_KEY = 'firearm-designer:v2';
+export const TAB_COMPARE_KEY = 'firearm-designer:compare:v1';
+
+/**
+ * Forgets this tab's build in progress and its Compare list, for the error screen's Reload: if one of them is what
+ * the page can't draw, the reload starts without it. Saved builds, alerts and everything else kept in the browser stay.
+ */
+export function clearTabBuilds() {
+  try {
+    sessionStorage.removeItem(TAB_DRAFT_KEY);
+    sessionStorage.removeItem(TAB_COMPARE_KEY);
+  } catch { /* nothing kept for the tab */ }
+}
+
+/**
+ * Reads the platform on screen and each platform's build in progress out of a stored entry, or null when the entry
+ * isn't a draft at all. A build that isn't a selection is dropped on its own (the page can't draw it), so the others
+ * stay; a platform that isn't text reads as none named, which opens the first builder (openDraft).
+ */
+export function keptDraft(entry: unknown): { platform: string; selections: Record<string, Selection> } | null {
+  if (!isRecord(entry)) return null;
+  // Drafts from before the Glock 17, 19 and 26 became one builder keep their old platform ids.
+  const selections: Record<string, Selection> = {};
+  for (const [k, v] of Object.entries(isRecord(entry.selections) ? entry.selections : {})) if (isSelection(v)) selections[canonicalPlatform(k)] ??= currentSelection(v);
+  return { platform: isText(entry.platform) ? canonicalPlatform(entry.platform) : '', selections };
 }
 
 /** The name to call a linked build by: its platform, or for a builder with models the model its parts make ("Glock 19"), else the maker. */

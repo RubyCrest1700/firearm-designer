@@ -1,5 +1,6 @@
 import { COMMUNITY_API } from './config';
 import { canonicalPlatform } from './data';
+import { isRecord, isText } from './store';
 
 /**
  * Community builds client. Talks to the Cloudflare Worker in worker/ when COMMUNITY_API is set.
@@ -46,6 +47,7 @@ function setMyVote(id: string, on: boolean) {
 }
 
 const UNREACHABLE = "Couldn't reach the community service. Check your connection and try again.";
+const NOT_RESPONDING = 'The community service is not responding. Please try again.';
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   // A request that hangs is given up on after 10 seconds, like the alert calls (src/alerts.ts), and reads as unreachable.
@@ -61,11 +63,41 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new Error(UNREACHABLE);
   }
-  const body = await res.json().catch(() => ({}));
+  const body: unknown = await res.json().catch(() => ({}));
   // Time ran out while the answer was still arriving: there is no answer to read.
   if (signal?.aborted) throw new Error(UNREACHABLE);
-  if (!res.ok) throw new Error(body.error ?? 'The community service is not responding. Please try again.');
+  // The service's own reason is shown when it gives one as text. The status goes along, so a caller can tell "not there" (getBuild).
+  if (!res.ok) throw Object.assign(new Error(isRecord(body) && isText(body.error) ? body.error : NOT_RESPONDING), { status: res.status });
   return body as T;
+}
+
+/**
+ * One build out of an answer, or null when it isn't one the page can draw: every field of its own type. A build shared
+ * without a note may come with none. Anything else in the row is left unread.
+ */
+function sentBuild(row: unknown): CommunityBuild | null {
+  if (!isRecord(row)) return null;
+  const { id, platform, name, parts, createdAt, votes, clicks } = row;
+  const note = row.note ?? '';
+  if (!isText(id) || !isText(platform) || !isText(name) || !isText(note) || !Array.isArray(parts) || !parts.every(isText)) return null;
+  if (!isText(createdAt) || typeof votes !== 'number' || typeof clicks !== 'number') return null;
+  return { id, platform, name, note, parts, createdAt, votes, clicks };
+}
+
+/** The list in an answer, without the rows that aren't builds. An answer with no list is the service not responding. */
+function sentBuilds(body: unknown): CommunityBuild[] {
+  if (!isRecord(body) || !Array.isArray(body.builds)) throw new Error(NOT_RESPONDING);
+  return body.builds.map(sentBuild).filter((b): b is CommunityBuild => !!b);
+}
+
+/** The one build in an answer, or undefined when the answer has none the page can draw. */
+const sentOne = (body: unknown) => (isRecord(body) ? sentBuild(body.build) : null) ?? undefined;
+
+/** sentOne, for an answer that is nothing without its build: none is the service not responding. */
+function sentOneOrFail(body: unknown): CommunityBuild {
+  const build = sentOne(body);
+  if (!build) throw new Error(NOT_RESPONDING);
+  return build;
 }
 
 /* --------------------------------------------------------- preview mode store */
@@ -96,16 +128,22 @@ export async function listBuilds(platform: string | null, sort: CommunitySort): 
   if (communityLive) {
     // 60 is the most the service gives in one answer; without a limit it gives 24.
     const q = new URLSearchParams({ sort, ...(platform ? { platform } : {}), limit: '60' });
-    return (await api<{ builds: CommunityBuild[] }>(`/api/builds?${q}`)).builds.map(current);
+    return sentBuilds(await api<unknown>(`/api/builds?${q}`)).map(current);
   }
   return previewRows().map(strip).map(current).filter((r) => !platform || platform.split(',').includes(r.platform)).sort(ORDER[sort]);
 }
 
-/** One build by id, or undefined if it was removed or is for a shelved platform. */
+/**
+ * One build by id, or undefined if it was removed or is for a shelved platform: the service answers that it isn't
+ * there (404, or 410 gone). Any other failure throws, so "not reached" is never taken for "removed".
+ */
 export async function getBuild(id: string): Promise<CommunityBuild | undefined> {
   if (communityLive) {
-    const got = await api<{ build: CommunityBuild }>(`/api/builds/${id}`).catch(() => null);
-    return got ? current(got.build) : undefined;
+    const got = await api<unknown>(`/api/builds/${id}`).catch((e: { status?: number }) => {
+      if (e.status === 404 || e.status === 410) return undefined;
+      throw e;
+    });
+    return got === undefined ? undefined : current(sentOneOrFail(got));
   }
   const row = previewRows().find((r) => r.id === id);
   return row ? current(strip(row)) : undefined;
@@ -113,7 +151,7 @@ export async function getBuild(id: string): Promise<CommunityBuild | undefined> 
 
 /** The week's best: votes plus half-weight buy clicks in the last 7 days. */
 export async function featuredBuilds(): Promise<CommunityBuild[]> {
-  if (communityLive) return (await api<{ builds: CommunityBuild[] }>('/api/featured')).builds.map(current);
+  if (communityLive) return sentBuilds(await api<unknown>('/api/featured')).map(current);
   const since = Date.now() - 7 * 86_400_000;
   const score = (r: PreviewRow) => r.voteLog.filter((t) => t > since).length + 0.5 * r.clickLog.filter((t) => t > since).length;
   return previewRows().filter((r) => score(r) > 0).sort((a, b) => score(b) - score(a)).slice(0, 3).map(strip).map(current);
@@ -121,7 +159,7 @@ export async function featuredBuilds(): Promise<CommunityBuild[]> {
 
 export async function shareBuild(platform: string, name: string, note: string, parts: string[]): Promise<CommunityBuild> {
   if (communityLive)
-    return (await api<{ build: CommunityBuild }>('/api/builds', { method: 'POST', body: JSON.stringify({ platform, name, note, parts }) })).build;
+    return sentOneOrFail(await api<unknown>('/api/builds', { method: 'POST', body: JSON.stringify({ platform, name, note, parts }) }));
   const build: PreviewRow = {
     id: Math.random().toString(36).slice(2, 12).padEnd(10, '0'),
     platform, name, note, parts, createdAt: new Date().toISOString(), votes: 0, clicks: 0, voteLog: [], clickLog: [],
@@ -133,7 +171,8 @@ export async function shareBuild(platform: string, name: string, note: string, p
 /** The vote is kept as this visitor's only once the service has counted it. */
 export async function setVote(id: string, on: boolean): Promise<CommunityBuild | undefined> {
   if (communityLive) {
-    const { build } = await api<{ build: CommunityBuild }>(`/api/builds/${id}/${on ? 'vote' : 'unvote'}`, { method: 'POST' });
+    // A good status means the vote was counted, whatever came with it; a build the page can't draw is left out of the answer.
+    const build = sentOne(await api<unknown>(`/api/builds/${id}/${on ? 'vote' : 'unvote'}`, { method: 'POST' }));
     setMyVote(id, on);
     return build;
   }
