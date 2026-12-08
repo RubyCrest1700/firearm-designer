@@ -551,6 +551,28 @@ test('a meta-path out-of-stock line shows the markup that decided it without quo
   assert.equal(summary, '');
 });
 
+// Nuxt payload fallback (2026-12-08, log only): a price read from a page's __NUXT_DATA__ says so on its own line, so the
+// nightly log shows which stores rely on the fallback. Other lines, stored prices and the step summary are as before.
+test('a price read from a Nuxt payload says so on its log line, and is stored as usual', (t) => {
+  const dir = fixture(t);
+  const nuxt = (price, inStock) => `<html><body><script type="application/json" id="__NUXT_DATA__">${JSON.stringify([{ product: 1 }, { price: 2, isInStock: 3 }, price, inStock])}</script></body></html>`;
+  const { out, summary } = night(dir, { now: NIGHT_1, reads: { ...READS, [UP_A]: { html: nuxt(120, true) }, [DOWN_B]: { html: nuxt(180, false) } }, updated: 5, held: 0 });
+  const lines = out.split('\n');
+  for (const expected of [
+    'part-steady @ SHA: $100',
+    'part-steady @ SHB: $150 (out of stock; jsonld: "https://schema.org/OutOfStock")',
+    'part-new @ SHB: $220',
+    'part-up @ SHA: $120 (via nuxt)',
+    'part-down @ SHB: $180 (out of stock; nuxt: "isInStock: false")',
+  ]) assert.equal(lines.filter((l) => l === expected).length, 1, `${expected}\n${out}`);
+  assert.equal(lines.length, 8, out);
+  assert.equal(lines.filter((l) => l.includes('nuxt')).length, 2, out);
+  noCommands(out);
+  assert.equal(summary, '');
+  assert.deepEqual(json(dir, 'prices.json').offers['part-up'], { SHA: offer(UP_A, 120, NIGHT_1, true) });
+  assert.deepEqual(json(dir, 'prices.json').offers['part-down'], { SHB: offer(DOWN_B, 180, NIGHT_1, false) });
+});
+
 test('the step summary lists moved reads by part, then store, whatever order the stores were read in', (t) => {
   const control = directNight(t);
   const dir = fixture(t);

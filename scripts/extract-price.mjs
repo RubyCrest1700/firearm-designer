@@ -1,13 +1,13 @@
 // Pulls a product's price and stock status out of a retailer's product page HTML.
 // Most retailers publish schema.org Product data (JSON-LD) for search engines; we read
-// that first and fall back to common price meta tags.
+// that first and fall back to common price meta tags, then to a Nuxt page's own payload.
 // For the log only (2026-11-28): `via` names the path that decided the stock, and `availability`, on an out-of-stock
 // read only, is the raw value or markup that decided it. Neither is stored, and neither changes the price or stock.
 // The text came from the store's page: print it through logSafe (scripts/log-safe.mjs).
 
-/** @returns {{ price: number, inStock: boolean, via: 'jsonld' | 'meta' | 'twitter', availability?: string } | null} */
+/** @returns {{ price: number, inStock: boolean, via: 'jsonld' | 'meta' | 'twitter' | 'nuxt', availability?: string } | null} */
 export function extractPrice(html) {
-  return fromJsonLd(html) ?? fromMeta(html) ?? fromTwitterCard(html);
+  return fromJsonLd(html) ?? fromMeta(html) ?? fromTwitterCard(html) ?? fromNuxtData(html);
 }
 
 function fromJsonLd(html) {
@@ -82,6 +82,56 @@ function fromTwitterCard(html) {
     const seen = avail ? meta[`data${avail.slice(5)}`] ?? '' : '';
     const oos = avail && /out ?of ?stock|soldout|backorder/i.test(seen);
     return oos ? { price, inStock: false, via: 'twitter', availability: seen } : { price, inStock: true, via: 'twitter' };
+  }
+  return null;
+}
+
+/**
+ * Last resort (2026-12-07): some Nuxt stores (KYGunCo) ship an empty JSON-LD tag and no price meta tags. The price is
+ * then only in the page's __NUXT_DATA__ payload, a flat JSON array in which an object's field values are indexes into
+ * the same array. Strict on purpose: exactly one object in the payload may have a `price`, that same object must have
+ * `isInStock`, the price must still be a positive number once rounded to cents, and the stock must be true or false, or
+ * nothing is read. Only those two fields are used. Exported for its timing test only.
+ */
+export function fromNuxtData(html) {
+  const raw = nuxtPayload(html);
+  if (raw === null) return null;
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(data)) return null;
+  const priced = data.filter((o) => o && typeof o === 'object' && !Array.isArray(o) && Object.hasOwn(o, 'price'));
+  if (priced.length !== 1 || !Object.hasOwn(priced[0], 'isInStock')) return null;
+  const slot = (i) => (Number.isInteger(i) && i >= 0 && i < data.length ? data[i] : undefined);
+  const read = slot(priced[0].price);
+  const inStock = slot(priced[0].isInStock);
+  if (typeof read !== 'number' || typeof inStock !== 'boolean') return null;
+  const price = Math.round(read * 100) / 100;
+  if (!Number.isFinite(price) || !(price > 0)) return null;
+  return inStock ? { price, inStock, via: 'nuxt' } : { price, inStock, via: 'nuxt', availability: 'isInStock: false' };
+}
+
+/**
+ * The text inside the first <script ... id="__NUXT_DATA__" ...> tag, or null. One pass over the page, whatever it holds:
+ * each step starts where the last one ended, and a page with no ">" or no closing tag left ends the search. The tag and
+ * attribute names may be in any case; the id itself is exact.
+ */
+function nuxtPayload(html) {
+  if (!html.includes('__NUXT_DATA__')) return null;
+  const open = /<script\s/gi;
+  while (open.test(html)) {
+    const end = html.indexOf('>', open.lastIndex);
+    if (end < 0) return null;
+    if (/\s[iI][dD]=["']__NUXT_DATA__["']/.test(html.slice(open.lastIndex - 1, end))) {
+      const close = /<\/script>/gi;
+      close.lastIndex = end + 1;
+      const found = close.exec(html);
+      return found ? html.slice(end + 1, found.index) : null;
+    }
+    open.lastIndex = end + 1;
   }
   return null;
 }
