@@ -1,13 +1,13 @@
 // Pulls a product's price and stock status out of a retailer's product page HTML.
 // Most retailers publish schema.org Product data (JSON-LD) for search engines; we read
-// that first and fall back to common price meta tags.
+// that first and fall back to common price meta tags, then to a Nuxt page's own payload.
 // For the log only (2026-11-28): `via` names the path that decided the stock, and `availability`, on an out-of-stock
 // read only, is the raw value or markup that decided it. Neither is stored, and neither changes the price or stock.
 // The text came from the store's page: print it through logSafe (scripts/log-safe.mjs).
 
-/** @returns {{ price: number, inStock: boolean, via: 'jsonld' | 'meta' | 'twitter', availability?: string } | null} */
+/** @returns {{ price: number, inStock: boolean, via: 'jsonld' | 'meta' | 'twitter' | 'nuxt', availability?: string } | null} */
 export function extractPrice(html) {
-  return fromJsonLd(html) ?? fromMeta(html) ?? fromTwitterCard(html);
+  return fromJsonLd(html) ?? fromMeta(html) ?? fromTwitterCard(html) ?? fromNuxtData(html);
 }
 
 function fromJsonLd(html) {
@@ -84,6 +84,32 @@ function fromTwitterCard(html) {
     return oos ? { price, inStock: false, via: 'twitter', availability: seen } : { price, inStock: true, via: 'twitter' };
   }
   return null;
+}
+
+/**
+ * Last resort (2026-12-07): some Nuxt stores (KYGunCo) ship an empty JSON-LD tag and no price meta tags. The price is
+ * then only in the page's __NUXT_DATA__ payload, a flat JSON array in which an object's field values are indexes into
+ * the same array. Strict on purpose: exactly one object with both `price` and `isInStock`, a price that is a positive
+ * number and a stock that is true or false, or nothing is read. Only those two fields are used.
+ */
+function fromNuxtData(html) {
+  const tag = html.match(/<script\s[^>]*?(?<=\s)id=["']__NUXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+  if (!tag) return null;
+  let data;
+  try {
+    data = JSON.parse(tag[1]);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(data)) return null;
+  const products = data.filter((o) => o && typeof o === 'object' && !Array.isArray(o) && Object.hasOwn(o, 'price') && Object.hasOwn(o, 'isInStock'));
+  if (products.length !== 1) return null;
+  const slot = (i) => (Number.isInteger(i) && i >= 0 && i < data.length ? data[i] : undefined);
+  const price = slot(products[0].price);
+  const inStock = slot(products[0].isInStock);
+  if (typeof price !== 'number' || !Number.isFinite(price) || !(price > 0) || typeof inStock !== 'boolean') return null;
+  const rounded = Math.round(price * 100) / 100;
+  return inStock ? { price: rounded, inStock, via: 'nuxt' } : { price: rounded, inStock, via: 'nuxt', availability: 'isInStock: false' };
 }
 
 /**
