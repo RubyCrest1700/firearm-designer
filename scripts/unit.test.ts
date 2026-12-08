@@ -101,6 +101,7 @@ import { TIER_LABEL } from '../src/store';
 import { ALERTS_BEHIND, ALERTS_UNREACHABLE, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, loadAlertsUnsent, signUpForAlerts, storeAlertsUnsent } from '../src/alerts';
 import { COMMUNITY_LOAD_FAILED, CommunityChoices } from '../src/Compare';
 import * as compareModule from '../src/Compare';
+import { myVotes } from '../src/community';
 
 /** The catalog's offers from stores missing from RETAILERS, as noted while it was built: taken before any test adds its own. */
 const CATALOG_UNKNOWN_AT_LOAD = [...UNKNOWN_RETAILER_OFFERS];
@@ -7020,6 +7021,154 @@ test('an alert answer that is not a table reads as the service failing, never as
   await withFakeFetch(t, ok200({ enabled: true }), async () => { assert.equal(await alertsAvailable(), true); });
   // The words are the ones already used, written once.
   assert.equal(readFileSync('src/alerts.ts', 'utf8').split(ALERTS_FAILED).length - 1, 1);
+});
+
+/** A real part stored under a slot that isn't its own: the platform, the slot, the part, and the part's own slot. */
+const WRONG_SLOT: [string, string, string, string][] = [['ar15', 'stock', 'ar-lower-anderson', 'lower'], ['p320', 'grip', 'p-light-tlr7a', 'light']];
+/** What a page does with a selection before it draws it, the platform's fit rules included: a part under the wrong slot threw there. */
+function fits(pid: string, sel: Selection) {
+  const platform = PLATFORMS.find((p) => p.id === pid)!;
+  drawable(pid, sel);
+  issuesFor(platform, toBuild(platform, sel), placementOf(sel));
+  statesFor(platform, toBuild(platform, sel), placementOf(sel));
+}
+
+test('a part kept under a slot that is not its own is dropped as the build is read, and the rest of the build stays', (t) => {
+  const savedWas = storage.get(KEY);
+  t.after(() => { if (savedWas === undefined) storage.delete(KEY); else storage.set(KEY, savedWas); });
+  for (const [pid, slot, partId, own] of WRONG_SLOT) {
+    const platform = PLATFORMS.find((p) => p.id === pid)!;
+    assert.equal(platform.parts.find((x) => x.id === partId)?.slot, own, `${partId} is a real ${pid} part for another slot`);
+    // The premium starter with an owned mark and a placement, so there is something to keep.
+    const good: Selection = { ...presetSelection(platform, 'premium'), ['+' + own]: 'own', '@light': 'r45' };
+    const bad: Selection = { ...good, [slot]: partId, ['+' + slot]: 'own' };
+    const { [slot]: _dropped, ...rest } = bad;
+    const what = `${pid} ${slot}`;
+
+    // The build in progress: on screen, and for a builder not on screen.
+    const draft = withTabKept(TAB_DRAFT_KEY, { platform: pid, selections: { [pid]: bad, ar10: { barrel: 'a10-bbl-not-listed' } } }, loadPersisted);
+    assert.deepEqual(draft, { platform: pid, selections: { [pid]: rest, ar10: { barrel: 'a10-bbl-not-listed' } } }, what);
+    fits(pid, draft!.selections[pid]);
+
+    // A Compare side.
+    const side = { kind: 'My Builds', name: 'Mine', platform: pid, selection: bad };
+    const sides = withTabKept(TAB_COMPARE_KEY, [side, { ...side, selection: good }], loadCompare);
+    assert.deepEqual(sides, [{ ...side, selection: rest }, { ...side, selection: good }], what);
+    fits(pid, sides[0]!.selection);
+
+    // A saved build: its name, id and date stay, and so does the price kept for every part still in it.
+    const prices = Object.fromEntries(Object.values(presetSelection(platform, 'premium')).map((id, i) => [id, 100 + i]));
+    const entry = { id: 's1', name: 'My saved build', platform: pid, savedAt: '2026-12-01T00:00:00.000Z', selection: bad, prices, pricesChecked: true, estimateEraCleared: true };
+    const sound = { ...entry, id: 's2', selection: good };
+    storage.set(KEY, JSON.stringify([entry, sound]));
+    const [loaded, other] = loadSavedBuilds(new Set());
+    assert.deepEqual(loaded.selection, rest, what);
+    assert.deepEqual([loaded.id, loaded.name, loaded.platform, loaded.savedAt], ['s1', 'My saved build', pid, '2026-12-01T00:00:00.000Z'], what);
+    fits(pid, loaded.selection);
+    priceChanges(loaded);
+    // The same build without the misplaced part reads exactly as it always did, and the damaged one differs from it only by that part.
+    assert.deepEqual(other.selection, good, what);
+    const { [good[slot]]: _gone, ...keptPrices } = other.prices!;
+    assert.ok(Object.keys(keptPrices).length > 0, what);
+    assert.deepEqual(loaded.prices, keptPrices, what);
+    assert.deepEqual(loaded.pricesAt, other.pricesAt, what);
+  }
+});
+
+test('reading a kept build changes nothing the app itself writes: parts in their own slots, old ids, placements, owned marks', () => {
+  const read = (pid: string, sel: Selection) => withTabKept(TAB_DRAFT_KEY, { platform: pid, selections: { [pid]: sel } }, loadPersisted)?.selections[builderIdOf(pid)];
+  const side = (pid: string, sel: Selection) => withTabKept(TAB_COMPARE_KEY, [{ kind: 'k', name: 'n', platform: pid, selection: sel }], loadCompare)[0]?.selection;
+  let checked = 0;
+  const unchanged = (pid: string, sel: Selection, what: string) => {
+    assert.deepEqual(read(pid, sel), sel, `draft ${what}`);
+    assert.deepEqual(side(pid, sel), sel, `Compare ${what}`);
+    checked++;
+  };
+  for (const p of PLATFORMS) {
+    unchanged(p.id, {}, p.id);
+    unchanged(p.id, baseSelection(p), `${p.id} base`);
+    for (const tier of ['budget', 'value', 'premium'] as const) unchanged(p.id, presetSelection(p, tier), `${p.id} ${tier}`);
+    // Every part in its own slot, owned and placed, and marked as the builder's own part instead.
+    for (const part of p.parts) {
+      unchanged(p.id, { [part.slot]: part.id, ['+' + part.slot]: 'own', ['@' + part.slot]: 'r45' }, part.id);
+      unchanged(p.id, { ...baseSelection(p), [part.slot]: part.id }, `${part.id} on base`);
+    }
+    for (const slot of p.slots) unchanged(p.id, { ['+' + slot.id]: 'other', ['@' + slot.id]: 't0' }, `${p.id} own ${slot.id}`);
+    // A part the site no longer lists stays where it is, as it did: it draws as an empty slot.
+    unchanged(p.id, { [p.slots[0].id]: 'no-such-part', barrel: 'ar-bbl-not-listed' }, `${p.id} unlisted`);
+    // No part's id is listed twice on a platform, so "its own slot" is one slot.
+    assert.equal(new Set(p.parts.map((x) => x.id)).size, p.parts.length, p.id);
+  }
+  // Starter builds, under the model ids they were saved with before the Glocks became one builder.
+  for (const fb of FEATURED) {
+    unchanged(fb.platform.id, fb.selection, fb.id);
+    const model = fb.platform.models?.find((m) => fb.id.startsWith(m.id + '-'));
+    if (model) unchanged(model.id, fb.selection, `${fb.id} as ${model.id}`);
+  }
+  // A retired id still becomes its stand-in, in the slot it was in.
+  for (const [old, now] of Object.entries(RETIRED_IDS)) for (const p of PLATFORMS) {
+    const part = p.parts.find((x) => x.id === now);
+    if (!part) continue;
+    assert.deepEqual(read(p.id, { [part.slot]: old, ['+' + part.slot]: 'own' }), { [part.slot]: now, ['+' + part.slot]: 'own' }, old);
+    assert.deepEqual(side(p.id, { [part.slot]: old }), { [part.slot]: now }, old);
+    checked++;
+  }
+  assert.ok(checked > 1000, String(checked));
+});
+
+test('votes kept in the browser that are not a list of build ids read as no votes, or as the ids that are sound', () => {
+  const was = storage.get('firearm-designer:votes:v1');
+  try {
+    for (const damaged of ['7', '{}', 'true', '"abc123def0"', 'null', '{"0":"abc123def0","length":1}', '{not json']) {
+      storage.set('firearm-designer:votes:v1', damaged);
+      assert.deepEqual([...myVotes()], [], damaged);
+    }
+    // A list keeps the entries that are ids.
+    storage.set('firearm-designer:votes:v1', JSON.stringify([7, null, { id: 'abc123def0' }, ['abc123def0'], true]));
+    assert.deepEqual([...myVotes()], []);
+    storage.set('firearm-designer:votes:v1', JSON.stringify([7, 'abc123def0', null, 'abc123def1', {}, 'abc123def0']));
+    assert.deepEqual([...myVotes()], ['abc123def0', 'abc123def1']);
+    storage.set('firearm-designer:votes:v1', JSON.stringify(['abc123def0']));
+    assert.deepEqual([...myVotes()], ['abc123def0']);
+    storage.delete('firearm-designer:votes:v1');
+    assert.deepEqual([...myVotes()], []);
+  } finally {
+    if (was === undefined) storage.delete('firearm-designer:votes:v1'); else storage.set('firearm-designer:votes:v1', was);
+  }
+  // The error screen's Reload still clears the tab's two keys only: the votes aren't among them.
+  assert.ok(!readFileSync('src/draft.ts', 'utf8').includes('votes'));
+});
+
+test('only the service saying a community build is not there (404, 410) reads as not there', async (t) => {
+  for (const status of [404, 410])
+    await withFakeFetch(t, answered(status, { error: 'Not found' }), async () => { assert.equal(await getBuild('abc123def0'), undefined, String(status)); });
+  // Every other refusal or failure is an error with the service's words, never "not there".
+  for (const status of [400, 401, 403, 405, 409, 415, 429, 500, 502, 503]) {
+    await withFakeFetch(t, answered(status, { error: 'Service words' }), async () => {
+      await assert.rejects(getBuild('abc123def0'), (e: Error & { status?: number }) => { assert.equal(e.message, 'Service words', String(status)); assert.equal(e.status, status); return true; });
+    });
+    await withFakeFetch(t, answered(status, { error: 'Service words' }), async () => {
+      const { linkedCommunityBuild } = compareModule;
+      assert.deepEqual(await linkedCommunityBuild('abc123def0', null), { error: 'Service words' }, String(status));
+    });
+  }
+});
+
+test('a name every object has (constructor, toString) is never taken for a platform', () => {
+  for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) {
+    assert.equal(builderIdOf(name), name);
+    assert.equal(PLATFORMS.some((p) => p.id === builderIdOf(name)), false, name);
+    // As the platform of a kept draft, a Compare side and a kept community build, it's just a platform the site doesn't have.
+    const draft = withTabKept(TAB_DRAFT_KEY, JSON.parse(`{"platform":"${name}","selections":{"${name}":{"barrel":"ar-bbl-ba16"}}}`), loadPersisted);
+    assert.equal(draft?.platform, name);
+    if (name !== '__proto__') assert.deepEqual(Object.keys(draft?.selections ?? {}), [name]);
+    assert.equal(openDraft(draft, NOTHING_OPEN, null, false, []).draft.platform, PLATFORMS[0].id, name);
+    assert.deepEqual(withTabKept(TAB_COMPARE_KEY, [{ kind: 'k', name: 'n', platform: name, selection: {} }], loadCompare), [null, null], name);
+    assert.equal(keptOpen({ community: { id: 'abc123def0', name: 'N', platform: name } }).community, null, name);
+  }
+  // The old Glock ids still open the one builder.
+  for (const p of PLATFORMS) for (const m of p.models ?? []) assert.equal(builderIdOf(m.id), p.id);
+  assert.equal(builderIdOf('ar15'), 'ar15');
 });
 
 /* ------------------------------------------------------------------ the drawings download is tried twice */
