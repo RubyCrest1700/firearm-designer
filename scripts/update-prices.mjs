@@ -118,8 +118,9 @@ async function readOffer(partId, retailer, url) {
         report.ok++;
         // Log only: which path read it as out of stock and what it saw there (from the store's page, so made safe to print,
         // and cut to STOCK_TEXT_MAX: the public log quotes very little of a store's page). The meta path's markup holds
-        // its own quotes, so it isn't wrapped in more.
-        if (found.inStock) console.log(`${partId} @ ${retailer}: $${found.price}`);
+        // its own quotes, so it isn't wrapped in more. A price read from a Nuxt payload, the last resort, says so either
+        // way, so the log shows which stores rely on it.
+        if (found.inStock) console.log(`${partId} @ ${retailer}: $${found.price}${found.via === 'nuxt' ? ' (via nuxt)' : ''}`);
         else {
           const seen = logSafe(found.availability, STOCK_TEXT_MAX);
           console.log(`${partId} @ ${retailer}: $${found.price} (out of stock; ${found.via}: ${found.via === 'meta' ? seen : `"${seen}"`})`);

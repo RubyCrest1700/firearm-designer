@@ -89,27 +89,51 @@ function fromTwitterCard(html) {
 /**
  * Last resort (2026-12-07): some Nuxt stores (KYGunCo) ship an empty JSON-LD tag and no price meta tags. The price is
  * then only in the page's __NUXT_DATA__ payload, a flat JSON array in which an object's field values are indexes into
- * the same array. Strict on purpose: exactly one object with both `price` and `isInStock`, a price that is a positive
- * number and a stock that is true or false, or nothing is read. Only those two fields are used.
+ * the same array. Strict on purpose: exactly one object in the payload may have a `price`, that same object must have
+ * `isInStock`, the price must still be a positive number once rounded to cents, and the stock must be true or false, or
+ * nothing is read. Only those two fields are used. Exported for its timing test only.
  */
-function fromNuxtData(html) {
-  const tag = html.match(/<script\s[^>]*?(?<=\s)id=["']__NUXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
-  if (!tag) return null;
+export function fromNuxtData(html) {
+  const raw = nuxtPayload(html);
+  if (raw === null) return null;
   let data;
   try {
-    data = JSON.parse(tag[1]);
+    data = JSON.parse(raw);
   } catch {
     return null;
   }
   if (!Array.isArray(data)) return null;
-  const products = data.filter((o) => o && typeof o === 'object' && !Array.isArray(o) && Object.hasOwn(o, 'price') && Object.hasOwn(o, 'isInStock'));
-  if (products.length !== 1) return null;
+  const priced = data.filter((o) => o && typeof o === 'object' && !Array.isArray(o) && Object.hasOwn(o, 'price'));
+  if (priced.length !== 1 || !Object.hasOwn(priced[0], 'isInStock')) return null;
   const slot = (i) => (Number.isInteger(i) && i >= 0 && i < data.length ? data[i] : undefined);
-  const price = slot(products[0].price);
-  const inStock = slot(products[0].isInStock);
-  if (typeof price !== 'number' || !Number.isFinite(price) || !(price > 0) || typeof inStock !== 'boolean') return null;
-  const rounded = Math.round(price * 100) / 100;
-  return inStock ? { price: rounded, inStock, via: 'nuxt' } : { price: rounded, inStock, via: 'nuxt', availability: 'isInStock: false' };
+  const read = slot(priced[0].price);
+  const inStock = slot(priced[0].isInStock);
+  if (typeof read !== 'number' || typeof inStock !== 'boolean') return null;
+  const price = Math.round(read * 100) / 100;
+  if (!Number.isFinite(price) || !(price > 0)) return null;
+  return inStock ? { price, inStock, via: 'nuxt' } : { price, inStock, via: 'nuxt', availability: 'isInStock: false' };
+}
+
+/**
+ * The text inside the first <script ... id="__NUXT_DATA__" ...> tag, or null. One pass over the page, whatever it holds:
+ * each step starts where the last one ended, and a page with no ">" or no closing tag left ends the search. The tag and
+ * attribute names may be in any case; the id itself is exact.
+ */
+function nuxtPayload(html) {
+  if (!html.includes('__NUXT_DATA__')) return null;
+  const open = /<script\s/gi;
+  while (open.test(html)) {
+    const end = html.indexOf('>', open.lastIndex);
+    if (end < 0) return null;
+    if (/\s[iI][dD]=["']__NUXT_DATA__["']/.test(html.slice(open.lastIndex - 1, end))) {
+      const close = /<\/script>/gi;
+      close.lastIndex = end + 1;
+      const found = close.exec(html);
+      return found ? html.slice(end + 1, found.index) : null;
+    }
+    open.lastIndex = end + 1;
+  }
+  return null;
 }
 
 /**
