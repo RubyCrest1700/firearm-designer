@@ -7136,7 +7136,11 @@ test('votes kept in the browser that are not a list of build ids read as no vote
     if (was === undefined) storage.delete('firearm-designer:votes:v1'); else storage.set('firearm-designer:votes:v1', was);
   }
   // The error screen's Reload still clears the tab's two keys only: the votes aren't among them.
-  assert.ok(!readFileSync('src/draft.ts', 'utf8').includes('votes'));
+  const clearing = readFileSync('src/draft.ts', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(clearing.includes('    sessionStorage.removeItem(TAB_DRAFT_KEY);\n    sessionStorage.removeItem(TAB_COMPARE_KEY);\n  } catch'));
+  assert.equal(clearing.match(/removeItem\(/g)?.length, 2);
+  assert.ok(!clearing.includes('votes:v1') && !clearing.includes('localStorage'));
+  assert.equal(readFileSync('src/ui.tsx', 'utf8').match(/removeItem\(/g), null);
 });
 
 test('only the service saying a community build is not there (404, 410) reads as not there', async (t) => {
@@ -7161,7 +7165,8 @@ test('a name every object has (constructor, toString) is never taken for a platf
     // As the platform of a kept draft, a Compare side and a kept community build, it's just a platform the site doesn't have.
     const draft = withTabKept(TAB_DRAFT_KEY, JSON.parse(`{"platform":"${name}","selections":{"${name}":{"barrel":"ar-bbl-ba16"}}}`), loadPersisted);
     assert.equal(draft?.platform, name);
-    if (name !== '__proto__') assert.deepEqual(Object.keys(draft?.selections ?? {}), [name]);
+    assert.deepEqual(Object.keys(draft?.selections ?? {}), [name]);
+    assert.equal(Object.getPrototypeOf(draft?.selections), Object.prototype, name);
     assert.equal(openDraft(draft, NOTHING_OPEN, null, false, []).draft.platform, PLATFORMS[0].id, name);
     assert.deepEqual(withTabKept(TAB_COMPARE_KEY, [{ kind: 'k', name: 'n', platform: name, selection: {} }], loadCompare), [null, null], name);
     assert.equal(keptOpen({ community: { id: 'abc123def0', name: 'N', platform: name } }).community, null, name);

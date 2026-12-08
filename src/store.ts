@@ -44,6 +44,21 @@ export const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typ
 /** Whether something read from storage is a selection: a table whose every value is text. Anything else can't be drawn. */
 export const isSelection = (v: unknown): v is Selection => isRecord(v) && Object.values(v).every(isText);
 
+/**
+ * A stored selection as the page uses it: retired part ids swapped for the current ones (currentSelection), and without
+ * any part kept under a slot that isn't its own, which the platform's fit rules can't read. Only that slot's entry goes;
+ * placements, owned marks, parts the platform doesn't list and every part in its own slot stay as they are. The app
+ * never stores a part outside its slot, so this changes nothing it wrote. An unknown platform's selection is left alone.
+ */
+export function storedSelection(platformId: string, sel: Selection): Selection {
+  const now = currentSelection(sel);
+  const platform = PLATFORMS.find((p) => p.id === platformId);
+  if (!platform) return now;
+  // The same lookup toBuild makes: the part an id stands for on this platform.
+  const slotOf = new Map(platform.parts.map((p) => [p.id, p.slot]));
+  return Object.fromEntries(Object.entries(now).filter(([k, id]) => k.startsWith('@') || k.startsWith('+') || (slotOf.get(id) ?? k) === k));
+}
+
 /** The stored entries as they are, or null when there's nothing stored or it can't be read at all. */
 function readStored(): unknown[] | null {
   const raw = localStorage.getItem(SAVED_KEY);
@@ -68,7 +83,7 @@ function savedEntry(e: unknown): SavedBuild | null {
     // Builds saved before price tracking start from today's prices, and so does a part whose saved price may be a
     // paused retailer's (pausedPrice) or, on a build's first load, an estimate (estimateFigure, ESTIMATE_ERA).
     // A part id the catalog dropped (RETIRED_IDS) becomes its stand-in, and the price saved for it moves with it.
-    const sel = currentSelection(selection);
+    const sel = storedSelection(platform, selection);
     const { pricesAt, pricesChecked, estimateEraCleared, ...entry } = e as unknown as SavedBuild;
     const at = isText(pricesAt) ? { pricesAt } : {};
     const stored = prices && Object.fromEntries(Object.entries(prices as Record<string, number>).map(([id, v]) => [currentId(id), v]));

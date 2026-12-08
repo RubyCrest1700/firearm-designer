@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { PLATFORMS, canonicalPlatform, currentSelection } from './data';
+import { PLATFORMS, canonicalPlatform } from './data';
 import type { RegionState } from './Blueprint';
 import { Blueprint } from './drawings';
 import { ESTIMATE_LABEL, bestOffer, estimateNote, isEstimate, money, noPriceNote, ownedOf, partIds, totalNotes, type Selection } from './engine';
-import { FEATURED, buildOf, estimatedOf, isRecord, isSelection, isText, selectionFromParts, totalOf, unlistedNote, unlistedParts, unpricedOf, type SavedBuild } from './store';
+import { FEATURED, buildOf, estimatedOf, isRecord, isSelection, isText, selectionFromParts, storedSelection, totalOf, unlistedNote, unlistedParts, unpricedOf, type SavedBuild } from './store';
 import { TAB_COMPARE_KEY } from './draft';
 import { getBuild, listBuilds, type CommunityBuild } from './community';
 import { buildStatus, statesFor } from './status';
@@ -20,7 +20,7 @@ const KEY = TAB_COMPARE_KEY;
 function compareEntry(x: unknown): CompareItem | null {
   if (!isRecord(x) || !isText(x.kind) || !isText(x.name) || !isText(x.platform) || !isSelection(x.selection)) return null;
   const platform = canonicalPlatform(x.platform);
-  return PLATFORMS.some((p) => p.id === platform) ? { kind: x.kind, name: x.name, platform, selection: currentSelection(x.selection) } : null;
+  return PLATFORMS.some((p) => p.id === platform) ? { kind: x.kind, name: x.name, platform, selection: storedSelection(platform, x.selection) } : null;
 }
 
 export function loadCompare(): (CompareItem | null)[] {

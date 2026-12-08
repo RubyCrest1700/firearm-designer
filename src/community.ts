@@ -39,7 +39,11 @@ function writeJson(key: string, value: unknown) {
 }
 
 /** Builds this visitor has voted for, so the vote button shows its state. */
-export const myVotes = () => new Set(readJson<string[]>(MY_VOTES_KEY, []));
+export const myVotes = () => {
+  // What is kept is a list of build ids. Anything else kept there reads as no votes, and a list keeps its entries that are text.
+  const kept = readJson<unknown>(MY_VOTES_KEY, []);
+  return new Set(Array.isArray(kept) ? kept.filter(isText) : []);
+};
 function setMyVote(id: string, on: boolean) {
   const s = myVotes();
   if (on) s.add(id); else s.delete(id);

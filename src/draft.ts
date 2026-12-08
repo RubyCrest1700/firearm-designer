@@ -1,6 +1,6 @@
-import { PLATFORMS, canonicalPlatform, currentSelection } from './data';
+import { PLATFORMS, canonicalPlatform } from './data';
 import { baseSelection, toBuild, type Selection } from './engine';
-import { isRecord, isSelection, isText } from './store';
+import { isRecord, isSelection, isText, storedSelection } from './store';
 import type { CommunityBuild } from './community';
 
 /**
@@ -112,9 +112,13 @@ export function clearTabBuilds() {
 export function keptDraft(entry: unknown): { platform: string; selections: Record<string, Selection> } | null {
   if (!isRecord(entry)) return null;
   // Drafts from before the Glock 17, 19 and 26 became one builder keep their old platform ids.
-  const selections: Record<string, Selection> = {};
-  for (const [k, v] of Object.entries(isRecord(entry.selections) ? entry.selections : {})) if (isSelection(v)) selections[canonicalPlatform(k)] ??= currentSelection(v);
-  return { platform: isText(entry.platform) ? canonicalPlatform(entry.platform) : '', selections };
+  // The first sound build under a builder's ids is the one kept. Collected by name, so a name every object has is just a name.
+  const kept = new Map<string, Selection>();
+  for (const [k, v] of Object.entries(isRecord(entry.selections) ? entry.selections : {})) {
+    const pid = canonicalPlatform(k);
+    if (isSelection(v) && !kept.has(pid)) kept.set(pid, storedSelection(pid, v));
+  }
+  return { platform: isText(entry.platform) ? canonicalPlatform(entry.platform) : '', selections: Object.fromEntries(kept) };
 }
 
 /** The name to call a linked build by: its platform, or for a builder with models the model its parts make ("Glock 19"), else the maker. */
