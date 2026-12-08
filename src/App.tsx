@@ -5,7 +5,7 @@ import { ComparePage, loadCompare, storeCompare, type CompareItem } from './Comp
 import { droppedBuilds, linkNamesNoParts, loadSavedBuilds, priceChanges, newId, readSharedLink, savedPrices, selectionFromParts, shareUrl, unlistedNote, checkShareLinks, storeSavedBuilds, SAVED_KEY, type SavedBuild } from './store';
 import { draftEntry, keptOpen, openDraft, openedText, replaceDraft, undoAfter, type Draft, type KeptOpen } from './draft';
 import { recordBuyClick, shareBuild, type CommunityBuild } from './community';
-import { ALERTS_KEY, alertsAvailable, alertsBehindAfter, checkAlertSignup, loadAlertSignup, loadAlertsUnsent, signUpForAlerts, stopAlerts, storeAlertSignup, syncAlertBuilds, type AlertSignup } from './alerts';
+import { ALERTS_KEY, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, checkAlertSignup, loadAlertSignup, loadAlertsUnsent, signUpForAlerts, stopAlerts, storeAlertSignup, syncAlertBuilds, type AlertSignup } from './alerts';
 import type { Part } from './types';
 import { BuilderPage } from './BuilderPage';
 import { CommunityPage } from './CommunityPage';
@@ -62,8 +62,20 @@ const routeFromHash = (): Route => {
 
 const DROPS_SEEN_KEY = 'firearm-designer:drops-seen:v1';
 
-/** What a `storage` event (a change made in another tab) means here: which of My Builds and the alert signup to read again. A null key is all of storage cleared. */
-export const storageChange = (key: string | null) => ({ saved: key === null || key === SAVED_KEY, signup: key === null || key === ALERTS_KEY });
+/**
+ * What a `storage` event (a change made in another tab) means here: which of My Builds, the alert signup and the
+ * failed-send record (the note about changes not reaching price alerts) to read again. A null key is all of storage cleared.
+ */
+export const storageChange = (key: string | null) => ({ saved: key === null || key === SAVED_KEY, signup: key === null || key === ALERTS_KEY, unsent: key === null || key === ALERTS_UNSENT_KEY });
+
+/** Reads again what storageChange names, and hands each to the page. */
+export function readAgainInto(to: { saved: (list: SavedBuild[]) => void; signup: (s: AlertSignup | null) => void; unsent: (token: string | null) => void }) {
+  return (changed: ReturnType<typeof storageChange>) => {
+    if (changed.saved) to.saved(loadSavedBuilds());
+    if (changed.signup) to.signup(loadAlertSignup());
+    if (changed.unsent) to.unsent(loadAlertsUnsent());
+  };
+}
 
 /**
  * The signup to keep once a check or sync made with `token` has answered `next` (null: the service no longer has it).
@@ -137,10 +149,12 @@ export default function App() {
   }, []);
   // My Builds and the alert signup follow a change made in another tab, so this tab never stores an older list over it.
   useEffect(() => {
-    const readAgain = (changed: { saved: boolean; signup: boolean }) => {
-      if (changed.saved) { const list = loadSavedBuilds(); fromOtherTab.current = list; setSaved(list); }
-      if (changed.signup) setSignup(loadAlertSignup());
-    };
+    const readAgain = readAgainInto({
+      saved: (list) => { fromOtherTab.current = list; setSaved(list); },
+      signup: setSignup,
+      // Another tab's send: its success clears the note about changes not reaching price alerts, its failure shows it.
+      unsent: setBehindFor,
+    });
     const onStorage = (e: StorageEvent) => readAgain(storageChange(e.key));
     // A page brought back by Back or Forward as it was left heard of no change made while it was away: it reads both again.
     const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) readAgain(storageChange(null)); };

@@ -49,8 +49,20 @@ export const GUIDE_LINKS = [
 export const GUIDE_LINKS_MAX = 4;
 
 /**
- * The first few guides for one builder, in content.ts's order. `builderOf` turns a guide's platform (which may be a
- * model inside a builder, such as the Glock 19) into its builder's id.
+ * Guides filed under one model (their platform) that answer for every model in its builder: red dots, magazines,
+ * triggers and lights fit the whole double-stack 9mm Glock line. A builder's other model-filed guides are that model's own.
  */
-export const guideLinksFor = (builderId: string, builderOf: (platform: string) => string) =>
-  GUIDE_LINKS.filter((g) => builderOf(g.platform) === builderId).slice(0, GUIDE_LINKS_MAX);
+export const MODEL_NEUTRAL_GUIDES: readonly string[] = ['glock-red-dot-footprints', 'glock-magazine-compatibility', 'glock-trigger-upgrade-compatibility', 'pistol-weapon-light-compatibility'];
+
+/**
+ * The first few guides for one builder, in content.ts's order. `builderOf` turns a guide's platform (which may be a
+ * model inside a builder, such as the Glock 19) into its builder's id. With `modelId`, the model the build makes, that
+ * model's own guides and the every-model ones (filed under the builder itself or in MODEL_NEUTRAL_GUIDES) come before
+ * another model's, each group still in content.ts's order.
+ */
+export const guideLinksFor = (builderId: string, builderOf: (platform: string) => string, modelId?: string) => {
+  const all = GUIDE_LINKS.filter((g) => builderOf(g.platform) === builderId);
+  if (!modelId) return all.slice(0, GUIDE_LINKS_MAX);
+  const fits = (g: (typeof GUIDE_LINKS)[number]) => g.platform === modelId || g.platform === builderId || MODEL_NEUTRAL_GUIDES.includes(g.slug);
+  return [...all.filter(fits), ...all.filter((g) => !fits(g))].slice(0, GUIDE_LINKS_MAX);
+};

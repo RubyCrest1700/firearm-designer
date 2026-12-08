@@ -35,7 +35,7 @@ import { FoundRow } from '../src/OwnedFinder';
 import { FEATURED, estimatedOf } from '../src/store';
 import { ComparePage } from '../src/Compare';
 import { HomePage } from '../src/HomePage';
-import { FAQ_ALL, FAQ_HEADING, FAQ_PICKS, GUIDE_LINKS, guideLinksFor } from '../src/guides/picks';
+import { FAQ_ALL, FAQ_HEADING, FAQ_PICKS, GUIDE_LINKS, MODEL_NEUTRAL_GUIDES, guideLinksFor } from '../src/guides/picks';
 import { GuideLinks } from '../src/GuideLinks';
 import { focusHeading, plainClick } from '../src/nav';
 import { createHash } from 'node:crypto';
@@ -85,7 +85,7 @@ import WEIGHTS_JSON from '../data/weights.json';
 import APPROVALS_JSON from '../data/price-approvals.json';
 import { PRICES_READ_AT, readAtInstant } from '../src/data/index';
 import { mergeSavedBuilds } from '../src/store';
-import { signupAfter, storageChange } from '../src/App';
+import { readAgainInto, signupAfter, storageChange } from '../src/App';
 import { checkAlertSignup, loadAlertSignup, stopAlerts, storeAlertSignup, syncAlertBuilds, type AlertSignup } from '../src/alerts';
 import { loadWithRetry } from '../src/drawings';
 import { stockedRange } from '../src/engine';
@@ -98,7 +98,7 @@ import type { CommunityBuild } from '../src/community';
 import { nameWithArticle } from '../src/text';
 import { PLATFORM_NAMES as WORKER_PLATFORM_NAMES, nameWithArticle as workerNameWithArticle } from '../worker/src/share.js';
 import { TIER_LABEL } from '../src/store';
-import { ALERTS_BEHIND, ALERTS_UNREACHABLE, alertsAvailable, alertsBehindAfter, loadAlertsUnsent, signUpForAlerts, storeAlertsUnsent } from '../src/alerts';
+import { ALERTS_BEHIND, ALERTS_UNREACHABLE, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, loadAlertsUnsent, signUpForAlerts, storeAlertsUnsent } from '../src/alerts';
 import { COMMUNITY_LOAD_FAILED, CommunityChoices } from '../src/Compare';
 
 /** The catalog's offers from stores missing from RETAILERS, as noted while it was built: taken before any test adds its own. */
@@ -839,19 +839,22 @@ test('with storage switched off, saved builds load empty and storing does nothin
 });
 
 test('the app reads My Builds and the alert signup again when another tab changes them, and does not store or send that list back', () => {
-  assert.deepEqual(storageChange('firearm-designer:saved:v1'), { saved: true, signup: false });
-  assert.deepEqual(storageChange('firearm-designer:alerts:v1'), { saved: false, signup: true });
-  // A null key is storage cleared: both are read again.
-  assert.deepEqual(storageChange(null), { saved: true, signup: true });
-  for (const key of ['firearm-designer:v2', 'firearm-designer:drops-seen:v1', 'firearm-designer:votes:v1', 'firearm-designer:saved:v1:unreadable', ''])
-    assert.deepEqual(storageChange(key), { saved: false, signup: false }, key);
+  assert.deepEqual(storageChange('firearm-designer:saved:v1'), { saved: true, signup: false, unsent: false });
+  assert.deepEqual(storageChange('firearm-designer:alerts:v1'), { saved: false, signup: true, unsent: false });
+  assert.deepEqual(storageChange('firearm-designer:alerts-unsent:v1'), { saved: false, signup: false, unsent: true });
+  // A null key is storage cleared: all three are read again.
+  assert.deepEqual(storageChange(null), { saved: true, signup: true, unsent: true });
+  for (const key of ['firearm-designer:v2', 'firearm-designer:drops-seen:v1', 'firearm-designer:votes:v1', 'firearm-designer:saved:v1:unreadable', 'firearm-designer:alerts-unsent:v1:x', ''])
+    assert.deepEqual(storageChange(key), { saved: false, signup: false, unsent: false }, key);
   const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
   // The listener, added once and removed with the page.
   assert.ok(app.includes([
-    '    const readAgain = (changed: { saved: boolean; signup: boolean }) => {',
-    '      if (changed.saved) { const list = loadSavedBuilds(); fromOtherTab.current = list; setSaved(list); }',
-    '      if (changed.signup) setSignup(loadAlertSignup());',
-    '    };',
+    '    const readAgain = readAgainInto({',
+    '      saved: (list) => { fromOtherTab.current = list; setSaved(list); },',
+    '      signup: setSignup,',
+    "      // Another tab's send: its success clears the note about changes not reaching price alerts, its failure shows it.",
+    '      unsent: setBehindFor,',
+    '    });',
     '    const onStorage = (e: StorageEvent) => readAgain(storageChange(e.key));',
     '    // A page brought back by Back or Forward as it was left heard of no change made while it was away: it reads both again.',
     '    const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) readAgain(storageChange(null)); };',
@@ -5914,6 +5917,50 @@ test("the builder summary ends with up to four of the open platform's fit guides
   assert.equal(renderToStaticMarkup(createElement(GuideLinks, { platformId: 'no-such-builder' })), '');
 });
 
+test("the builder's Common Questions follow the Glock model built: its own guides and the every-model ones come first", () => {
+  const G19_ONLY = ['glock-19-slide-compatibility', 'glock-19-threaded-barrels'];
+  const EVERY_MODEL = ['glock-red-dot-footprints', 'glock-magazine-compatibility', 'glock-trigger-upgrade-compatibility', 'pistol-weapon-light-compatibility'];
+  // The every-model list is real Glock guides, and the rest of the builder's guides are the Glock 19's own.
+  assert.deepEqual([...MODEL_NEUTRAL_GUIDES].sort(), [...EVERY_MODEL].sort());
+  assert.deepEqual(GUIDE_LINKS.filter((g) => builderIdOf(g.platform) === 'glock9').map((g) => g.slug).sort(), [...G19_ONLY, ...EVERY_MODEL].sort());
+  const OTHER_MODEL = ['glock-red-dot-footprints', 'glock-magazine-compatibility', 'glock-trigger-upgrade-compatibility', 'pistol-weapon-light-compatibility'];
+  const PICKS: Record<string, string[]> = {
+    glock17: OTHER_MODEL,
+    glock19: ['glock-19-slide-compatibility', 'glock-red-dot-footprints', 'glock-19-threaded-barrels', 'glock-magazine-compatibility'],
+    glock26: OTHER_MODEL,
+    glock34: OTHER_MODEL,
+    glock45: OTHER_MODEL,
+    glock19x: OTHER_MODEL,
+    glock47: OTHER_MODEL,
+  };
+  // Every model is listed here, so a new one needs its picks decided.
+  assert.deepEqual(glock.models!.map((m) => m.id).sort(), Object.keys(PICKS).sort());
+  const card = (slugs: string[]) => `<section class="card"><h2 class="card-title">Common Questions</h2><ul class="faq-links">${slugs.map((s) => GUIDE_LINKS.find((g) => g.slug === s)!).map((g) => `<li><a href="./faq/${g.slug}/">${htmlEsc(g.h1)}</a></li>`).join('')}</ul><a class="link" href="./faq/">See All Questions</a></section>`;
+  for (const m of glock.models!) {
+    assert.deepEqual(guideLinksFor('glock9', builderIdOf, m.id).map((g) => g.slug), PICKS[m.id], m.id);
+    // The summary of that model's factory build shows those four, on the same card.
+    const sel = baseSelection({ ...glock, base: m.base });
+    assert.equal(glock.modelOf!(toBuild(glock, sel))?.id, m.id, `${m.id}: its base makes the model`);
+    const html = strip(summaryHtml(glock, sel));
+    assert.ok(html.endsWith(`${card(PICKS[m.id])}</aside>`), `${m.id}: the card follows the model`);
+    assert.equal(html.split('Common Questions').length, 2, `${m.id}: once`);
+    assert.equal(strip(renderToStaticMarkup(createElement(GuideLinks, { platformId: 'glock9', modelId: m.id }))), card(PICKS[m.id]), m.id);
+  }
+  // No named model (an empty build, a lone frame, or a crossover such as the G49): the builder's first four, as before.
+  const firstFour = GUIDE_LINKS.filter((g) => builderIdOf(g.platform) === 'glock9').slice(0, 4).map((g) => g.slug);
+  assert.deepEqual(guideLinksFor('glock9', builderIdOf).map((g) => g.slug), firstFour);
+  assert.deepEqual(guideLinksFor('glock9', builderIdOf, undefined).map((g) => g.slug), firstFour);
+  const g49 = { ...baseSelection({ ...glock, base: glock.models!.find((m) => m.id === 'glock19')!.base }), slide: 'g47-slide-mos' };
+  assert.equal(glock.modelOf!(toBuild(glock, g49))?.id, undefined);
+  assert.ok(strip(summaryHtml(glock, g49)).endsWith(`${card(firstFour)}</aside>`));
+  assert.ok(strip(summaryHtml(glock, {})).endsWith(`${card(firstFour)}</aside>`));
+  // Every other builder is unchanged, whatever model id is passed in.
+  for (const p of PLATFORMS.filter((x) => x.id !== 'glock9')) {
+    const before = GUIDE_LINKS.filter((g) => builderIdOf(g.platform) === p.id).slice(0, 4);
+    for (const modelId of [undefined, 'glock17', 'glock19', p.id]) assert.deepEqual(guideLinksFor(p.id, builderIdOf, modelId), before, `${p.id} ${modelId}`);
+  }
+});
+
 test('the header as drawn: fresh when read, stale three days on, and in step with a row read at the same moment', (t) => {
   if (PRICES_READ_AT === null) return t.skip('no live prices in data/prices.json');
   const made: Part = { ...part(ar15, 'ar-mz-vg6'), id: 'no-such-in-step-part', offers: [{ retailer: 'BRD', price: 101, inStock: true, checkedAt: PRICES_READ_AT }] };
@@ -6430,6 +6477,66 @@ test('My Builds says when the latest changes have not reached price alerts, and 
   assert.ok(app.includes('<AlertsPanel signup={signup} hasBuilds={saved.length > 0} behind={!!signup && behindFor === signup.token}'));
 });
 
+test("the note about changes not reaching price alerts follows another tab's send: a success there clears it here, a failure shows it", (t) => {
+  const local = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')!;
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) },
+    configurable: true,
+  });
+  t.after(() => { Object.defineProperty(globalThis, 'localStorage', local); storage.delete(ALERTS_UNSENT); storage.delete(ALERTS); });
+  assert.equal(ALERTS_UNSENT, ALERTS_UNSENT_KEY);
+  storage.delete(ALERTS_UNSENT);
+  storage.set(ALERTS, JSON.stringify(signupX));
+  // This tab as App.tsx wires it: each `storage` event goes through storageChange, then readAgainInto.
+  const heard = { saved: 0, signup: [] as (AlertSignup | null)[], unsent: [] as (string | null)[] };
+  let behindFor: string | null = null;
+  const onStorage = (e: { key: string | null }) => readAgainInto({
+    saved: () => { heard.saved++; },
+    signup: (s) => { heard.signup.push(s); },
+    unsent: (token) => { heard.unsent.push(token); behindFor = token; },
+  })(storageChange(e.key));
+  const note = () => /reached your price alerts/.test(renderToStaticMarkup(createElement(AlertsPanel, { signup: signupX, hasBuilds: true, behind: behindFor === signupX.token, onSignUp: async () => {}, onRefresh: () => {}, onStop: async () => {} })));
+
+  // Another tab's send failed: it kept the signup's token, and the note shows here.
+  storeAlertsUnsent(TOKEN_X);
+  onStorage({ key: ALERTS_UNSENT });
+  assert.deepEqual(heard.unsent, [TOKEN_X]);
+  assert.equal(note(), true);
+  // Its next send went through: the token is gone, and so is the note here.
+  alertsBehindAfter(TOKEN_X, 'sent', signupX);
+  onStorage({ key: ALERTS_UNSENT });
+  assert.deepEqual(heard.unsent, [TOKEN_X, null]);
+  assert.equal(note(), false);
+  // A value this site never writes reads as nothing waiting.
+  storage.set(ALERTS_UNSENT, 'not a token');
+  onStorage({ key: ALERTS_UNSENT });
+  assert.deepEqual(heard.unsent, [TOKEN_X, null, null]);
+  assert.equal(note(), false);
+  // Neither My Builds nor the signup is read again for it.
+  assert.equal(heard.saved, 0);
+  assert.deepEqual(heard.signup, []);
+  // Other keys leave the note as it is.
+  storeAlertsUnsent(TOKEN_X);
+  for (const key of ['firearm-designer:saved:v1', 'firearm-designer:alerts:v1', 'firearm-designer:drops-seen:v1', '']) onStorage({ key });
+  assert.deepEqual(heard.unsent, [TOKEN_X, null, null]);
+  assert.equal(heard.saved, 1);
+  assert.deepEqual(heard.signup, [signupX]);
+  // Storage cleared (a null key), or a page brought back by Back or Forward: read again with the rest.
+  onStorage({ key: null });
+  assert.deepEqual(heard.unsent, [TOKEN_X, null, null, TOKEN_X]);
+  assert.equal(heard.saved, 2);
+  assert.equal(note(), true);
+  // Alerts turned off in another tab: the token goes with the signup.
+  storeAlertSignup(null);
+  onStorage({ key: ALERTS_UNSENT });
+  assert.deepEqual(heard.unsent, [TOKEN_X, null, null, TOKEN_X, null]);
+  assert.equal(note(), false);
+  // The app hands the token to the same state the note is drawn from.
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(app.includes('      unsent: setBehindFor,\n    });\n    const onStorage = (e: StorageEvent) => readAgain(storageChange(e.key));'));
+  assert.equal(app.match(/readAgainInto\(/g)?.length, 2);
+});
+
 test('alert calls send the JSON header only with a body, and still go out in a browser without AbortSignal.timeout', async (t) => {
   const answer = async (url: string, init?: RequestInit) => ({
     ok: true, status: 200,
@@ -6546,6 +6653,23 @@ test('Compare says community builds could not load, with Try Again, and not that
   const page = readFileSync('src/CommunityPage.tsx', 'utf8');
   assert.ok(page.includes('.catch((e: Error) => { if (live) { setBuilds([]); setError(e.message); } });'));
   assert.ok(page.indexOf('{error ? (') > 0 && page.indexOf('{error ? (') < page.indexOf('No Shared Builds Here Yet'));
+});
+
+test("Compare's chooser asks for community builds once per failure: a failed load waits for Try Again", () => {
+  // The effect runs again whenever `failed` changes. Without `failed` in its guard, the failure it just recorded sets off
+  // a second request at once (the list is still null), and every failure costs two. The tests can't run effects (no DOM),
+  // so the effect is read from the source: the guard covers `failed`, and nothing else stands between it and the request.
+  const source = readFileSync('src/Compare.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(source.includes([
+    '  useEffect(() => {',
+    "    if (src !== 'community' || community || failed) return;",
+    "    listBuilds(null, 'top').then(setCommunity).catch(() => setFailed(true));",
+    '  }, [src, community, failed]);',
+  ].join('\n')));
+  assert.equal(source.match(/listBuilds\(/g)?.length, 1);
+  // Try Again is the one place that clears the failure, which lets the effect ask again.
+  assert.equal(source.match(/setFailed\(false\)/g)?.length, 1);
+  assert.ok(source.includes('onRetry={() => setFailed(false)}'));
 });
 
 test('the community builds list asks the service for up to 60 builds', async (t) => {
