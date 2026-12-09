@@ -104,6 +104,8 @@ import * as CommunityView from '../src/CommunityPage';
 import * as Drafts from '../src/draft';
 import * as compareModule from '../src/Compare';
 import { myVotes } from '../src/community';
+import * as Drawing from '../src/Blueprint';
+import * as Drawings from '../src/drawings';
 
 /** The catalog's offers from stores missing from RETAILERS, as noted while it was built: taken before any test adds its own. */
 const CATALOG_UNKNOWN_AT_LOAD = [...UNKNOWN_RETAILER_OFFERS];
@@ -8558,4 +8560,207 @@ test('a duplicated saved build is as it is today: a new id, "(copy)" on the name
   const app = readFileSync('src/App.tsx', 'utf8');
   assert.ok(app.includes('onDuplicate={(s) => setSaved((list) => [{ ...s, id: newId(), name: `${s.name} (copy)`, savedAt: new Date().toISOString() }, ...list])}'));
   assert.equal(app.match(/onDuplicate=/g)?.length, 1);
+});
+
+/* ------------------------------------------------------------------ a drawing's scene is built once, not on every redraw */
+
+/** Everything in a scene as text, with each piece's shapes as the markup they draw: two scenes that read the same draw the same. */
+const sceneText = (scene: unknown) => JSON.stringify(scene, (_k, v) => (isValidElement(v) ? renderToStaticMarkup(v) : v));
+/** The same build made of copies of its parts: equal in every field, but not the catalog's own objects, so no scene kept for the original is used for it. */
+const partCopies = (build: ReturnType<typeof toBuild>) => Object.fromEntries(Object.entries(build).map(([slot, p]) => [slot, p && { ...p }]));
+/** Every ready-made build the site draws: per platform an empty one, and per platform and model the factory base and the three starter builds. */
+const DRAWN_BUILDS: { p: Platform; sel: Selection }[] = PLATFORMS.flatMap((p) => [
+  { p, sel: {} },
+  ...[p, ...(p.models ?? []).map((m) => ({ ...p, presets: m.presets, base: m.base }))].map((starter) => ({ p, sel: baseSelection(starter) })),
+  ...FEATURED.filter((fb) => fb.platform.id === p.id).map((fb) => ({ p, sel: fb.selection })),
+]);
+
+test('a drawing from a remembered scene is the same HTML as one drawn from nothing, for every starter build and every platform', () => {
+  assert.equal(FEATURED.length, DRAWN_BUILDS.length - PLATFORMS.length - PLATFORMS.reduce((n, p) => n + 1 + (p.models?.length ?? 0), 0));
+  assert.ok(FEATURED.every((fb) => PLATFORMS.includes(fb.platform)), 'each starter build is of a listed platform');
+  let compared = 0;
+  for (const { p, sel } of DRAWN_BUILDS) {
+    const what = `${p.id} ${JSON.stringify(sel)}`;
+    const build = toBuild(p, sel);
+    const place = placementOf(sel);
+    const { states } = statesFor(p, build, place);
+    const fresh = Drawing.drawScene(p, build, place);
+    const kept = Drawing.sceneFor(p, build, place);
+    // The same build read again (new objects, the same parts, as every redraw of a card makes them) gets the very scene kept.
+    assert.equal(Drawing.sceneFor(p, toBuild(p, sel), placementOf(sel)), kept, what);
+    assert.notEqual(kept, fresh);
+    assert.equal(sceneText(kept), sceneText(fresh), what);
+    // The drawing itself, as a thumbnail, as the builder's full drawing, and with a slot picked: from the kept scene, and
+    // from a scene drawn from nothing (the same platform and build as copies, which no kept scene answers for).
+    const twin = { ...p };
+    const copies = partCopies(build);
+    const drawn = (pl: Platform, b: typeof build, more: object) => renderToStaticMarkup(createElement(Drawing.Blueprint, { platform: pl, build: b, place, states, ...more }));
+    for (const more of [{ compact: true }, { onPick: noop, onHover: noop, onMove: noop }, { onPick: noop, onHover: noop, onMove: noop, active: p.slots[p.slots.length - 1].id }, { onPick: noop, bigCallouts: true, active: p.slots[0].id }]) {
+      const fromKept = drawn(p, build, more);
+      assert.equal(Drawing.sceneFor(p, build, place), kept, 'the drawing used the kept scene');
+      const fromNothing = drawn(twin, copies, more);
+      assert.notEqual(Drawing.sceneFor(twin, copies, place), kept, 'the copies got a scene of their own');
+      assert.equal(fromKept, fromNothing, `${what} ${JSON.stringify(more)}`);
+      assert.ok(fromKept.startsWith('<svg class="bp'));
+      compared += 1;
+    }
+    // Drawing it changed nothing in the scene kept for next time.
+    assert.equal(sceneText(Drawing.sceneFor(p, build, place)), sceneText(fresh), what);
+  }
+  assert.equal(compared, DRAWN_BUILDS.length * 4);
+  assert.ok(DRAWN_BUILDS.length >= PLATFORMS.length * 5);
+});
+
+test('changing, removing or moving any one part never shows the drawing of the build before it', () => {
+  let changed = 0;
+  let tried = 0;
+  for (const p of PLATFORMS) {
+    for (const [nth, base] of [presetSelection(p, 'value'), baseSelection(p)].entries()) {
+      const baseBuild = toBuild(p, base);
+      const basePlace = placementOf(base);
+      const baseText = sceneText(Drawing.drawScene(p, baseBuild, basePlace));
+      // Going back, the build before is read out once per scene object: it stays kept, so that is once, and the test stays quick.
+      const read = new WeakMap<object, string>();
+      const backText = (scene: object) => read.get(scene) ?? read.set(scene, sceneText(scene)).get(scene)!;
+      /** One changed build: its kept scene reads as one drawn from nothing, and going back to the build before it does too. */
+      const check = (build: typeof baseBuild, place: typeof basePlace, what: string) => {
+        const fresh = sceneText(Drawing.drawScene(p, build, place));
+        assert.equal(sceneText(Drawing.sceneFor(p, build, place)), fresh, what);
+        assert.equal(backText(Drawing.sceneFor(p, toBuild(p, base), placementOf(base))), baseText, `back from ${what}`);
+        tried += 1;
+        if (fresh !== baseText) changed += 1;
+        return fresh !== baseText;
+      };
+      let platformChanged = 0;
+      for (const slot of p.slots) {
+        // Every part the catalog lists for the slot, in place of the one there (or in the empty slot): from the Best Value
+        // build, and from the factory build the first and the last listed (the rest would only make the test slower).
+        for (const other of listedParts(p, slot.id).filter((_, i, all) => nth === 0 || i === 0 || i === all.length - 1)) {
+          if (other === baseBuild[slot.id]) continue;
+          if (check({ ...baseBuild, [slot.id]: other }, basePlace, `${p.id} ${slot.id} -> ${other.id}`)) platformChanged += 1;
+        }
+        // The slot emptied: with the key gone, and with the key kept but nothing in it.
+        if (baseBuild[slot.id]) {
+          const gone = { ...baseBuild };
+          delete gone[slot.id];
+          check(gone, basePlace, `${p.id} ${slot.id} removed`);
+          check({ ...baseBuild, [slot.id]: undefined }, basePlace, `${p.id} ${slot.id} emptied`);
+        }
+      }
+      assert.ok(platformChanged > 0, `${p.id}: some part changes the drawing`);
+      if (p.family !== 'Rifle') continue;
+      // A rail accessory put on, then moved along the rail and to another side.
+      for (const slot of ['light', 'laser', 'foregrip']) {
+        const part = baseBuild[slot] ?? listedParts(p, slot)[0];
+        if (!part) continue;
+        const withIt = { ...baseBuild, [slot]: part };
+        for (const mount of [{ side: 'bottom', at: 2 }, { side: 'bottom', at: 3.5 }, { side: 'top', at: 3.5 }, { side: 'right', at: 1 }] as const)
+          check(withIt, { ...basePlace, [slot]: mount }, `${p.id} ${slot} at ${mount.side} ${mount.at}`);
+      }
+      // Moving one changes the drawing (so the checks above compared different drawings, not one drawing with itself).
+      const grip = listedParts(p, 'foregrip')[0];
+      if (grip) assert.notEqual(sceneText(Drawing.sceneFor(p, { ...baseBuild, foregrip: grip }, { foregrip: { side: 'bottom', at: 2 } })), sceneText(Drawing.sceneFor(p, { ...baseBuild, foregrip: grip }, { foregrip: { side: 'bottom', at: 3.5 } })));
+    }
+  }
+  assert.ok(tried > 1000, `${tried} changed builds tried`);
+  assert.ok(changed > 500, `${changed} of them draw differently`);
+
+  // What is kept is a copy of what was asked for: a build or placement object changed afterwards, in place, is a new question.
+  const sel = presetSelection(ar15, 'value');
+  const build = toBuild(ar15, sel);
+  const grip = listedParts(ar15, 'foregrip')[0];
+  build.foregrip = grip;
+  const place = { foregrip: { side: 'bottom' as const, at: 2 } };
+  const first = Drawing.sceneFor(ar15, build, place);
+  place.foregrip.at = 4;
+  const moved = Drawing.sceneFor(ar15, build, place);
+  assert.notEqual(moved, first);
+  assert.equal(sceneText(moved), sceneText(Drawing.drawScene(ar15, build, place)));
+  const barrel = listedParts(ar15, 'barrel').find((b) => b !== build.barrel && b.attrs.length !== build.barrel!.attrs.length)!;
+  build.barrel = barrel;
+  const rebarrelled = Drawing.sceneFor(ar15, build, place);
+  assert.notEqual(rebarrelled, moved);
+  assert.equal(sceneText(rebarrelled), sceneText(Drawing.drawScene(ar15, build, place)));
+  // The same parts on another platform object are another drawing, even under the same id.
+  assert.notEqual(Drawing.sceneFor({ ...ar15 }, build, place), rebarrelled);
+  // Only a few scenes are kept: one pushed out by others is drawn again, the same.
+  const early = Drawing.sceneFor(ar15, toBuild(ar15, sel), placementOf(sel));
+  const earlyText = sceneText(early);
+  for (const other of PLATFORMS) Drawing.sceneFor(other, toBuild(other, baseSelection(other)), {});
+  const later = Drawing.sceneFor(ar15, toBuild(ar15, sel), placementOf(sel));
+  assert.notEqual(later, early);
+  assert.equal(sceneText(later), earlyText);
+});
+
+test('a card or page redrawn around a drawing leaves the drawing alone unless something it shows changed', () => {
+  // Every card, Compare and the home page draw through this one piece, which React skips while `sameDrawing` says yes.
+  const wrapped = Drawings.Blueprint as unknown as { $$typeof: symbol; compare: unknown };
+  assert.equal(wrapped.$$typeof, Symbol.for('react.memo'));
+  assert.equal(wrapped.compare, Drawings.sameDrawing);
+  const src = readFileSync('src/drawings.tsx', 'utf8');
+  assert.ok(src.includes('export const Blueprint = memo(function Blueprint(props: DrawingProps) {'));
+  assert.ok(src.includes('}, sameDrawing);'));
+  for (const file of ['ui.tsx', 'Compare.tsx', 'HomePage.tsx', 'BuilderPage.tsx']) assert.match(readFileSync(`src/${file}`, 'utf8'), /import \{ Blueprint(, useDrawings)? \} from '\.\/drawings';/, file);
+  assert.ok(readFileSync('src/ui.tsx', 'utf8').includes('        <Blueprint platform={platform} build={build} place={place} states={states} compact />'));
+  // The scene is built in one place, behind the kept ones; the builder's Spec line and its drawing ask for the same one.
+  const bp = readFileSync('src/Blueprint.tsx', 'utf8');
+  assert.equal(bp.match(/\bdrawScene\(/g)?.length, 2, 'where it is written and the one place that calls it');
+  assert.equal(bp.match(/\b(rifle|pistol)\(platform, /g)?.length, 2, 'the rifle and the pistol drawing are each called in one place');
+  assert.ok(bp.includes('  const scene = sceneFor(platform, build, place);'));
+  assert.ok(readFileSync('src/BuilderPage.tsx', 'utf8').includes("  const spec = drawings ? drawings.sceneFor(platform, build, place).spec : '';"));
+
+  const same = Drawings.sameDrawing;
+  /** A card's drawing as the card asks for it on each redraw: new objects every time. */
+  const asked = (p: Platform, sel: Selection, more: object = {}) => {
+    const build = toBuild(p, sel);
+    const place = placementOf(sel);
+    return { platform: p, build, place, states: statesFor(p, build, place).states, compact: true, ...more };
+  };
+  for (const { p, sel } of DRAWN_BUILDS) assert.equal(same(asked(p, sel), asked(p, sel)), true, `${p.id} ${JSON.stringify(sel)}`);
+  let differing = 0;
+  for (const p of PLATFORMS) {
+    const base = presetSelection(p, 'value');
+    const was = asked(p, base);
+    for (const slot of p.slots) {
+      // Any other part in any one slot is a different drawing to it, whether or not the part looks different.
+      for (const other of listedParts(p, slot.id)) {
+        if (other.id === base[slot.id]) continue;
+        assert.equal(same(was, asked(p, { ...base, [slot.id]: other.id })), false, `${p.id} ${slot.id} -> ${other.id}`);
+        assert.equal(same(asked(p, { ...base, [slot.id]: other.id }), was), false);
+        differing += 1;
+      }
+      if (!base[slot.id]) continue;
+      const gone = { ...base };
+      delete gone[slot.id];
+      assert.equal(same(was, asked(p, gone)), false, `${p.id} ${slot.id} removed`);
+      assert.equal(same(was, { ...was, build: { ...was.build, [slot.id]: undefined } }), false, `${p.id} ${slot.id} emptied`);
+      // The same part as a different object (a catalog built again) is redrawn too.
+      assert.equal(same(was, { ...was, build: { ...was.build, [slot.id]: { ...was.build[slot.id]! } } }), false);
+    }
+    // Another platform, or the same one as a different object.
+    assert.equal(same(was, { ...was, platform: { ...p } }), false);
+    // A slot's colour (fits, check, conflict) changing, and a state added.
+    const firstSlot = p.slots[0].id;
+    assert.equal(same(was, { ...was, states: { ...was.states, [firstSlot]: was.states[firstSlot] === 'error' ? 'ok' : 'error' } }), false);
+    assert.equal(same(was, { ...was, states: { ...was.states, 'new-slot': 'ok' } }), false);
+    assert.equal(same(was, { ...was, states: { ...was.states } }), true);
+  }
+  assert.ok(differing > 500, `${differing} single-part changes`);
+  // Placement: a rail accessory put on, moved, or turned to another side; a placement that reads the same is the same.
+  const sel = { ...presetSelection(ar15, 'value'), foregrip: listedParts(ar15, 'foregrip')[0].id };
+  const placed = asked(ar15, { ...sel, '@foregrip': 'b20' });
+  assert.deepEqual(placed.place, { foregrip: { side: 'bottom', at: 2 } });
+  assert.equal(same(placed, asked(ar15, { ...sel, '@foregrip': 'b20' })), true);
+  assert.equal(same(placed, asked(ar15, { ...sel, '@foregrip': 'b35' })), false);
+  assert.equal(same(placed, asked(ar15, sel)), false);
+  assert.equal(same(asked(ar15, sel), placed), false);
+  assert.equal(same(placed, { ...placed, place: { foregrip: { side: 'top', at: 2 } } }), false);
+  assert.equal(same(placed, { ...placed, place: undefined }), false);
+  assert.equal(same({ ...placed, place: undefined }, { ...placed, place: undefined }), true);
+  // Everything else the drawing is handed must be the very same thing: the slot picked, each handler, thumbnail or full, larger callouts.
+  const full = { ...asked(ar15, sel), compact: undefined, active: 'barrel', onPick: noop, onHover: noop, onMove: noop, bigCallouts: false };
+  assert.equal(same(full, { ...full }), true);
+  for (const change of [{ active: 'stock' }, { active: null }, { onPick: () => {} }, { onHover: () => {} }, { onMove: () => {} }, { compact: true }, { bigCallouts: true }, { somethingNew: 1 }])
+    assert.equal(same(full, { ...full, ...change }), false, JSON.stringify(Object.keys(change)));
+  assert.equal(same({ ...full, somethingNew: 1 } as typeof full, full), false, 'a prop taken away');
 });
