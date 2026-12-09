@@ -65,7 +65,7 @@ function byLink(pasted: Link): Found[] {
 }
 
 /**
- * A fully quoted query without its quotes: "glock 19" is glock 19, so its closing quote is not read as an inch mark.
+ * A fully quoted query without its quotes: "glock 19" is glock 19, so its closing quote need not be an inch mark.
  * Only when no quote of that kind is inside: in "16" barrel" the first mark is a real one, and the query is read as
  * typed, which already ignores a quote that follows no number. Null when the query is not quoted.
  */
@@ -187,11 +187,37 @@ function namesOf(platform: Platform, part: Part): string[] {
   return names.map((n) => n.toLowerCase());
 }
 
+/** A bare number or a single letter. In a name it says too little alone: the 15 of AR-15, the s of S&W. */
+const lone = (w: string) => w.length === 1 || /^[\d.]+$/.test(w);
+
+/**
+ * True when the typed word at `i` names the part's platform or model: a whole word of one of its names (or that word's
+ * plural), or a whole name run together (ar15, glock19; never a start of one). A bare number or single letter counts
+ * only beside another word of the same name ("ar 15", "glock 19"), so "15 handguard" is still a 15 and not the AR-15.
+ */
+function inName(names: string[], q: string[], i: number): boolean {
+  const forms = [q[i], ...singulars(q[i])];
+  const near = [q[i - 1], q[i + 1]].flatMap((w) => (w === undefined ? [] : [w, ...singulars(w)])).filter((w) => !lone(w));
+  const bare = q[i].replace(/[^a-z0-9]/g, '');
+  return names.some((n) => {
+    if (!lone(q[i]) && bare.length >= 3 && n.replace(/[^a-z0-9]/g, '') === bare) return true;
+    const inside = words(n);
+    return forms.some((f) => inside.includes(f) && (!lone(f) || near.some((w) => inside.includes(w))));
+  });
+}
+
+/**
+ * Words that get no wider read at all: a query with one of them finds exactly the parts that carry every word as
+ * typed. "brace" is a regulated term, and the owner decided the search must not offer anything as a brace that does
+ * not say so itself. Just that word and its plural; ask the owner before adding to it or taking from it.
+ */
+const NEVER_WIDER = ['brace', 'braces'];
+
 /**
  * The wider read, for a part that does not carry every word as typed. A word it lacks may be a short name (red dot,
  * bcm), a plural of a whole word in its text (triggers for "Trigger group"; never "len" for "length"), or a whole word
- * of its platform or model name (glock 19, ar-15, or ar15 run together). A length is never widened. These parts are
- * listed after the ones that carry every word as typed, so nothing that was found before moves down.
+ * of its platform or model name (see inName). A length is never widened. These parts are listed after the ones that
+ * carry every word as typed, so nothing that was found before moves down.
  */
 function wideScore(platform: Platform, part: Part, t: Text, q: string[]): number {
   let own: string[] | undefined;
@@ -209,9 +235,7 @@ function wideScore(platform: Platform, part: Part, t: Text, q: string[]): number
     if (one.some((s) => own!.includes(s))) total += one.some((s) => words(t.named).includes(s)) ? 2 : 1;
     else {
       names ??= namesOf(platform, part);
-      const bare = w.replace(/[^a-z0-9]/g, '');
-      const nameWords = names.flatMap(words);
-      if ([w, ...one].some((s) => nameWords.includes(s)) || (bare.length >= 3 && names.some((n) => n.replace(/[^a-z0-9]/g, '') === bare))) total += 1;
+      if (inName(names, q, i)) total += 1;
       else return 0;
     }
     i += 1;
@@ -231,24 +255,44 @@ export function findParts(query: string, platform: Platform): { here: Found[]; e
     }
   }
   const typed = text.slice(0, QUERY_MAX);
-  // A fully quoted query is read without its quotes first, and as typed only when that finds nothing.
+  const asTyped = search(typed, platform);
+  const inner = unquoted(typed);
+  if (inner === null || !asTyped.wider) return asTyped.found;
+  // A fully quoted query ("glock 19") is also read without its quotes, so its closing quote need not be an inch mark.
+  // What the query finds as typed stays first, as it always was; what the unquoted read adds comes after it.
+  const bare = search(inner, platform).found;
+  const lists = asTyped.typed ? [asTyped.found, bare] : [bare, asTyped.found];
+  const here = [...new Map(lists.flatMap((l) => l.here).map((f) => [f.part.id, f])).values()];
+  const shown = new Set(here.map((h) => `${h.part.brand} ${h.part.name}`));
+  const elsewhere = [...new Map(lists.flatMap((l) => l.elsewhere).map((f) => [`${f.platform.id} ${f.part.id}`, f])).values()].filter((h) => !shown.has(`${h.part.brand} ${h.part.name}`));
+  return { here, elsewhere };
+}
+
+/**
+ * One reading of typed words. `typed` says the parts were found with every word as typed; `wider` is false for a query
+ * that is never widened (see NEVER_WIDER).
+ */
+function search(s: string, platform: Platform): { found: { here: Found[]; elsewhere: Found[] }; typed: boolean; wider: boolean } {
   // "19 in black" reads as a 19" length first. When nothing has that length, "in" is taken as the plain word it may be,
   // and last the text is read as typed, for a part whose own name or number says "16 inch" or "16IN".
-  const inner = unquoted(typed);
   const reads: string[][] = [];
-  for (const s of inner === null ? [typed] : [inner, typed])
-    for (const form of [SPACED, ATTACHED, MARK]) {
-      const q = words(inches(s, form));
-      if (!reads.some((r) => r.join(' ') === q.join(' '))) reads.push(q);
-    }
+  for (const form of [SPACED, ATTACHED, MARK]) {
+    const q = words(inches(s, form));
+    if (!reads.some((r) => r.join(' ') === q.join(' '))) reads.push(q);
+  }
+  const wider = !reads.some((q) => q.some((w) => NEVER_WIDER.includes(w)));
   // Every read is tried with the words as typed before any is tried with the wider read (plurals, short names, platform
   // names). A read that finds parts as typed lists them first, as it always has, and the wider read's parts after them.
-  for (const wide of [false, true])
+  for (const q of reads) {
+    const found = byWords(q, platform, false);
+    if (found.here.length || found.elsewhere.length) return { found: wider ? byWords(q, platform, true) : found, typed: true, wider };
+  }
+  if (wider)
     for (const q of reads) {
-      const found = byWords(q, platform, wide);
-      if (found.here.length || found.elsewhere.length) return wide ? found : byWords(q, platform, true);
+      const found = byWords(q, platform, true);
+      if (found.here.length || found.elsewhere.length) return { found, typed: false, wider };
     }
-  return { here: [], elsewhere: [] };
+  return { found: { here: [], elsewhere: [] }, typed: false, wider };
 }
 
 function byWords(q: string[], platform: Platform, wide: boolean): { here: Found[]; elsewhere: Found[] } {

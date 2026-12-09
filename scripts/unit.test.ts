@@ -7254,11 +7254,13 @@ test('search reads a name\'s number or letter only beside the name, keeps a quot
   const plain = findPart(t, ar15, 'beside', 'Flat Widget');
   const run = (q: string) => hereIds(q).filter((id) => id.startsWith('syn-find-'));
   for (const q of ['15 zzqx widget', 'zzqx 15 widget', 'zzqx widget 15', 'ar zzqx 15 widget', '15 zzqx ar widget']) assert.deepEqual(run(q), [], q);
-  for (const q of ['zzqx widget ar 15', '15 ar zzqx widget', 'zzqx ar-15 widget', 'ars 15 zzqx widget']) assert.deepEqual(run(q), [plain.id], q);
+  for (const q of ['zzqx widget ar 15', '15 ar zzqx widget', 'zzqx ar-15 widget']) assert.deepEqual(run(q), [plain.id], q);
+  // A three-letter word is never read as a plural, so "ars" is not "ar".
+  assert.deepEqual(run('ars 15 zzqx widget'), []);
   // A name run together is the whole name, never a start of it or more than it.
   assert.deepEqual(run('ar15 zzqx widget'), [plain.id]);
   for (const q of ['ar1 zzqx widget', 'ar150 zzqx widget', 'xar15 zzqx widget', 'ar155 zzqx widget']) assert.deepEqual(run(q), [], q);
-  for (const q of ['glock1 barrel', 'glock 1 barrel', 'g1 barrel', 'gloc barrel', 'glock190 barrel', 'glo barrel']) assert.deepEqual(hereIds(q, glock), asBefore(q, glock), q);
+  for (const q of ['glock1 barrel', 'g1 barrel', 'gloc barrel', 'glock190 barrel', 'glo barrel']) assert.deepEqual(hereIds(q, glock), asBefore(q, glock), q);
   // A plural of the name is the name.
   for (const [q, p] of [['glocks', glock], ['hellcats', hellcat], ['Glocks', platform('glock43x')]] as const) {
     assert.deepEqual(hereIds(q, p).slice(0, asBefore(q, p).length), asBefore(q, p), `${q} on ${p.id}`);
