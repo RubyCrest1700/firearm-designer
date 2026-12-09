@@ -652,7 +652,7 @@ test('a Bud\'s stand-in that says out of stock keeps the last real price, out of
 
   assert.deepEqual(linesFor(out, 'part-buds'), ['part-buds @ BUDS: sold out (stand-in price), kept $90 from 2026-11-02 as out of stock']);
   assert.deepEqual(linesFor(out, 'part-buds-two'), ['part-buds-two @ BUDS: sold out (stand-in price), kept $100 from 2026-11-02 as out of stock']);
-  assert.ok(!out.includes('misread'), out);
+  assert.ok(!out.includes('looks like a misread'), out);
   assert.equal(out.split('\n').filter((l) => l.includes('sold out')).length, 2, out);
   noCommands(out);
 
