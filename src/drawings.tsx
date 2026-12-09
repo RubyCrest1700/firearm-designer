@@ -2,7 +2,8 @@
 // as soon as the page does, but the rest of the page shows without waiting for it; each drawing appears
 // when the file arrives, in a placeholder the same size so nothing jumps. The pre-built home page
 // (scripts/prerender-home.tsx) has the same placeholders, so React can take it over as it is.
-import { startTransition, useEffect, useState, type ComponentProps } from 'react';
+import { memo, startTransition, useEffect, useState, type ComponentProps } from 'react';
+import { sameBuild, samePlace, sameRecord } from './drawingKey';
 
 type Drawings = typeof import('./Blueprint');
 let loaded: Drawings | null = null;
@@ -28,14 +29,38 @@ export async function loadWithRetry<T>(load: () => Promise<T>, waitMs = 2000): P
 /** The drawing code, or null if it couldn't be downloaded: the placeholders then stay as they are. */
 const loading = loadWithRetry(() => import('./Blueprint')).then((m) => (loaded = m));
 
-export function Blueprint(props: ComponentProps<Drawings['Blueprint']>) {
+type DrawingProps = ComponentProps<Drawings['Blueprint']>;
+
+/**
+ * Whether a drawing asked for again would come out the same, so it can be left as it is. A page builds the build, the
+ * placements and the slot states afresh on every redraw, so those three are compared by what they hold (the very same
+ * catalog parts in the same slots, the same placements, the same state per slot: drawingKey.ts). Everything else the
+ * drawing is handed, now or in future, must be the very same thing, or the drawing is made again.
+ */
+export function sameDrawing(a: DrawingProps, b: DrawingProps): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof DrawingProps>;
+  for (const k of keys) {
+    const same = k === 'build' ? sameBuild(a.build, b.build)
+      : k === 'place' ? samePlace(a.place, b.place)
+      : k === 'states' ? sameRecord(a.states, b.states)
+      : Object.is(a[k], b[k]);
+    if (!same) return false;
+  }
+  return true;
+}
+
+/**
+ * A drawing on the page. When a card, Compare or the home page is drawn again for some other reason (a vote, a letter
+ * typed in a name, a toast), a drawing whose build hasn't changed is left alone (`sameDrawing`).
+ */
+export const Blueprint = memo(function Blueprint(props: DrawingProps) {
   const drawings = useDrawings();
   if (drawings) return <drawings.Blueprint {...props} />;
   const rifle = props.platform.family === 'Rifle';
   // Same shape as the finished drawing: thumbnails fill their box; full drawings are 1000x486 (rifles) or 720x560.
   const box = props.compact ? undefined : rifle ? '0 0 1000 486' : '0 0 720 560';
   return <svg className={'bp bp-loading' + (props.compact ? ' bp-thumb' : '')} viewBox={box} aria-hidden="true" />;
-}
+}, sameDrawing);
 
 /** The drawing code once it has loaded, or null before then. */
 export function useDrawings(): Drawings | null {

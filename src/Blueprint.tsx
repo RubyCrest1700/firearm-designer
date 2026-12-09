@@ -8,6 +8,7 @@ import { GLOCK_PHOTOS, type GlockPhoto } from './data/glockPhotos';
 import { OPTIC_PHOTOS } from './data/opticPhotos';
 import { SIG_MODULE_PHOTOS, MODULE_PANEL, MODULE_STRIPS, MODULE_LOGO, MODULE_CATCH, AXG_PANEL, AXG_FIELD, AXG_SCREWS, AXG_SERRATIONS } from './data/sigModulePhotos';
 import { PROFILES } from './data/pistolProfiles';
+import { sameBuild, samePlace } from './drawingKey';
 import type { Build, Part, Placement, Platform } from './types';
 
 /**
@@ -2974,8 +2975,32 @@ const O2 = (x: number, y: number, r: number) =>
 
 /* ================================================================== render */
 
-export function sceneFor(platform: Platform, build: Build, place: Placement = {}): Scene {
+/** Draws a build's scene from nothing. The page asks `sceneFor`, which keeps the last few. */
+export function drawScene(platform: Platform, build: Build, place: Placement = {}): Scene {
   return platform.family === 'Rifle' ? rifle(platform, build, place) : pistol(platform, build);
+}
+
+/** How many scenes are kept: the builder's own, the two on Compare, and one to spare. */
+const SCENES_KEPT = 4;
+/** The scenes drawn last, newest first, each with a copy of what it was drawn from. */
+const kept: { platform: Platform; build: Build; place: Placement; scene: Scene }[] = [];
+
+/**
+ * A build's scene. A scene is made from the platform, the parts in the slots and where the rail accessories sit, and
+ * from nothing else, so the same question gets the scene already drawn for it: a redraw for some other reason (the
+ * mouse over a part, a picker opening) and the builder's Spec line don't draw it again. "The same" is strict
+ * (drawingKey.ts): the very same platform and part objects in the same slots, and the same placements. Anything
+ * else is drawn from nothing. Nothing may change a scene it is handed: the next asker gets the same one.
+ */
+export function sceneFor(platform: Platform, build: Build, place: Placement = {}): Scene {
+  const at = kept.findIndex((k) => k.platform === platform && sameBuild(k.build, build) && samePlace(k.place, place));
+  if (at === 0) return kept[0].scene;
+  const entry = at > 0
+    ? kept.splice(at, 1)[0]
+    : { platform, build: { ...build }, place: Object.fromEntries(Object.entries(place).map(([slot, m]) => [slot, { ...m }])), scene: drawScene(platform, build, place) };
+  kept.unshift(entry);
+  kept.length = Math.min(kept.length, SCENES_KEPT);
+  return entry.scene;
 }
 
 export function Blueprint({ platform, build, place, states, active, onPick, onHover, onMove, compact, bigCallouts }: {
