@@ -16,6 +16,7 @@ import { readFetchableSources } from './sources.mjs';
 import { readNoFetchHosts } from './sources.mjs';
 import { readPausedIds } from './sources.mjs';
 import { samePage } from './same-page.mjs';
+import { keepSoldOut, recentOffer } from './sold-out-stand-in.mjs';
 
 const USER_AGENT = 'FirearmDesignerPriceBot/0.1 (+https://github.com/RubyCrest1700/firearm-designer)';
 const HOST_DELAY_MS = 5000;
@@ -106,6 +107,15 @@ async function readOffer(partId, retailer, url) {
         last: before[retailer]?.price,
         others: Object.entries(before).filter(([r]) => r !== retailer).map(([, o]) => o.price),
       });
+      // Bud's sold-out stand-in with OutOfStock beside it keeps the last real price, out of stock, at its own date
+      // (scripts/sold-out-stand-in.mjs). Not a fresh read: no hold, first-read check or read date moves. Counted as kept.
+      const soldOut = odd ? keepSoldOut({ store: retailer, found, old: before[retailer], now, keepDays: KEEP_STALE_DAYS }) : null;
+      if (soldOut) {
+        entry = soldOut.entry;
+        report.kept++;
+        console.log(`${partId} @ ${retailer}: ${soldOut.line}`);
+        return entry;
+      }
       if (odd) { report.rejected++; throw new Error(`ignored, looks like a misread: ${odd}`); }
       const hold = firstReadHold({ part: partId, store: retailer, price: found.price, hadOffer: Boolean(before[retailer]) }, guardData);
       if (hold) {
@@ -135,7 +145,7 @@ async function readOffer(partId, retailer, url) {
   if (!entry) {
     // Keep a recent previous price rather than dropping back to sample data.
     const old = previous.offers?.[partId]?.[retailer];
-    if (old && now - new Date(old.checkedAt) < KEEP_STALE_DAYS * 864e5) {
+    if (recentOffer(old, now, KEEP_STALE_DAYS)) {
       entry = old;
       report.kept++;
     }
