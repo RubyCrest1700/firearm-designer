@@ -7,6 +7,7 @@ import { buildStatus, statesFor } from './status';
 import { buildOf, estimatedOf, totalOf, unpricedOf } from './store';
 import { recentChange } from './data/history';
 import { createDrawerHistory } from './drawerHistory';
+import { clearTabBuilds } from './draft';
 import type { Issue, Part, Platform, Severity } from './types';
 
 export const FAMILIES = ['Rifle', 'Pistol'];
@@ -47,6 +48,8 @@ export const ERROR_MESSAGE = 'Something went wrong showing this page. Reload to 
 /**
  * The screen shown in place of the whole site when drawing a page fails, instead of a blank page. It wraps <App/> in
  * src/main.tsx and draws nothing of its own while the page works. Only the error itself goes to the console.
+ * Reload also forgets this tab's build in progress and Compare list (clearTabBuilds), in case one of them is what
+ * failed; saved builds are never touched.
  */
 export class ErrorBoundary extends Component<{ children?: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -58,7 +61,7 @@ export class ErrorBoundary extends Component<{ children?: ReactNode }, { failed:
       <div className="wrap error-screen">
         <div className="empty-state card" role="alert">
           <p>{ERROR_MESSAGE}</p>
-          <button className="btn primary" onClick={() => location.reload()}>Reload</button>
+          <button className="btn primary" onClick={() => { clearTabBuilds(); location.reload(); }}>Reload</button>
         </div>
       </div>
     );
