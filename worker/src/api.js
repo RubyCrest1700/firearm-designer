@@ -45,15 +45,51 @@ const BUILD_ID = /^[a-z0-9]{10}$/;
 /** Up to 32 parts plus a few `at-<slot>-<code>` accessory placement tokens, which match PART_ID too. */
 const MAX_PARTS = 40;
 
-const json = (data, status, origin) =>
-  new Response(JSON.stringify(data), {
+const JSON_TYPE = 'application/json; charset=utf-8';
+/** A JSON answer from its text, with this request's CORS headers. */
+const jsonText = (text, status, origin) =>
+  new Response(text, {
     status,
     headers: {
-      'content-type': 'application/json; charset=utf-8',
+      'content-type': JSON_TYPE,
       'cache-control': 'no-store',
       ...cors(origin),
     },
   });
+const json = (data, status, origin) => jsonText(JSON.stringify(data), status, origin);
+
+/**
+ * How long the build list and featured answers are kept in Cloudflare's Cache API (owner decision, 2026-12-09:
+ * vote counts, new builds and newly hidden builds may be up to this old there).
+ */
+const READ_CACHE_MS = 60_000;
+
+/**
+ * The JSON text for `key` from `caches.default` if it was stored less than READ_CACHE_MS ago, otherwise
+ * `make()`'s, which is then stored. Only the text and its type are kept: the caller adds the CORS headers for
+ * each request. Without a `caches` global (tests, local runs) it is just `make()`. A cache that fails is
+ * logged and skipped, never failing the request; `make()` throwing stores nothing.
+ */
+async function readThrough(key, now, ctx, make) {
+  const cache = globalThis.caches?.default;
+  if (!cache) return make();
+  const skip = (err) => console.error('Read cache:', errorText(err));
+  try {
+    const hit = await cache.match(key);
+    const age = now - Number(hit?.headers.get('x-read-cache-at'));
+    if (hit && age >= 0 && age < READ_CACHE_MS) return await hit.text();
+  } catch (err) {
+    skip(err);
+  }
+  const text = await make();
+  const stored = new Response(text, {
+    headers: { 'content-type': JSON_TYPE, 'cache-control': `public, max-age=${READ_CACHE_MS / 1000}`, 'x-read-cache-at': String(now) },
+  });
+  const put = Promise.resolve().then(() => cache.put(key, stored)).catch(skip);
+  if (ctx?.waitUntil) ctx.waitUntil(put);
+  else await put;
+  return text;
+}
 
 /** Whether this exact Origin header is one of the site's (local dev servers only when DEV is set). */
 const isAllowedOrigin = (origin, env) => ALLOWED_ORIGINS.includes(origin) || !!(env.DEV && DEV_ORIGINS.includes(origin));
@@ -197,31 +233,42 @@ export async function handle(request, env, now = Date.now(), ctx = null) {
     if (request.method === 'GET' && path === '/health') return json({ ok: true }, 200, origin);
 
     // GET /api/builds?platform=glock9&sort=top|new|bought&limit=24 (platform may list several, comma-separated)
+    // Kept for 60 s (readThrough), keyed only on the cleaned-up platforms, sort and limit, so other query text
+    // and the order of the parameters or platforms can't get around it.
     if (request.method === 'GET' && path === '/api/builds') {
       const platform = url.searchParams.get('platform');
       // Own keys only: `constructor` or `__proto__` would find Object's built-ins. A whole number of builds.
       const asked = url.searchParams.get('sort') ?? 'top';
-      const sort = Object.hasOwn(SORTS, asked) ? SORTS[asked] : SORTS.top;
+      const sortKey = Object.hasOwn(SORTS, asked) ? asked : 'top';
+      const sort = SORTS[sortKey];
       const limit = Math.min(Math.max(Math.trunc(Number(url.searchParams.get('limit')) || 24), 1), 60);
-      const wanted = platform ? [...new Set(platform.split(',').filter(isPlatform).map(canonical))] : [];
+      const wanted = platform ? [...new Set(platform.split(',').filter(isPlatform).map(canonical))].sort() : [];
       if (platform && !wanted.length) return json({ builds: [] }, 200, origin);
-      const ids = wanted.length ? wanted.flatMap(idsFor) : null;
-      const where = ids ? `WHERE hidden = 0 AND platform IN (${ids.map(() => '?').join(', ')})` : `WHERE hidden = 0 AND platform IN (${LIVE_PLATFORMS})`;
-      const stmt = db.prepare(`SELECT * FROM builds ${where} ORDER BY ${sort} LIMIT ${limit}`);
-      const { results } = await (ids ? stmt.bind(...ids) : stmt).all();
-      return json({ builds: results.map(toBuild) }, 200, origin);
+      const key = `${url.origin}/__read-cache/v1/builds?platform=${wanted.join(',')}&sort=${sortKey}&limit=${limit}`;
+      const text = await readThrough(key, now, ctx, async () => {
+        const ids = wanted.length ? wanted.flatMap(idsFor) : null;
+        const where = ids ? `WHERE hidden = 0 AND platform IN (${ids.map(() => '?').join(', ')})` : `WHERE hidden = 0 AND platform IN (${LIVE_PLATFORMS})`;
+        const stmt = db.prepare(`SELECT * FROM builds ${where} ORDER BY ${sort} LIMIT ${limit}`);
+        const { results } = await (ids ? stmt.bind(...ids) : stmt).all();
+        return JSON.stringify({ builds: results.map(toBuild) });
+      });
+      return jsonText(text, 200, origin);
     }
 
-    // GET /api/featured: the week's best, by votes plus half-weight buy clicks in the last 7 days
+    // GET /api/featured: the week's best, by votes plus half-weight buy clicks in the last 7 days. Kept for 60 s,
+    // whatever the query.
     if (request.method === 'GET' && path === '/api/featured') {
-      const since = now - WEEK;
-      const { results } = await db.prepare(
-        `SELECT b.*,
-           (SELECT COUNT(*) FROM votes v WHERE v.build_id = b.id AND v.created_at > ?1)
-           + 0.5 * (SELECT COUNT(*) FROM clicks c WHERE c.build_id = b.id AND c.day > ?2) AS score
-         FROM builds b WHERE b.hidden = 0 AND b.platform IN (${LIVE_PLATFORMS}) ORDER BY score DESC, b.votes DESC LIMIT 3`,
-      ).bind(since, Math.floor(since / DAY)).all();
-      return json({ builds: results.filter((r) => r.score > 0).map(toBuild) }, 200, origin);
+      const text = await readThrough(`${url.origin}/__read-cache/v1/featured`, now, ctx, async () => {
+        const since = now - WEEK;
+        const { results } = await db.prepare(
+          `SELECT b.*,
+             (SELECT COUNT(*) FROM votes v WHERE v.build_id = b.id AND v.created_at > ?1)
+             + 0.5 * (SELECT COUNT(*) FROM clicks c WHERE c.build_id = b.id AND c.day > ?2) AS score
+           FROM builds b WHERE b.hidden = 0 AND b.platform IN (${LIVE_PLATFORMS}) ORDER BY score DESC, b.votes DESC LIMIT 3`,
+        ).bind(since, Math.floor(since / DAY)).all();
+        return JSON.stringify({ builds: results.filter((r) => r.score > 0).map(toBuild) });
+      });
+      return jsonText(text, 200, origin);
     }
 
     // GET /api/builds/:id
