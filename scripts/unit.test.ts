@@ -100,6 +100,8 @@ import { PLATFORM_NAMES as WORKER_PLATFORM_NAMES, nameWithArticle as workerNameW
 import { TIER_LABEL } from '../src/store';
 import { ALERTS_BEHIND, ALERTS_UNREACHABLE, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, loadAlertsUnsent, signUpForAlerts, storeAlertsUnsent } from '../src/alerts';
 import { COMMUNITY_LOAD_FAILED, CommunityChoices } from '../src/Compare';
+import * as CommunityView from '../src/CommunityPage';
+import * as Drafts from '../src/draft';
 
 /** The catalog's offers from stores missing from RETAILERS, as noted while it was built: taken before any test adds its own. */
 const CATALOG_UNKNOWN_AT_LOAD = [...UNKNOWN_RETAILER_OFFERS];
@@ -6105,8 +6107,45 @@ test('the builder\'s "below the highest prices" counts only offers the best pric
   assert.equal(below([LIVE]), undefined);
   // Nothing in stock: every offer counts.
   assert.equal(below([OUT, OUT_HIGH]), money(240 * n));
-  // Estimates are counted in this figure as they were before.
-  assert.equal(below([SAMPLE, { ...SAMPLE, retailer: 'CTD', price: 120 }]), money(30 * n));
+  // A price checked by hand is not an estimate: it counts like a live one.
+  assert.equal(below([LIVE, { ...LIST, retailer: 'BRN' }]), money(20 * n));
+});
+
+test('the builder\'s "below the highest prices" leaves out every part that has an estimate among its prices', () => {
+  const sel = baseSelection(ar15);
+  const html = (p: Platform) => strip(summaryHtml(p, sel));
+  const below = (p: Platform) => html(p).match(/ · (\$[\d,.]+) below the highest prices/)?.[1];
+  const n = Object.keys(toBuild(ar15, sel)).length;
+  assert.ok(n > 2);
+  // Every part priced by estimates alone: nothing live to compare, so no figure (it was $30 a part).
+  assert.equal(below(allPriced([SAMPLE, { ...SAMPLE, retailer: 'CTD', price: 120 }])), undefined);
+  // Two live prices and an estimate on every part: still no figure, whether the estimate is the price shown, the highest, or out of stock.
+  assert.equal(below(allPriced([LIVE, LIVE_HIGH, { ...SAMPLE, retailer: 'CTD' }])), undefined);
+  assert.equal(below(allPriced([LIVE, LIVE_HIGH, { ...SAMPLE, retailer: 'CTD', price: 500 }])), undefined);
+  assert.equal(below(allPriced([LIVE, LIVE_HIGH, { ...SAMPLE, retailer: 'CTD', inStock: false }])), undefined);
+  assert.equal(below(allPriced([LIVE, LIVE_HIGH, { ...FACTORY_UNDATED, retailer: 'CTD' }])), undefined, 'an undated Factory Part price is an estimate too');
+  // One part of the build has an estimate; the rest are live at $100 and $120. Only the rest count: $20 each.
+  const oneEstimate = (extra: Part['offers'][number]): Platform => ({ ...ar15, parts: ar15.parts.map((x) => ({ ...x, offers: x.id === sel.barrel ? [LIVE, LIVE_HIGH, extra] : [LIVE, LIVE_HIGH] })) });
+  // The estimate is out of stock, so the total is unchanged: every part at its $100 best price.
+  const outOfStock = oneEstimate({ ...SAMPLE, retailer: 'CTD', inStock: false });
+  assert.equal(below(outOfStock), money(20 * (n - 1)));
+  assert.match(html(outOfStock), new RegExp(`<p class="total"><span>\\$${(100 * n).toLocaleString('en-US')}</span>`));
+  // The estimate is the highest price on its part: the $400 from it down to the best price is not counted.
+  assert.equal(below(oneEstimate({ ...SAMPLE, retailer: 'CTD', price: 500 })), money(20 * (n - 1)));
+  // The estimate is the price shown for its part ($90): the total uses it and says so, and the figure still leaves the part out.
+  const shownEstimate = oneEstimate({ ...SAMPLE, retailer: 'CTD' });
+  assert.equal(below(shownEstimate), money(20 * (n - 1)));
+  assert.match(html(shownEstimate), new RegExp(`<p class="total"><span>\\$${(100 * (n - 1) + 90).toLocaleString('en-US')}</span>`));
+  assert.match(html(shownEstimate), / · \$[\d,.]+ below the highest prices · <span class="est-note">1 price is an estimate<\/span>/);
+  // The only part with two live prices is the one with the estimate: no figure.
+  const onlyThere: Platform = { ...ar15, parts: ar15.parts.map((x) => ({ ...x, offers: x.id === sel.barrel ? [LIVE, LIVE_HIGH, { ...SAMPLE, retailer: 'CTD', inStock: false }] : [LIVE] })) };
+  assert.equal(below(onlyThere), undefined);
+  // A part the builder owns is still left out, as before.
+  const ownsBarrel = { ...sel, '+barrel': 'own' };
+  assert.equal(strip(summaryHtml(allPriced([LIVE, LIVE_HIGH]), ownsBarrel)).match(/ · (\$[\d,.]+) below the highest prices/)?.[1], money(20 * (n - 1)));
+  // The words are as they were.
+  assert.ok(readFileSync('src/BuilderPage.tsx', 'utf8').includes('<> · {money(below)} below the highest prices</>'));
+  assert.equal(readFileSync('src/BuilderPage.tsx', 'utf8').split('below the highest prices').length - 1, 1);
 });
 
 test('for every real part the saving starts from the price shown, and every starter build\'s figure adds up', () => {
@@ -6132,14 +6171,19 @@ test('for every real part the saving starts from the price shown, and every star
   for (const fb of FEATURED) {
     const build = toBuild(fb.platform, fb.selection);
     const chosen = Object.values(build).filter((x): x is Part => !!x);
-    const total = totalOf(fb.platform, build);
-    const highest = chosen.reduce((sum, x) => sum + (pool(x).length ? Math.max(...pool(x).map((o) => o.price)) : 0), 0);
+    // Since 2026-12-08 (owner's rule): a part with an estimate among its prices is left out, as the picker's badge leaves it out.
+    const live = chosen.filter((x) => !x.offers.some(isEstimate));
+    const below = live.reduce((sum, x) => sum + (pool(x).length ? Math.max(...pool(x).map((o) => o.price)) - bestOffer(x)!.price : 0), 0);
     const shown = strip(summaryHtml(fb.platform, fb.selection)).match(/ · (\$[\d,.]+) below the highest prices/)?.[1];
-    assert.equal(shown, highest > total ? money(highest - total) : undefined, fb.id);
+    assert.equal(shown, below > 0 ? money(below) : undefined, fb.id);
+    // What it adds up is each counted part's own picker badge.
+    const badges = live.map((x) => strip(candidate(x)).match(/<span class="save">Save Up to \$([\d,.]+)<\/span>/)?.[1]).filter((b): b is string => !!b);
+    assert.equal(money(badges.reduce((sum, b) => sum + Number(b.replace(/,/g, '')), 0)), money(below), fb.id);
   }
-  // Both figures come from the one range.
+  // Both figures come from the one range, and leave out a part by the one test.
   assert.ok(readFileSync('src/Picker.tsx', 'utf8').includes('const [lo, hi] = stockedRange(part);'));
-  assert.ok(readFileSync('src/BuilderPage.tsx', 'utf8').includes('const highest = chosen.reduce((sum, p) => sum + stockedRange(p)[1], 0);'));
+  assert.ok(readFileSync('src/Picker.tsx', 'utf8').includes('{hi > lo && !part.offers.some(isEstimate) && <span className="save">Save Up to {money(hi - lo)}</span>}'));
+  assert.ok(readFileSync('src/BuilderPage.tsx', 'utf8').includes('const below = chosen.filter((p) => !p.offers.some(isEstimate)).reduce((sum, p) => sum + stockedRange(p)[1] - stockedRange(p)[0], 0);'));
   for (const f of ['src/Picker.tsx', 'src/BuilderPage.tsx']) assert.doesNotMatch(readFileSync(f, 'utf8'), /priceRange/, f);
 });
 
@@ -7323,4 +7367,235 @@ test('the made-up same-product parts leave nothing behind in the data the other 
   for (const table of [RAW_LINKS, RAW_LIVE, RAW_LIST.parts, RAW_WEIGHTS, RAW_HISTORY, INLINE_OFFERS] as Record<string, unknown>[])
     assert.deepEqual(Object.keys(table).filter((id) => id.startsWith('syn-')), []);
   assert.ok(!PLATFORMS.some((p) => p.parts.some((x) => x.id.startsWith('syn-'))));
+});
+
+/* ------------------------------------------------------------------ keep my place: Community, the current platform, the summary's forms */
+
+/** A made-up shared build: the platform's factory parts. */
+const sharedBuild = (id: string, platformId: string, name: string): CommunityBuild => ({
+  id, platform: platformId, name, note: '', parts: Object.values(baseSelection(platform(platformId))), createdAt: '2026-11-01T00:00:00Z', votes: 2, clicks: 1,
+});
+const FRESH_PLACE = { filter: 'all', sort: 'top', builds: null, featured: [], scroll: null };
+const forgetPlace = () => CommunityView.rememberCommunity({ ...FRESH_PLACE } as never);
+const communityProps = { onOpen: noop, onOpenStarter: noop, onSave: noop, onCopyLink: noop, onCompare: noop, onStart: noop, onToast: noop };
+const communityHtml = () => strip(renderToStaticMarkup(createElement(CommunityPageView, communityProps)));
+/** The label of each pressed button in one of the page's button groups. */
+const pressedLabels = (html: string, label: string) => {
+  const group = html.match(new RegExp(`<div class="[a-z ]+" role="group" aria-label="${label}">(.*?)</div>`))?.[1];
+  assert.ok(group, label);
+  return [...group.matchAll(/<button[^>]* aria-pressed="true"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
+};
+
+test('the Community page remembers its filter, sort, list and place while the page is open', () => {
+  const { communityPlace, rememberCommunity, takeCommunityScroll } = CommunityView;
+  const list = [sharedBuild('aaaaaaaaaa', 'ar15', 'Kept AR'), sharedBuild('bbbbbbbbbb', 'glock9', 'Kept Glock')];
+  const week = [sharedBuild('cccccccccc', 'ar15', 'Kept Featured')];
+  try {
+    // A fresh page: every platform, Top Voted, nothing loaded, no place to go back to.
+    assert.deepEqual(communityPlace(), FRESH_PLACE);
+    rememberCommunity({ filter: 'Pistol' });
+    assert.deepEqual(communityPlace(), { ...FRESH_PLACE, filter: 'Pistol' });
+    rememberCommunity({ sort: 'new' });
+    rememberCommunity({ builds: list, featured: week });
+    assert.deepEqual(communityPlace(), { filter: 'Pistol', sort: 'new', builds: list, featured: week, scroll: null });
+    for (const f of ['all', 'Rifle', 'Pistol', ...PLATFORMS.map((p) => p.id)]) { rememberCommunity({ filter: f }); assert.equal(communityPlace().filter, f); }
+    // What it hands out is a copy: changing that doesn't change what's remembered.
+    communityPlace().sort = 'bought';
+    assert.equal(communityPlace().sort, 'new');
+    // A filter or sort it doesn't know is not remembered.
+    rememberCommunity({ filter: 'glock9' });
+    for (const f of ['no-such-platform', '', 'rifle', 'constructor']) rememberCommunity({ filter: f });
+    assert.equal(communityPlace().filter, 'glock9');
+    for (const s of ['cheapest', '', 'constructor']) rememberCommunity({ sort: s as 'top' });
+    assert.equal(communityPlace().sort, 'new');
+    // A list that failed to load is remembered as not loaded.
+    rememberCommunity({ builds: null });
+    assert.equal(communityPlace().builds, null);
+    // How far down the page was: handed back once, so only the next return to the page goes there.
+    assert.equal(takeCommunityScroll(), null);
+    rememberCommunity({ scroll: 640 });
+    assert.equal(communityPlace().scroll, 640);
+    assert.equal(takeCommunityScroll(), 640);
+    assert.equal(takeCommunityScroll(), null);
+    // Forgotten when told so (the header's Community link starts at the top).
+    rememberCommunity({ scroll: 300 });
+    rememberCommunity({ scroll: null });
+    assert.equal(takeCommunityScroll(), null);
+    // Not a place on a page: not remembered.
+    for (const y of [Number.NaN, -5, Number.POSITIVE_INFINITY, '640' as never]) { rememberCommunity({ scroll: y }); assert.equal(takeCommunityScroll(), null, String(y)); }
+    // Taking the place leaves the rest alone.
+    assert.deepEqual(communityPlace(), { filter: 'glock9', sort: 'new', builds: null, featured: week, scroll: null });
+  } finally {
+    forgetPlace();
+  }
+  assert.deepEqual(communityPlace(), FRESH_PLACE);
+  // It lives in the page's memory only. The Privacy Policy lists what the site keeps on the device, and this isn't on it.
+  const src = readFileSync('src/CommunityPage.tsx', 'utf8');
+  assert.doesNotMatch(src, /sessionStorage|localStorage|document\.cookie|history\.|indexedDB|caches\./);
+});
+
+test('the Community page opens on what it remembered: the filter, the sort and the builds already loaded', () => {
+  const { rememberCommunity } = CommunityView;
+  // A fresh page, as before.
+  const fresh = communityHtml();
+  assert.deepEqual(pressedLabels(fresh, 'Filter by platform'), ['All']);
+  assert.deepEqual(pressedLabels(fresh, 'Sort by'), ['Top Voted']);
+  assert.ok(fresh.includes('<p class="dim">Loading shared builds…</p>'));
+  assert.ok(!fresh.includes('Featured This Week'));
+  try {
+    rememberCommunity({ filter: 'glock9', sort: 'bought', builds: [sharedBuild('bbbbbbbbbb', 'glock9', 'Kept Glock')], featured: [sharedBuild('cccccccccc', 'ar15', 'Kept Featured')] });
+    const back = communityHtml();
+    assert.deepEqual(pressedLabels(back, 'Filter by platform'), [platform('glock9').name]);
+    assert.deepEqual(pressedLabels(back, 'Sort by'), ['Most Bought']);
+    // The list it had is on the page at once, so the page is as tall as it was and the place can be gone back to.
+    assert.ok(!back.includes('Loading shared builds…'));
+    assert.ok(back.includes('Kept Glock'), 'the loaded list');
+    assert.ok(back.includes('<h2 class="section-title">Featured This Week</h2>') && back.includes('Kept Featured'), 'the featured builds');
+    // The starter builds follow the remembered filter too.
+    const starters = back.slice(back.indexOf('<h2 class="section-title">Starter Builds</h2>'));
+    assert.ok(starters.length > 0 && FEATURED.some((fb) => fb.platform.id === 'glock9') && FEATURED.some((fb) => fb.platform.id !== 'glock9'));
+    for (const fb of FEATURED) assert.equal(starters.includes(`<h3>${fb.name}</h3>`), fb.platform.id === 'glock9', fb.id);
+    // A list remembered as empty is the empty state, not Loading.
+    rememberCommunity({ builds: [] });
+    assert.ok(communityHtml().includes('No Shared Builds Here Yet'));
+  } finally {
+    forgetPlace();
+  }
+  assert.equal(communityHtml(), fresh);
+});
+
+test('the Community page remembers each choice as it is made, and its place as a build is opened from it', (t) => {
+  const { communityPlace, rememberCommunity } = CommunityView;
+  const kept = sharedBuild('bbbbbbbbbb', 'glock9', 'Kept Glock');
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  t.after(() => {
+    if (had) Object.defineProperty(globalThis, 'window', had);
+    else delete (globalThis as { window?: unknown }).window;
+    forgetPlace();
+  });
+  const page = { scrollY: 0 };
+  Object.defineProperty(globalThis, 'window', { value: page, configurable: true, writable: true });
+  const buttons = (tree: ReactElement[], label: string) => tree.filter((e) => e.type === 'button' && e.props.children === label);
+  const one = <T,>(list: T[]) => { assert.equal(list.length, 1); return list[0]; };
+  const pressedIn = (tree: ReactElement[]) => tree.filter((e) => e.type === 'button' && e.props['aria-pressed'] === true).map((e) => e.props.children);
+
+  // A filter chip and a sort button: remembered as pressed, and the page shows them pressed.
+  const after = treeAfter(CommunityView.CommunityPage, communityProps, [
+    (tree) => one(buttons(tree, 'Pistols')).props.onClick(),
+    (tree) => one(buttons(tree, 'Newest')).props.onClick(),
+  ]);
+  assert.deepEqual(pressedIn(after), ['Newest', 'Pistols']);
+  assert.deepEqual(communityPlace(), { ...FRESH_PLACE, filter: 'Pistol', sort: 'new' });
+
+  // Leaving for the builder or Compare from a card notes how far down the page is; the card's other buttons don't.
+  rememberCommunity({ filter: 'all', builds: [kept] });
+  const opened: unknown[] = [];
+  const props = { ...communityProps, onOpen: (b: CommunityBuild) => opened.push(['open', b.id]), onOpenStarter: (fb: { id: string }) => opened.push(['starter', fb.id]), onCompare: (item: { kind: string; name: string }) => opened.push([item.kind, item.name]) };
+  const cards = treeAfter(CommunityView.CommunityPage, props).filter((e) => e.type === BuildCard);
+  const shared = one(cards.filter((c) => c.props.title === 'Kept Glock'));
+  const starter = cards.find((c) => c.props.className === 'starter')!;
+  const press = (card: ReactElement, label: string) => one(buttons(elementsIn(card.props.actions), label)).props.onClick();
+  page.scrollY = 640;
+  press(shared, 'Copy Link');
+  press(shared, 'Save');
+  press(shared, 'Report');
+  assert.equal(communityPlace().scroll, null);
+  press(shared, 'Open in Builder');
+  assert.equal(communityPlace().scroll, 640);
+  page.scrollY = 1210;
+  press(starter, 'Open in Builder');
+  assert.equal(communityPlace().scroll, 1210);
+  page.scrollY = 77;
+  press(shared, 'Compare');
+  assert.equal(communityPlace().scroll, 77);
+  page.scrollY = 912;
+  press(starter, 'Compare');
+  assert.equal(communityPlace().scroll, 912);
+  // Each still does what it did.
+  const starterBuild = FEATURED.find((fb) => fb.name === starter.props.title)!;
+  assert.deepEqual(opened, [['open', 'bbbbbbbbbb'], ['starter', starterBuild.id], ['Community', 'Kept Glock'], ['Starter Build', starterBuild.name]]);
+
+  // The rest can't be run without a page, so it is read from the source. The page opens on what was remembered,
+  const src = readFileSync('src/CommunityPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes('  const [filter, setFilter] = useState<string>(() => communityPlace().filter);\n'));
+  assert.ok(src.includes('  const [sort, setSort] = useState<CommunitySort>(() => communityPlace().sort);\n'));
+  assert.ok(src.includes('  const [builds, setBuilds] = useState<CommunityBuild[] | null>(() => communityPlace().builds);\n'));
+  assert.ok(src.includes('  const [featured, setFeatured] = useState<CommunityBuild[]>(() => communityPlace().featured);\n'));
+  // keeps the lists remembered as they load and change (a list that failed is remembered as not loaded),
+  assert.ok(src.includes('  useEffect(() => { rememberCommunity({ builds: error ? null : builds, featured }); }, [builds, featured, error]);\n'));
+  // still asks the service for the list every time it opens, so a build shared since is there,
+  assert.ok(src.includes('  }, [filter, sort, attempt]);\n'));
+  assert.equal(src.match(/listBuilds\(/g)?.length, 1);
+  // and goes back to its place once, when there is one.
+  assert.ok(src.includes('  useEffect(() => { const y = takeCommunityScroll(); if (y !== null) window.scrollTo(0, y); }, []);\n'));
+  assert.equal(src.match(/setFilter\(/g)?.length, 1);
+  assert.equal(src.match(/setSort\(/g)?.length, 1);
+  // Back comes to the page by the app's hashchange listener, which keeps the place. The app's own links to the page
+  // (the header, Community Builds, Browse) start it at the top: they forget the place first.
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(app.includes("    if (r === 'community') rememberCommunity({ scroll: null });\n    setRoute(r);\n    window.scrollTo(0, 0);\n  };\n"));
+  assert.ok(app.includes('    const onHash = () => { setRoute(routeFromHash()); window.scrollTo(0, 0); };\n'));
+  assert.equal(app.match(/rememberCommunity\(/g)?.length, 1);
+});
+
+test('picking the platform already on screen changes nothing: the open saved build and community build stay', () => {
+  const { switchPlatform } = Drafts;
+  const community = sharedBuild('bbbbbbbbbb', 'ar15', 'Kept AR');
+  const d: Draft = { platform: 'ar15', selections: { ar15: { ...baseSelection(ar15), '+barrel': 'own' }, glock9: { slide: 'g19-slide-g5' } }, openSavedId: 'saved-1', community };
+  const snapshot = JSON.stringify(d);
+  // The same platform: the very same draft comes back.
+  assert.equal(switchPlatform(d, 'ar15'), d);
+  // Another platform: it shows, with nothing open from My Builds or the Community page; every build in progress is kept.
+  const next = switchPlatform(d, 'glock9');
+  assert.deepEqual(next, { platform: 'glock9', selections: d.selections, openSavedId: null, community: null });
+  assert.equal(next.selections, d.selections);
+  assert.equal(switchPlatform(next, 'glock9'), next);
+  assert.equal(JSON.stringify(d), snapshot, 'the draft handed in is not changed');
+  // With nothing open, the same platform is still the same draft.
+  const plain: Draft = { platform: 'ar15', selections: {}, openSavedId: null, community: null };
+  assert.equal(switchPlatform(plain, 'ar15'), plain);
+
+  // The app: the home page's tiles and price drops, the builder's Change Platform menu and the owned finder's
+  // "switch to that build" all go through it, and nothing else drops the open builds on a platform pick.
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(app.includes('  const showPlatform = (id: string) => { const d = switchPlatform(draft, id); setPlatformId(d.platform); setOpenSavedId(d.openSavedId); setCommunityOpen(d.community); };\n'));
+  assert.ok(app.includes("onPick={(id, part) => { showPlatform(id); setStartPart(part ?? null); go('build'); }}"));
+  assert.ok(app.includes('            setPlatformId={showPlatform}\n'));
+  assert.equal(app.match(/switchPlatform\(/g)?.length, 1);
+  assert.equal(app.match(/showPlatform\b/g)?.length, 3);
+  assert.equal(app.match(/setOpenSavedId\(null\)/g)?.length, 1, 'only deleting the open saved build');
+  assert.ok(app.includes('if (id === openSavedId) setOpenSavedId(null);'));
+  assert.equal(app.match(/setCommunityOpen\(null\)/g)?.length, 1, 'only an edit to the build');
+  assert.ok(app.includes('setSelection={(sel) => { setSelections((s) => ({ ...s, [platformId]: sel })); setCommunityOpen(null); }}'));
+  const builder = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.ok(builder.includes('<PlatformMenu current={platform} onPick={(id) => { setPlatformId(id); setOpenSlot(null); }} />'));
+  assert.ok(builder.includes('onSwitch={(id) => { setPlatformId(id); setOpenSlot(null); }}'));
+  assert.equal(builder.match(/setPlatformId\(/g)?.length, 2);
+});
+
+test('the summary starts again on another platform, so its Save and Share forms never carry over', () => {
+  // The summary keeps the open form, the typed name and note and a Share error as its own state. Keyed by the platform,
+  // React makes a new one when the platform changes; the same platform keeps the one it has.
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  const tag = builderSummaryTag(src);
+  assert.ok(tag.startsWith('<Summary\n            key={platform.id}\n            platform={platform} '), tag);
+  assert.equal(src.match(/key=\{platform\.id\}/g)?.length, 1);
+  const page = { startPart: null, setPlatformId: noop, setSelection: noop, startOver: noop, openSaved: null, communityOpen: null,
+    onSave: noop, onShare: async () => {}, onCopyLink: noop, onBuyClick: noop, onBrowseFeatured: noop, onCompare: noop };
+  const summaryKey = (p: Platform, selection: Selection) => {
+    const drawn = treeAfter(Builder.BuilderPage, { ...page, platformId: p.id, selection }).filter((e) => e.type === Summary);
+    assert.equal(drawn.length, 1);
+    return drawn[0].key;
+  };
+  for (const p of PLATFORMS) assert.equal(summaryKey(p, baseSelection(p)), p.id);
+  assert.equal(new Set(PLATFORMS.map((p) => summaryKey(p, {}))).size, PLATFORMS.length);
+  // An edit to the build on the same platform keeps the summary, and with it a form that's open.
+  assert.equal(summaryKey(ar15, {}), summaryKey(ar15, presetSelection(ar15, 'premium')));
+});
+
+test('a duplicated saved build is as it is today: a new id, "(copy)" on the name, today as its saved date, the original\'s prices', () => {
+  // Owner's decision (2026-12-08): Duplicate stays as it is. Pinned as written, since the app can't be pressed here.
+  const app = readFileSync('src/App.tsx', 'utf8');
+  assert.ok(app.includes('onDuplicate={(s) => setSaved((list) => [{ ...s, id: newId(), name: `${s.name} (copy)`, savedAt: new Date().toISOString() }, ...list])}'));
+  assert.equal(app.match(/onDuplicate=/g)?.length, 1);
 });
