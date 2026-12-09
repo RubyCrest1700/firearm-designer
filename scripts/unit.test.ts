@@ -7324,6 +7324,40 @@ test('search reads a name\'s number or letter only beside the name, keeps a quot
   assert.deepEqual(hereIds('zzqx bcm'), [own.id]);
 });
 
+test('search never widens "brace" with punctuation against it, and two lone name words do not vouch for each other', () => {
+  /** What main offered from other platforms: their finds, less a product already listed on this one. */
+  const offeredBefore = (q: string, p: Platform) => {
+    const here = new Set(asBefore(q, p).map((id) => { const x = part(p, id); return `${x.brand} ${x.name}`; }));
+    return PLATFORMS.filter((o) => o.id !== p.id).flatMap((o) => asBefore(q, o).filter((id) => { const x = part(o, id); return !here.has(`${x.brand} ${x.name}`); }).map((id) => `${o.id}:${id}`));
+  };
+  const same = (q: string) => {
+    for (const p of PLATFORMS) {
+      const r = findParts(q, p);
+      assert.deepEqual(foundIds(r.here), asBefore(q, p), `${q} on ${p.id}`);
+      assert.deepEqual(r.elsewhere.map((f) => `${f.platform.id}:${f.part.id}`), offeredBefore(q, p), `${q} on ${p.id}, other platforms`);
+    }
+  };
+  // A dot, comma or bracket touching the word changes nothing: still exactly what main found.
+  for (const q of ['ar-9 brace.', 'ar9 braces.', '.braces', 'brace.. ar-9', 'stocks brace.', '"ar-9 brace."', 'brace.', 'braces,', '(brace)', 'brace!', 'BRACE.', 'brace/stock', 'brace-stocks', 'brace. stocks',
+    'ar-9 stocks, braces.', '"braces."', "'brace.'", 'pistol-braces.', '...brace...', 'red dot brace.', 'bcm .braces'])
+    same(q);
+  // Main's results on the AR-9, written out (f8be5bc).
+  assert.deepEqual(findParts('ar-9 brace.', ar9), { here: [], elsewhere: [] });
+  assert.deepEqual(findParts('ar9 braces.', ar9), { here: [], elsewhere: [] });
+  assert.deepEqual(findParts('brace.. ar-9', ar9), { here: [], elsewhere: [] });
+  assert.deepEqual(findParts('"ar-9 brace."', ar9), { here: [], elsewhere: [] });
+  assert.deepEqual(hereIds('.braces', ar9), ['a9-brace-sba3', 'a9-brace-sba4']);
+  assert.deepEqual(hereIds('stocks brace.', ar9), ['a9-stock-psa', 'a9-stock-moesl', 'a9-stock-b5', 'a9-stock-ctr']);
+  // Without the word the same query is still widened.
+  assert.ok(hereIds('ar-9 stocks.', ar9).length > 0);
+  assert.deepEqual(asBefore('ar-9 stocks.', ar9), []);
+  // Two bare numbers or single letters of a name, side by side, are still only numbers and letters.
+  for (const q of ['s w', 'w s', 'm p', 's w m p', '15 15', '9 9', '10 10', '19 17', '17 19 26', '2.0 s', 's 2.0', 's w barrel', '15 15 handguard', '20 21', '43 48'])
+    for (const p of PLATFORMS) assert.deepEqual(hereIds(q, p), asBefore(q, p), `${q} on ${p.id}`);
+  assert.ok(hereIds('s w', platform('mp2')).length > 0);
+  assert.ok(hereIds('15 15').length > 0);
+});
+
 test('a pasted store link whose page sells several parts finds the one its parameters name', (t) => {
   // Three recoil springs share one Brownells page and differ by ?sku=. The links come from data/sources.json.
   const SPRINGS = ['g17-rsa-g3', 'g19-rsa-g3', 'gs-rsa-48'];
