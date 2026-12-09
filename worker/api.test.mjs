@@ -4025,3 +4025,345 @@ test('W2 L5: an address with a query in it cannot add to the reply link', async 
   }
   assert.deepEqual(hrefs.map((h) => decodeURIComponent(h.pathname)).sort(), ['x?cc=attacker@evil.example', 'y&bcc=b#c@evil.example']);
 });
+
+/* --------------------------------------------------------------- read cache */
+// PR 2 fix/worker-read-cache (owner decision, 2026-12-09): GET /api/builds and GET /api/featured are kept for
+// 60 s in Cloudflare's Cache API, so vote counts, new builds and newly hidden builds can be up to 60 s old there.
+
+/**
+ * A stand-in for `caches.default`: a Map keyed by URL. It keeps entries until told otherwise (it ignores
+ * max-age), so the Worker's own 60 s check is what's tested. `failPut` / `failMatch` make those calls throw
+ * ('sync') or reject ('async').
+ */
+function fakeCaches({ failPut, failMatch } = {}) {
+  const store = new Map();
+  const log = { matches: 0, puts: 0 };
+  const fail = (how) => {
+    if (how === 'sync') throw new Error('cache down');
+    return Promise.reject(new Error('cache down'));
+  };
+  const keyOf = (k) => (typeof k === 'string' ? k : k.url);
+  const cache = {
+    match(key) {
+      log.matches++;
+      if (failMatch) return fail(failMatch);
+      const hit = store.get(keyOf(key));
+      return Promise.resolve(hit ? new Response(hit.body, { status: hit.status, headers: hit.headers }) : undefined);
+    },
+    put(key, res) {
+      log.puts++;
+      if (failPut) return fail(failPut);
+      return res.text().then((body) => { store.set(keyOf(key), { body, status: res.status, headers: [...res.headers] }); });
+    },
+  };
+  return { caches: { default: cache }, store, log };
+}
+
+/** Runs `fn` with `globalThis.caches` set to the fake, then puts things back (Node has no `caches`). */
+async function withCaches(fake, fn) {
+  const had = Object.hasOwn(globalThis, 'caches');
+  const old = globalThis.caches;
+  globalThis.caches = fake.caches;
+  try {
+    return await fn();
+  } finally {
+    if (had) globalThis.caches = old;
+    else delete globalThis.caches;
+  }
+}
+
+const READ_ORIGIN = 'https://rubycrest1700.github.io';
+/** A GET at a given time, from a given origin, with the raw body text and every header, plus the D1 queries it made. */
+async function read(e, path, { now = Date.now(), origin = READ_ORIGIN, ctx = null } = {}) {
+  const before = e.DB.queries;
+  const headers = { 'cf-connecting-ip': '1.1.1.1' };
+  if (origin !== null) headers.origin = origin;
+  const r = await handle(new Request(`https://api.example${path}`, { headers }), e, now, ctx);
+  return { status: r.status, text: await r.text(), headers: Object.fromEntries(r.headers), queries: e.DB.queries - before };
+}
+
+/** An env with a few builds, two of them voted for this week (so /api/featured lists them). */
+async function seeded() {
+  const e = env();
+  const a = (await share(e, { name: 'Build A' })).body.build.id;
+  const b = (await share(e, { name: 'Build B' }, '2.2.2.2')).body.build.id;
+  await share(e, { platform: 'p320', name: 'Build P', parts: ['p320-fcu', 'p320-slide', 'p320-grip'] }, '3.3.3.3');
+  await call(e, 'POST', `/api/builds/${b}/vote`, null, '9.0.0.1');
+  await call(e, 'POST', `/api/builds/${b}/vote`, null, '9.0.0.2');
+  await call(e, 'POST', `/api/builds/${a}/vote`, null, '9.0.0.3');
+  return { e, a, b };
+}
+
+test('read cache: a repeat list or featured read within 60 s makes no D1 query, and one after 61 s queries again', async () => {
+  const { e } = await seeded();
+  const fake = fakeCaches();
+  const t = Date.now();
+  await withCaches(fake, async () => {
+    for (const path of ['/api/builds?platform=glock9', '/api/featured']) {
+      const first = await read(e, path, { now: t });
+      assert.equal(first.status, 200);
+      assert.equal(first.queries, 1, path);
+      const again = await read(e, path, { now: t + 1_000 });
+      assert.equal(again.queries, 0, path);
+      assert.equal(again.text, first.text);
+      assert.equal((await read(e, path, { now: t + 59_000 })).queries, 0, path);
+      const later = await read(e, path, { now: t + 61_000 });
+      assert.equal(later.queries, 1, path);
+      assert.equal(later.text, first.text);
+      // The fresh copy is cached in its turn.
+      assert.equal((await read(e, path, { now: t + 62_000 })).queries, 0, path);
+    }
+  });
+  assert.ok(JSON.parse((await read(e, '/api/featured')).text).builds.length > 0, 'featured has builds to cache');
+});
+
+test('read cache: the key is built only from the cleaned-up platform, sort and limit', async () => {
+  const { e } = await seeded();
+  const fake = fakeCaches();
+  const t = Date.now();
+  await withCaches(fake, async () => {
+    const first = await read(e, '/api/builds?platform=glock9&sort=top&limit=24', { now: t });
+    assert.equal(first.queries, 1);
+    // Junk parameters, another order, an old model id, a repeat, a bad sort, a fractional or missing limit: same entry.
+    for (const q of [
+      '?limit=24&sort=top&platform=glock9',
+      '?platform=glock9&junk=1&_=12345',
+      '?platform=glock19',
+      '?platform=glock9,glock9,glock26',
+      '?platform=glock9,nope',
+      '?platform=glock9&sort=bogus',
+      '?platform=glock9&sort=constructor',
+      '?platform=glock9&limit=24.9',
+      '?platform=glock9&limit=abc',
+      '?platform=glock9&sort=top&sort=new',
+    ]) {
+      const r = await read(e, `/api/builds${q}`, { now: t + 1_000 });
+      assert.equal(r.queries, 0, q);
+      assert.equal(r.text, first.text, q);
+    }
+    // A platform list in either order is one entry.
+    assert.equal((await read(e, '/api/builds?platform=p320,glock9', { now: t })).queries, 1);
+    assert.equal((await read(e, '/api/builds?platform=glock9,p320', { now: t + 1_000 })).queries, 0);
+    // A different sort, limit or platform is its own entry.
+    assert.equal((await read(e, '/api/builds?platform=glock9&sort=new', { now: t })).queries, 1);
+    assert.equal((await read(e, '/api/builds?platform=glock9&limit=5', { now: t })).queries, 1);
+    assert.equal((await read(e, '/api/builds?platform=glock9&limit=500', { now: t })).queries, 1);
+    assert.equal((await read(e, '/api/builds?platform=glock9&limit=60', { now: t + 1_000 })).queries, 0);
+    assert.equal((await read(e, '/api/builds', { now: t })).queries, 1);
+    assert.equal((await read(e, '/api/builds?platform=', { now: t + 1_000 })).queries, 0);
+    // Junk on /api/featured shares its one entry.
+    assert.equal((await read(e, '/api/featured', { now: t })).queries, 1);
+    assert.equal((await read(e, '/api/featured?x=1&platform=ar15&limit=60', { now: t + 1_000 })).queries, 0);
+    // A list for no known platform is answered without a query and isn't cached.
+    assert.equal((await read(e, '/api/builds?platform=nope', { now: t })).queries, 0);
+  });
+  assert.deepEqual([...fake.store.keys()].sort(), [
+    'https://api.example/__read-cache/v1/builds?platform=&sort=top&limit=24',
+    'https://api.example/__read-cache/v1/builds?platform=glock9&sort=new&limit=24',
+    'https://api.example/__read-cache/v1/builds?platform=glock9&sort=top&limit=24',
+    'https://api.example/__read-cache/v1/builds?platform=glock9&sort=top&limit=5',
+    'https://api.example/__read-cache/v1/builds?platform=glock9&sort=top&limit=60',
+    'https://api.example/__read-cache/v1/builds?platform=glock9,p320&sort=top&limit=24',
+    'https://api.example/__read-cache/v1/featured',
+  ]);
+});
+
+test('read cache: only the body and its content type are kept; each origin gets its own CORS headers', async () => {
+  const { e } = await seeded();
+  const fake = fakeCaches();
+  const t = Date.now();
+  // What each origin gets today, with no cache at all.
+  const origins = [[READ_ORIGIN, {}], ['https://dropinbuilds.com', {}], ['https://www.dropinbuilds.com', {}], ['https://evil.example', {}], [null, {}], ['http://localhost:5173', { DEV: '1' }]];
+  for (const path of ['/api/builds?platform=glock9', '/api/featured']) {
+    const want = [];
+    for (const [origin, extra] of origins) want.push(await read({ ...e, ...extra }, path, { now: t, origin }));
+    await withCaches(fake, async () => {
+      await read(e, path, { now: t, origin: 'https://dropinbuilds.com' });
+      for (const [i, [origin, extra]] of origins.entries()) {
+        const got = await read({ ...e, ...extra }, path, { now: t + 1_000, origin });
+        assert.equal(got.queries, 0, `${path} ${origin}`);
+        assert.equal(got.status, 200);
+        assert.equal(got.text, want[i].text, `${path} ${origin}`);
+        assert.deepEqual(got.headers, want[i].headers, `${path} ${origin}`);
+      }
+    });
+  }
+  assert.equal((await read(e, '/api/featured', { origin: 'https://www.dropinbuilds.com' })).headers['access-control-allow-origin'], 'https://www.dropinbuilds.com');
+  assert.equal((await read(e, '/api/featured', { origin: 'https://evil.example' })).headers['access-control-allow-origin'], READ_ORIGIN);
+  for (const [key, entry] of fake.store) {
+    assert.equal(entry.status, 200, key);
+    const names = entry.headers.map(([k]) => k).sort();
+    assert.deepEqual(names, ['cache-control', 'content-type', 'x-read-cache-at'], key);
+    assert.equal(Object.fromEntries(entry.headers)['cache-control'], 'public, max-age=60', key);
+  }
+});
+
+test('read cache: votes, shares and other routes are never cached or served from the cache', async () => {
+  const { e, a, b } = await seeded();
+  const fake = fakeCaches();
+  const t = Date.now();
+  await withCaches(fake, async () => {
+    const before = await read(e, '/api/builds?platform=glock9', { now: t });
+    const featured = await read(e, '/api/featured', { now: t });
+    const counts = () => ({ ...fake.log });
+    const was = counts();
+    const after = [];
+    after.push(await call(e, 'POST', `/api/builds/${a}/vote`, null, '9.0.0.9'));
+    after.push(await call(e, 'POST', `/api/builds/${a}/unvote`, null, '9.0.0.9'));
+    after.push(await call(e, 'POST', `/api/builds/${b}/vote`, null, '9.0.0.8'));
+    after.push(await call(e, 'POST', `/api/builds/${b}/click`, null, '9.0.0.8'));
+    after.push(await call(e, 'POST', `/api/builds/${b}/report`, null, '9.0.0.8'));
+    after.push(await share(e, { name: 'Build New' }, '4.4.4.4'));
+    for (const r of after) assert.ok(r.status === 200 || r.status === 201, String(r.status));
+    // The vote's answer is the live count, not a cached one.
+    assert.equal(after[2].body.build.votes, 3);
+    // Single builds, /health and a HEAD of the list go to D1 (or nowhere) every time.
+    for (let i = 0; i < 2; i++) {
+      const one = await read(e, `/api/builds/${b}`, { now: t + 1_000 });
+      assert.equal(one.queries, 1);
+      assert.equal(JSON.parse(one.text).build.votes, 3);
+      assert.equal((await read(e, '/health', { now: t + 1_000 })).status, 200);
+    }
+    const head = await handle(new Request('https://api.example/api/builds?platform=glock9', { method: 'HEAD', headers: { origin: READ_ORIGIN } }), e, t + 1_000);
+    assert.notEqual(head.status, 200);
+    assert.deepEqual(counts(), was, 'no cache call for writes, single builds, /health or HEAD');
+    // Owner-accepted: within 60 s the lists still show what they showed before the vote and the new build.
+    assert.equal((await read(e, '/api/builds?platform=glock9', { now: t + 30_000 })).text, before.text);
+    assert.equal((await read(e, '/api/featured', { now: t + 30_000 })).text, featured.text);
+    const fresh = await read(e, '/api/builds?platform=glock9', { now: t + 61_000 });
+    assert.equal(fresh.queries, 1);
+    assert.ok(JSON.parse(fresh.text).builds.some((x) => x.name === 'Build New'));
+    assert.equal(JSON.parse(fresh.text).builds.find((x) => x.id === b).votes, 3);
+  });
+});
+
+test('read cache: an error is never cached', async () => {
+  const { e } = await seeded();
+  const fake = fakeCaches();
+  const t = Date.now();
+  const errors = [];
+  const realError = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  try {
+    await withCaches(fake, async () => {
+      e.DB.queryLimit = 0;
+      e.DB.queries = 0;
+      for (const path of ['/api/builds?platform=glock9', '/api/featured']) {
+        const bad = await read(e, path, { now: t });
+        assert.equal(bad.status, 500, path);
+      }
+      assert.equal(fake.store.size, 0);
+      assert.equal(fake.log.puts, 0);
+      e.DB.queryLimit = undefined;
+      for (const path of ['/api/builds?platform=glock9', '/api/featured']) {
+        const good = await read(e, path, { now: t + 1_000 });
+        assert.equal(good.status, 200, path);
+        assert.equal(good.queries, 1, path);
+      }
+      assert.equal(fake.store.size, 2);
+    });
+  } finally {
+    console.error = realError;
+  }
+  assert.equal(errors.length, 2);
+});
+
+test('read cache: with no caches global the answers are the same as with a cache', async () => {
+  const { e } = await seeded();
+  const t = Date.now();
+  assert.equal(typeof globalThis.caches, 'undefined');
+  for (const path of ['/api/builds?platform=glock9,p320&sort=new&limit=10', '/api/builds', '/api/featured', '/api/builds?platform=nope']) {
+    const plain1 = await read(e, path, { now: t });
+    const plain2 = await read(e, path, { now: t + 1_000 });
+    assert.equal(plain2.queries, plain1.queries, `${path}: uncached, every read queries`);
+    const fake = fakeCaches();
+    const [miss, hit] = await withCaches(fake, async () => [await read(e, path, { now: t }), await read(e, path, { now: t + 1_000 })]);
+    for (const r of [plain2, miss, hit]) {
+      assert.equal(r.status, plain1.status, path);
+      assert.equal(r.text, plain1.text, path);
+      assert.deepEqual(r.headers, plain1.headers, path);
+    }
+  }
+});
+
+test('read cache: a failing cache never fails the request', async () => {
+  const { e } = await seeded();
+  const t = Date.now();
+  const want = await read(e, '/api/builds?platform=glock9', { now: t });
+  const wantFeatured = await read(e, '/api/featured', { now: t });
+  const errors = [];
+  const realError = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  try {
+    for (const opts of [{ failPut: 'sync' }, { failPut: 'async' }, { failMatch: 'sync' }, { failMatch: 'async' }, { failPut: 'async', failMatch: 'async' }]) {
+      for (const withCtx of [false, true]) {
+        const waits = [];
+        const ctx = withCtx ? { waitUntil: (p) => waits.push(p) } : null;
+        const fake = fakeCaches(opts);
+        await withCaches(fake, async () => {
+          for (const [path, w] of [['/api/builds?platform=glock9', want], ['/api/featured', wantFeatured]]) {
+            const r = await read(e, path, { now: t, ctx });
+            assert.equal(r.status, 200, JSON.stringify(opts));
+            assert.equal(r.text, w.text, JSON.stringify(opts));
+            assert.deepEqual(r.headers, w.headers, JSON.stringify(opts));
+            assert.equal(r.queries, 1, JSON.stringify(opts));
+          }
+          // Whatever was handed to waitUntil settles without rejecting.
+          for (const p of waits) await p;
+        });
+        if (!opts.failMatch) assert.equal(fake.log.puts, 2);
+      }
+    }
+  } finally {
+    console.error = realError;
+  }
+  assert.ok(errors.length > 0);
+  for (const line of errors) assert.match(line, /^Read cache: Error: cache down$/);
+});
+
+test('read cache: an entry stamped in the future, or with no or a bad stamp, is a miss and is rewritten', async () => {
+  const { e } = await seeded();
+  const t = Date.now();
+  const STALE = '{"builds":[{"id":"stale"}]}';
+  const cases = [
+    ['in the future', [['x-read-cache-at', String(t + 1_000)]]],
+    ['far in the future', [['x-read-cache-at', String(t + 3_600_000)]]],
+    ['no stamp', []],
+    ['an empty stamp', [['x-read-cache-at', '']]],
+    ['a non-numeric stamp', [['x-read-cache-at', 'soon']]],
+  ];
+  for (const [label, stamp] of cases) {
+    for (const [path, key] of [
+      ['/api/builds?platform=glock9', 'https://api.example/__read-cache/v1/builds?platform=glock9&sort=top&limit=24'],
+      ['/api/featured', 'https://api.example/__read-cache/v1/featured'],
+    ]) {
+      const fake = fakeCaches();
+      fake.store.set(key, { body: STALE, status: 200, headers: [['content-type', 'application/json; charset=utf-8'], ['cache-control', 'public, max-age=60'], ...stamp] });
+      const want = await read(e, path, { now: t });
+      await withCaches(fake, async () => {
+        const r = await read(e, path, { now: t });
+        assert.equal(r.queries, 1, `${label} ${path}: queries D1`);
+        assert.equal(r.text, want.text, `${label} ${path}: not the stored text`);
+        assert.notEqual(r.text, STALE);
+        // The entry is rewritten with this read's stamp, and that one is served next.
+        assert.equal(fake.log.puts, 1, `${label} ${path}`);
+        assert.equal(Object.fromEntries(fake.store.get(key).headers)['x-read-cache-at'], String(t), `${label} ${path}`);
+        assert.equal(fake.store.get(key).body, want.text);
+        assert.equal((await read(e, path, { now: t + 1_000 })).queries, 0, `${label} ${path}: the rewrite is used`);
+      });
+    }
+  }
+});
+
+test('read cache: with an execution context the cache write goes to waitUntil', async () => {
+  const { e } = await seeded();
+  const fake = fakeCaches();
+  const t = Date.now();
+  const waits = [];
+  await withCaches(fake, async () => {
+    await read(e, '/api/featured', { now: t, ctx: { waitUntil: (p) => waits.push(p) } });
+    assert.equal(waits.length, 1);
+    await Promise.all(waits);
+    assert.equal((await read(e, '/api/featured', { now: t + 1_000 })).queries, 0);
+  });
+});
