@@ -4321,6 +4321,40 @@ test('read cache: a failing cache never fails the request', async () => {
   for (const line of errors) assert.match(line, /^Read cache: Error: cache down$/);
 });
 
+test('read cache: an entry stamped in the future, or with no or a bad stamp, is a miss and is rewritten', async () => {
+  const { e } = await seeded();
+  const t = Date.now();
+  const STALE = '{"builds":[{"id":"stale"}]}';
+  const cases = [
+    ['in the future', [['x-read-cache-at', String(t + 1_000)]]],
+    ['far in the future', [['x-read-cache-at', String(t + 3_600_000)]]],
+    ['no stamp', []],
+    ['an empty stamp', [['x-read-cache-at', '']]],
+    ['a non-numeric stamp', [['x-read-cache-at', 'soon']]],
+  ];
+  for (const [label, stamp] of cases) {
+    for (const [path, key] of [
+      ['/api/builds?platform=glock9', 'https://api.example/__read-cache/v1/builds?platform=glock9&sort=top&limit=24'],
+      ['/api/featured', 'https://api.example/__read-cache/v1/featured'],
+    ]) {
+      const fake = fakeCaches();
+      fake.store.set(key, { body: STALE, status: 200, headers: [['content-type', 'application/json; charset=utf-8'], ['cache-control', 'public, max-age=60'], ...stamp] });
+      const want = await read(e, path, { now: t });
+      await withCaches(fake, async () => {
+        const r = await read(e, path, { now: t });
+        assert.equal(r.queries, 1, `${label} ${path}: queries D1`);
+        assert.equal(r.text, want.text, `${label} ${path}: not the stored text`);
+        assert.notEqual(r.text, STALE);
+        // The entry is rewritten with this read's stamp, and that one is served next.
+        assert.equal(fake.log.puts, 1, `${label} ${path}`);
+        assert.equal(Object.fromEntries(fake.store.get(key).headers)['x-read-cache-at'], String(t), `${label} ${path}`);
+        assert.equal(fake.store.get(key).body, want.text);
+        assert.equal((await read(e, path, { now: t + 1_000 })).queries, 0, `${label} ${path}: the rewrite is used`);
+      });
+    }
+  }
+});
+
 test('read cache: with an execution context the cache write goes to waitUntil', async () => {
   const { e } = await seeded();
   const fake = fakeCaches();
