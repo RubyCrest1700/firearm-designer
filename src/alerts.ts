@@ -1,5 +1,6 @@
 import { COMMUNITY_API } from './config';
 import { toBuyIds, type Selection } from './engine';
+import { isRecord, isText } from './store';
 
 /**
  * Email price alerts (worker/src/alerts.js). One signup per browser watches every saved build here;
@@ -72,11 +73,14 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     // The browser's own words for this ("Failed to fetch", "Load failed") never reach the page.
     throw new Error(ALERTS_UNREACHABLE);
   }
-  const body = await res.json().catch(() => ({}));
+  const body: unknown = await res.json().catch(() => ({}));
   // Time ran out while the answer was still arriving: there is no answer to read.
   if (signal?.aborted) throw new Error(ALERTS_UNREACHABLE);
-  if (!res.ok) throw Object.assign(new Error(body.error ?? 'Something went wrong. Please try again.'), { status: res.status });
-  return body as T;
+  // Every answer the service gives is a table. One that isn't (null, a list, a bare value) is the service failing,
+  // whatever its status, and its reason is shown only when it's text.
+  const answer = isRecord(body) ? body : null;
+  if (!res.ok || !answer) throw Object.assign(new Error(isText(answer?.error) ? answer.error : 'Something went wrong. Please try again.'), { status: res.status });
+  return answer as T;
 }
 
 export async function alertsAvailable() {

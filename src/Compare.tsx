@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { PLATFORMS, canonicalPlatform, currentSelection } from './data';
+import { PLATFORMS, canonicalPlatform } from './data';
 import type { RegionState } from './Blueprint';
 import { Blueprint } from './drawings';
 import { ESTIMATE_LABEL, bestOffer, estimateNote, isEstimate, money, noPriceNote, ownedOf, partIds, totalNotes, type Selection } from './engine';
-import { FEATURED, buildOf, estimatedOf, selectionFromParts, totalOf, unlistedNote, unlistedParts, unpricedOf, type SavedBuild } from './store';
+import { FEATURED, buildOf, estimatedOf, isRecord, isSelection, isText, selectionFromParts, storedSelection, totalOf, unlistedNote, unlistedParts, unpricedOf, type SavedBuild } from './store';
+import { TAB_COMPARE_KEY } from './draft';
 import { getBuild, listBuilds, type CommunityBuild } from './community';
 import { buildStatus, statesFor } from './status';
 import { buildWeight, formatWeight } from './weight';
@@ -13,17 +14,21 @@ import { LegalNotice, issueClass } from './ui';
 /** One side of the comparison: where the build came from, its name, and its parts. */
 export interface CompareItem { kind: string; name: string; platform: string; selection: Selection }
 
-const KEY = 'firearm-designer:compare:v1';
+const KEY = TAB_COMPARE_KEY;
+
+/** One stored side as a build to compare, or null when it's damaged (the page can't draw it) or for a platform the site doesn't have. */
+function compareEntry(x: unknown): CompareItem | null {
+  if (!isRecord(x) || !isText(x.kind) || !isText(x.name) || !isText(x.platform) || !isSelection(x.selection)) return null;
+  const platform = canonicalPlatform(x.platform);
+  return PLATFORMS.some((p) => p.id === platform) ? { kind: x.kind, name: x.name, platform, selection: storedSelection(platform, x.selection) } : null;
+}
 
 export function loadCompare(): (CompareItem | null)[] {
   try {
     const raw = sessionStorage.getItem(KEY);
-    const list = raw ? (JSON.parse(raw) as (CompareItem | null)[]) : [];
-    const ok = (x: CompareItem | null) => {
-      const it = x && { ...x, platform: canonicalPlatform(x.platform), selection: currentSelection(x.selection) };
-      return it && PLATFORMS.some((p) => p.id === it.platform) ? it : null;
-    };
-    return [ok(list[0] ?? null), ok(list[1] ?? null)];
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    // Each side is checked on its own, so a damaged one can't take the other with it.
+    return Array.isArray(list) ? [compareEntry(list[0]), compareEntry(list[1])] : [null, null];
   } catch {
     return [null, null];
   }
@@ -252,6 +257,18 @@ export function CommunityChoices({ community, failed, onRetry, row }: {
   return <ul className="cmp-options scroll">{community.slice(0, 40).map(row)}</ul>;
 }
 
+/**
+ * The community build a pasted `/c/` link names: from the chooser's loaded list when it's there, else asked for by id.
+ * "May have been removed" is said only when the service answers that the build isn't there, or it's for a platform
+ * the site doesn't have. A service that can't be reached or doesn't answer properly says so in its own words (src/community.ts).
+ */
+export async function linkedCommunityBuild(id: string, loaded: CommunityBuild[] | null): Promise<{ build: CommunityBuild } | { error: string }> {
+  let hit: CommunityBuild | undefined;
+  try { hit = loaded?.find((x) => x.id === id) ?? await getBuild(id); } catch (e) { return { error: (e as Error).message }; }
+  if (!hit || !PLATFORMS.some((p) => p.id === canonicalPlatform(hit.platform))) return { error: "We couldn't find that community build. It may have been removed." };
+  return { build: hit };
+}
+
 /** `skipCurrent`: open on another source than the build in progress, so both sides don't start on the same build. */
 function Chooser({ label, saved, current, other, lastPlatform, skipCurrent, onPick, onNote }: {
   label: string; saved: SavedBuild[]; current: { platform: string; selection: Selection; name?: string } | null;
@@ -295,8 +312,9 @@ function Chooser({ label, saved, current, other, lastPlatform, skipCurrent, onPi
     const got = parseBuildLink(link);
     if (!got) { setError("That doesn't look like a Drop-In Builds link. Use Copy Link on a build, then paste it here."); return; }
     if ('communityId' in got) {
-      const hit = community?.find((x) => x.id === got.communityId) ?? await getBuild(got.communityId);
-      if (!hit || !PLATFORMS.some((p) => p.id === canonicalPlatform(hit.platform))) { setError("We couldn't find that community build. It may have been removed."); return; }
+      const found = await linkedCommunityBuild(got.communityId, community);
+      if ('error' in found) { setError(found.error); return; }
+      const hit = found.build;
       onPick({ kind: 'Community', name: hit.name, platform: canonicalPlatform(hit.platform), selection: selectionFromParts(hit.platform, hit.parts) });
       leftOut(unlistedParts(hit.parts));
       return;

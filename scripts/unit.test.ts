@@ -102,6 +102,8 @@ import { ALERTS_BEHIND, ALERTS_UNREACHABLE, ALERTS_UNSENT_KEY, alertsAvailable, 
 import { COMMUNITY_LOAD_FAILED, CommunityChoices } from '../src/Compare';
 import * as CommunityView from '../src/CommunityPage';
 import * as Drafts from '../src/draft';
+import * as compareModule from '../src/Compare';
+import { myVotes } from '../src/community';
 
 /** The catalog's offers from stores missing from RETAILERS, as noted while it was built: taken before any test adds its own. */
 const CATALOG_UNKNOWN_AT_LOAD = [...UNKNOWN_RETAILER_OFFERS];
@@ -6727,6 +6729,495 @@ test('the community builds list asks the service for up to 60 builds', async (t)
       'https://share.dropinbuilds.com/api/builds?sort=bought&platform=glock9%2Cglock43x&limit=60',
     ]);
   });
+});
+
+/* ------------------------------------------------------------------ damaged data: what the tab kept, and answers from the service */
+
+const TAB_DRAFT_KEY = 'firearm-designer:v2';
+const TAB_COMPARE_KEY = 'firearm-designer:compare:v1';
+const NOT_RESPONDING = 'The community service is not responding. Please try again.';
+const ALERTS_FAILED = 'Something went wrong. Please try again.';
+const NOT_FOUND_TEXT = "We couldn't find that community build. It may have been removed.";
+
+/** Runs `fn` with the tab's storage holding `kept` under `key` and nothing else. */
+function withTabKept<T>(key: string, kept: unknown, fn: () => T): T {
+  const local = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')!;
+  Object.defineProperty(globalThis, 'localStorage', { value: { removeItem: () => {} }, configurable: true });
+  Object.defineProperty(globalThis, 'sessionStorage', { value: { getItem: (k: string) => (k === key ? JSON.stringify(kept) : null) }, configurable: true });
+  try { return fn(); } finally {
+    delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+    Object.defineProperty(globalThis, 'localStorage', local);
+  }
+}
+
+/** Everything the pages do with a kept selection before drawing it. A damaged one throws here, as it did on the page. */
+function drawable(pid: string, sel: Selection) {
+  const platform = PLATFORMS.find((p) => p.id === pid) ?? PLATFORMS[0];
+  placementOf(sel);
+  ownedOf(sel);
+  selectionTokens(sel);
+  toBuild(platform, sel);
+  for (const v of Object.values(sel)) assert.equal(typeof v, 'string');
+}
+
+/** Selections that aren't ones: not an object, or with a value that isn't text. */
+const DAMAGED_SELECTIONS: unknown[] = ['x', 7, true, null, [], ['ar-bbl-ba16'], { barrel: 'ar-bbl-ba16', '@light': 5 }, { barrel: null }, { barrel: { id: 'ar-bbl-ba16' } }, { barrel: ['ar-bbl-ba16'] }, { '+barrel': true }];
+
+test('a damaged build in progress is dropped when the tab reloads, and the sound ones are kept', () => {
+  const sound = { barrel: 'ar-bbl-ba16', '+barrel': 'own', light: 'r-light-hlx', '@light': 'r45' };
+  const read = (kept: unknown) => withTabKept(TAB_DRAFT_KEY, kept, loadPersisted);
+  // A sound draft reads as it always did.
+  assert.deepEqual(read({ platform: 'ar15', selections: { ar15: sound } }), { platform: 'ar15', selections: { ar15: sound } });
+  for (const damaged of DAMAGED_SELECTIONS) {
+    const what = JSON.stringify(damaged);
+    // The damaged platform's build goes; the other platform's build and the platform on screen stay.
+    const got = read({ platform: 'ar9', selections: { ar15: damaged, ar9: sound } });
+    assert.deepEqual(got, { platform: 'ar9', selections: { ar9: sound } }, what);
+    // Alone, it leaves a draft with no builds, which opens the builder untouched.
+    assert.deepEqual(read({ platform: 'ar15', selections: { ar15: damaged } }), { platform: 'ar15', selections: {} }, what);
+  }
+  // An old platform id's damaged build doesn't take the place of a sound one for the same builder.
+  assert.deepEqual(read({ platform: 'glock19', selections: { glock17: { slide: 7 }, glock19: { rsa: OLD_SLIM_SPRING } } })?.selections, { glock9: { rsa: currentId(OLD_SLIM_SPRING) } });
+  // Selections that aren't a table of builds read as none.
+  for (const selections of ['x', 7, null, [], [sound], undefined])
+    assert.deepEqual(read({ platform: 'ar15', selections }), { platform: 'ar15', selections: {} }, JSON.stringify(selections));
+  // A platform that isn't text reads as none named, so the first builder opens; the sound builds are kept.
+  for (const platform of [7, null, {}, ['ar15'], true, undefined]) {
+    const got = read({ platform, selections: { ar15: sound } });
+    assert.deepEqual(got?.selections, { ar15: sound }, JSON.stringify(platform));
+    assert.equal(typeof got?.platform, 'string', JSON.stringify(platform));
+    assert.equal(openDraft(got, NOTHING_OPEN, null, false, []).draft.platform, PLATFORMS[0].id, JSON.stringify(platform));
+  }
+  // An entry that isn't a draft at all reads as no draft.
+  for (const entry of [null, 7, 'x', true, [], [{ platform: 'ar15', selections: {} }]]) assert.equal(read(entry), null, JSON.stringify(entry));
+  // Whatever was kept, what comes back can be drawn.
+  for (const damaged of DAMAGED_SELECTIONS) {
+    const opening = openDraft(read({ platform: 'ar15', selections: { ar15: damaged, ar9: damaged, ar10: sound } }), NOTHING_OPEN, null, false, []);
+    for (const [pid, sel] of Object.entries(opening.draft.selections)) drawable(pid, sel);
+    assert.deepEqual(Object.keys(opening.draft.selections), ['ar10']);
+  }
+});
+
+test('a damaged Compare entry is dropped when the tab reloads, and the other side is kept', () => {
+  const sound = { kind: 'My Builds', name: 'Range rifle', platform: 'ar15', selection: { barrel: 'ar-bbl-ba16', '@light': 'r45' } };
+  const read = (kept: unknown) => withTabKept(TAB_COMPARE_KEY, kept, loadCompare);
+  assert.deepEqual(read([sound, sound]), [sound, sound]);
+  assert.deepEqual(read([sound]), [sound, null]);
+  assert.deepEqual(read([null, sound]), [null, sound]);
+  const damaged: unknown[] = [
+    7, 'x', true, [], [sound],
+    ...DAMAGED_SELECTIONS.map((selection) => ({ ...sound, selection })),
+    { ...sound, selection: undefined },
+    ...[7, null, undefined, {}, ['My Builds']].map((kind) => ({ ...sound, kind })),
+    ...[7, null, undefined, { text: 'Range rifle' }, ['Range rifle']].map((name) => ({ ...sound, name })),
+    ...[7, null, undefined, {}, ['ar15'], 'unicorn'].map((platform) => ({ ...sound, platform })),
+  ];
+  for (const entry of damaged) {
+    const what = JSON.stringify(entry);
+    assert.deepEqual(read([entry, sound]), [null, sound], what);
+    assert.deepEqual(read([sound, entry]), [sound, null], what);
+    assert.deepEqual(read([entry, entry]), [null, null], what);
+  }
+  // Something kept that isn't a list reads as nothing chosen.
+  for (const list of [7, 'ab', true, {}, { 0: sound, 1: sound }, sound, null]) assert.deepEqual(read(list), [null, null], JSON.stringify(list));
+  // Only the four things a side is made of are read: its source, name, platform and parts.
+  assert.deepEqual(read([{ ...sound, extra: { deep: [1] } }, null]), [sound, null]);
+  // The old ids still read as the current ones.
+  assert.deepEqual(read([{ ...sound, platform: 'glock19', selection: { rsa: OLD_SLIM_SPRING } }])[0], { ...sound, platform: 'glock9', selection: { rsa: currentId(OLD_SLIM_SPRING) } });
+  // Whatever was kept, what comes back can be drawn.
+  for (const entry of damaged) for (const item of read([entry, sound])) if (item) drawable(item.platform, item.selection);
+});
+
+test("the error screen's Reload clears this tab's build in progress and Compare list, and nothing else", () => {
+  const find = (el: ReactElement, type: string): ReactElement | undefined =>
+    el.type === type ? el : [el.props.children].flat().filter((c) => c && typeof c === 'object').map((c) => find(c, type)).find(Boolean);
+  const failed = new ErrorBoundary({});
+  failed.state = ErrorBoundary.getDerivedStateFromError();
+  const button = find(failed.render() as ReactElement, 'button')!;
+  const press = (session: unknown) => {
+    const did: string[] = [];
+    const was = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    const local = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')!;
+    // Any use of the browser's lasting storage is recorded: Reload must leave all of it alone.
+    Object.defineProperty(globalThis, 'localStorage', { value: new Proxy({}, { get: (_t, name) => () => { did.push(`local ${String(name)}`); return null; } }), configurable: true });
+    if (session !== undefined) Object.defineProperty(globalThis, 'sessionStorage', { value: typeof session === 'function' ? session(did) : session, configurable: true });
+    Object.defineProperty(globalThis, 'location', { value: { reload: () => { did.push('reload'); } }, configurable: true });
+    try { button.props.onClick(); } finally {
+      if (was) Object.defineProperty(globalThis, 'location', was);
+      delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+      Object.defineProperty(globalThis, 'localStorage', local);
+    }
+    return did;
+  };
+  // The tab's two keys go, in the tab's storage, before the page reloads. Nothing else is read, written or removed.
+  const tab = new Map([[TAB_DRAFT_KEY, '{"platform":"ar15","selections":{"ar15":{"@light":5}}}'], [TAB_COMPARE_KEY, '[7]'], ['someone-elses', 'kept']]);
+  const recording = (did: string[]) => new Proxy({}, {
+    get: (_t, name) => (name === 'removeItem' ? (k: string) => { did.push(`remove ${k}`); tab.delete(k); } : () => { did.push(`session ${String(name)}`); return null; }),
+  });
+  assert.deepEqual(press(recording), [`remove ${TAB_DRAFT_KEY}`, `remove ${TAB_COMPARE_KEY}`, 'reload']);
+  assert.deepEqual([...tab], [['someone-elses', 'kept']]);
+  // With the tab's storage switched off or refusing, Reload still reloads.
+  assert.deepEqual(press(undefined), ['reload']);
+  assert.deepEqual(press({ removeItem: () => { throw new Error('refused'); } }), ['reload']);
+  assert.deepEqual(press({ get removeItem() { throw new DOMException('denied', 'SecurityError'); } }), ['reload']);
+  // The keys are the ones the app and Compare store under, and no saved-build, alert or vote key is named by the screen.
+  const ui = readFileSync('src/ui.tsx', 'utf8');
+  for (const key of ['firearm-designer:saved', 'firearm-designer:alerts', 'firearm-designer:votes', 'localStorage']) assert.ok(!ui.includes(key), key);
+  // The screen's words are as approved: the message and one Reload button.
+  assert.equal(
+    renderToStaticMarkup(failed.render() as ReactElement),
+    `<div class="wrap error-screen"><div class="empty-state card" role="alert"><p>${ERROR_SCREEN_TEXT}</p><button class="btn primary">Reload</button></div></div>`,
+  );
+});
+
+/** A community build as the service sends it. */
+const sentBuild = (id: string, more: Record<string, unknown> = {}) => ({ id, platform: 'ar15', name: `Build ${id}`, note: '', parts: ['ar-bbl-ba16', 'at-light-r45'], createdAt: '2026-11-01T00:00:00.000Z', votes: 2, clicks: 1, ...more });
+/** Rows that aren't builds: the page can't draw them. */
+const DAMAGED_ROWS: unknown[] = [
+  null, 7, 'x', [], {},
+  (({ parts: _p, ...rest }) => rest)(sentBuild('noparts000')),
+  sentBuild('badparts00', { parts: 'ar-bbl-ba16' }), sentBuild('badparts01', { parts: [7] }), sentBuild('badparts02', { parts: [['ar-bbl-ba16']] }), sentBuild('badparts03', { parts: null }),
+  sentBuild('x', { id: 7 }), sentBuild('x', { id: null }),
+  sentBuild('badname000', { name: { text: 'n' } }), sentBuild('badname001', { name: undefined }),
+  sentBuild('badnote000', { note: { text: 'n' } }), sentBuild('badnote001', { note: 7 }),
+  sentBuild('badplat000', { platform: 7 }), sentBuild('badplat001', { platform: null }),
+  sentBuild('baddate000', { createdAt: 7 }), sentBuild('baddate001', { createdAt: null }),
+  sentBuild('badvotes00', { votes: '2' }), sentBuild('badvotes01', { votes: null }), sentBuild('badvotes02', { votes: {} }),
+  sentBuild('badclick00', { clicks: '1' }), sentBuild('badclick01', { clicks: undefined }),
+];
+const ok200 = (body: unknown) => async () => ({ ok: true, status: 200, json: async () => body });
+const answered = (status: number, body: unknown) => async () => ({ ok: false, status, json: async () => body });
+
+test('a community answer without a list of builds reads as the service not responding, never as a script error', async (t) => {
+  for (const body of [{}, null, [], 7, 'x', true, { builds: null }, { builds: 'x' }, { builds: {} }, { builds: 7 }, { build: sentBuild('abc123def0') }]) {
+    const what = JSON.stringify(body);
+    await withFakeFetch(t, ok200(body), async () => {
+      await assert.rejects(listBuilds(null, 'top'), (e: Error) => { assert.equal(e.message, NOT_RESPONDING, what); return true; });
+      await assert.rejects(featuredBuilds(), (e: Error) => { assert.equal(e.message, NOT_RESPONDING, what); return true; });
+    });
+  }
+  // An answer that says it failed but isn't a table reads the same, where it read as a script error before.
+  for (const body of [null, [], 7, 'x', { error: { text: 'no' } }, { error: 7 }, { error: null }]) {
+    const what = JSON.stringify(body);
+    await withFakeFetch(t, answered(500, body), async () => {
+      await assert.rejects(listBuilds(null, 'top'), (e: Error) => { assert.equal(e.message, NOT_RESPONDING, what); return true; });
+      await assert.rejects(reportBuild('abc123def0'), (e: Error) => { assert.equal(e.message, NOT_RESPONDING, what); return true; });
+      await assert.rejects(setVote('abc123def0', true), (e: Error) => { assert.equal(e.message, NOT_RESPONDING, what); return true; });
+      await recordBuyClick('abc123def0');
+    });
+  }
+  // The service's own words for a failure are still shown.
+  await withFakeFetch(t, answered(429, { error: 'Too many builds shared. Try again later.' }), async () => {
+    await assert.rejects(listBuilds(null, 'top'), { message: 'Too many builds shared. Try again later.' });
+  });
+  // The words are the ones already used, written once.
+  const source = readFileSync('src/community.ts', 'utf8');
+  assert.equal(source.split(NOT_RESPONDING).length - 1, 1);
+});
+
+test('community rows the page could not draw are left out, and the sound ones are shown', async (t) => {
+  const a = sentBuild('abc123def0');
+  const b = sentBuild('abc123def1', { platform: 'glock19', note: 'For carry', parts: [] });
+  await withFakeFetch(t, ok200({ builds: [...DAMAGED_ROWS.slice(0, 12), a, ...DAMAGED_ROWS.slice(12), b] }), async () => {
+    for (const list of [await listBuilds(null, 'top'), await featuredBuilds()]) {
+      assert.deepEqual(list, [a, { ...b, platform: 'glock9' }]);
+      // What is left is what the Community page and Compare read from a row before drawing it.
+      for (const row of list) {
+        drawable(row.platform, selectionFromParts(row.platform, row.parts));
+        assert.equal(typeof shortDate(row.createdAt, true), 'string');
+      }
+    }
+  });
+  await withFakeFetch(t, ok200({ builds: DAMAGED_ROWS }), async () => {
+    assert.deepEqual(await listBuilds(null, 'top'), []);
+    assert.deepEqual(await featuredBuilds(), []);
+  });
+  // A row with no note (none was written) is a build with an empty note, not a damaged row.
+  await withFakeFetch(t, ok200({ builds: [sentBuild('abc123def0', { note: null }), (({ note: _n, ...rest }) => rest)(sentBuild('abc123def1'))] }), async () => {
+    assert.deepEqual(await listBuilds(null, 'top'), [sentBuild('abc123def0'), sentBuild('abc123def1')]);
+  });
+  // Only the eight things a build is made of are read from a row.
+  await withFakeFetch(t, ok200({ builds: [sentBuild('abc123def0', { hidden: 0, extra: { deep: [1] } })] }), async () => {
+    assert.deepEqual(await listBuilds(null, 'top'), [a]);
+  });
+});
+
+test('one community build: the service saying it is not there differs from the service not being reached', async (t) => {
+  const a = sentBuild('abc123def0');
+  await withFakeFetch(t, ok200({ build: a }), async () => { assert.deepEqual(await getBuild('abc123def0'), a); });
+  // Not there: the service's own answer.
+  for (const status of [404, 410]) {
+    await withFakeFetch(t, answered(status, { error: 'Not found' }), async () => { assert.equal(await getBuild('abc123def0'), undefined, String(status)); });
+    await withFakeFetch(t, answered(status, null), async () => { assert.equal(await getBuild('abc123def0'), undefined, String(status)); });
+  }
+  // Not reached, or out of time: no answer about the build at all.
+  for (const [what, failing] of UNREACHED) {
+    await withFakeFetch(t, failing, async () => {
+      await assert.rejects(getBuild('abc123def0'), (e: Error) => { assert.equal(e.message, UNREACHABLE, what); return true; });
+    });
+  }
+  // Any other failure isn't "not there" either.
+  await withFakeFetch(t, answered(500, { error: 'Something went wrong. Please try again.' }), async () => {
+    await assert.rejects(getBuild('abc123def0'), { message: 'Something went wrong. Please try again.' });
+  });
+  await withFakeFetch(t, answered(503, null), async () => { await assert.rejects(getBuild('abc123def0'), { message: NOT_RESPONDING }); });
+  // A good status with no build in it, or one the page couldn't draw, is the service not responding.
+  for (const body of [{}, null, [], { build: null }, { builds: [a] }, ...DAMAGED_ROWS.map((build) => ({ build }))]) {
+    const what = JSON.stringify(body);
+    await withFakeFetch(t, ok200(body), async () => {
+      await assert.rejects(getBuild('abc123def0'), (e: Error) => { assert.equal(e.message, NOT_RESPONDING, what); return true; });
+      await assert.rejects(shareBuild('ar15', 'A build', '', []), (e: Error) => { assert.equal(e.message, NOT_RESPONDING, what); return true; });
+    });
+  }
+});
+
+test('a vote the service counted is kept even when its answer carries no build the page can draw', async (t) => {
+  const votes = storage.get('firearm-designer:votes:v1');
+  t.after(() => { if (votes === undefined) storage.delete('firearm-designer:votes:v1'); else storage.set('firearm-designer:votes:v1', votes); });
+  const mine = () => JSON.parse(storage.get('firearm-designer:votes:v1') ?? '[]') as string[];
+  for (const body of [null, {}, [], { build: null }, { build: (({ parts: _p, ...rest }) => rest)(sentBuild('abc123def0')) }, { build: sentBuild('abc123def0', { votes: '3' }) }]) {
+    const what = JSON.stringify(body);
+    storage.delete('firearm-designer:votes:v1');
+    await withFakeFetch(t, ok200(body), async () => {
+      // No build to put in the list, so the list stays as it is (the page skips an answer without one).
+      assert.equal(await setVote('abc123def0', true), undefined, what);
+      assert.deepEqual(mine(), ['abc123def0'], what);
+      assert.equal(await setVote('abc123def0', false), undefined, what);
+      assert.deepEqual(mine(), [], what);
+    });
+  }
+  // A sound answer is the build with its new count, as before.
+  storage.delete('firearm-designer:votes:v1');
+  await withFakeFetch(t, ok200({ build: sentBuild('abc123def0', { votes: 3 }), hidden: false }), async () => {
+    assert.deepEqual(await setVote('abc123def0', true), sentBuild('abc123def0', { votes: 3 }));
+    assert.deepEqual(mine(), ['abc123def0']);
+  });
+});
+
+test('a pasted community link says the build may have been removed only when the service says it is not there', async (t) => {
+  const { linkedCommunityBuild } = compareModule as unknown as { linkedCommunityBuild: (id: string, loaded: CommunityBuild[] | null) => Promise<{ build: CommunityBuild } | { error: string }> };
+  const a = sentBuild('abc123def0') as CommunityBuild;
+  // Already in the chooser's list: nothing is asked.
+  await withFakeFetch(t, async () => { throw new TypeError('Failed to fetch'); }, async (seen) => {
+    assert.deepEqual(await linkedCommunityBuild('abc123def0', [a]), { build: a });
+    assert.equal(seen.calls.length, 0);
+  });
+  // Asked for by id, once, when it isn't.
+  for (const loaded of [null, [], [sentBuild('abc123def1') as CommunityBuild]]) {
+    await withFakeFetch(t, ok200({ build: a }), async (seen) => {
+      assert.deepEqual(await linkedCommunityBuild('abc123def0', loaded), { build: a });
+      assert.deepEqual(seen.calls.map((c) => c.url), ['https://share.dropinbuilds.com/api/builds/abc123def0']);
+    });
+  }
+  // The service says it isn't there, or it's for a platform the site doesn't have.
+  for (const status of [404, 410])
+    await withFakeFetch(t, answered(status, { error: 'Not found' }), async () => { assert.deepEqual(await linkedCommunityBuild('abc123def0', null), { error: NOT_FOUND_TEXT }, String(status)); });
+  await withFakeFetch(t, ok200({ build: sentBuild('abc123def0', { platform: 'unicorn' }) }), async () => { assert.deepEqual(await linkedCommunityBuild('abc123def0', null), { error: NOT_FOUND_TEXT }); });
+  // The service couldn't be reached: that is what it says, in the words the Community page uses.
+  for (const [what, failing] of UNREACHED)
+    await withFakeFetch(t, failing, async () => { assert.deepEqual(await linkedCommunityBuild('abc123def0', null), { error: UNREACHABLE }, what); });
+  // An answer that can't be read is the service not responding.
+  await withFakeFetch(t, ok200({}), async () => { assert.deepEqual(await linkedCommunityBuild('abc123def0', null), { error: NOT_RESPONDING }); });
+  await withFakeFetch(t, answered(500, null), async () => { assert.deepEqual(await linkedCommunityBuild('abc123def0', null), { error: NOT_RESPONDING }); });
+  // The chooser shows what it's handed, and each message is written once.
+  const source = readFileSync('src/Compare.tsx', 'utf8');
+  assert.equal(source.split(NOT_FOUND_TEXT).length - 1, 1);
+  assert.equal(source.split('may have been removed').length - 1, 1);
+  assert.ok(!source.includes("Couldn't reach"));
+  assert.ok(source.includes('await linkedCommunityBuild(got.communityId, community)'));
+});
+
+test('an alert answer that is not a table reads as the service failing, never as a script error', async (t) => {
+  const notTables: unknown[] = [null, [], 7, 'x', true];
+  for (const body of notTables) {
+    const what = JSON.stringify(body);
+    // A good status with nothing readable in it.
+    await withFakeFetch(t, ok200(body), async () => {
+      await assert.rejects(signUpForAlerts('builder@example.com', []), (e: Error) => { assert.equal(e.message, ALERTS_FAILED, what); return true; });
+      assert.deepEqual(await checkAlertSignup(signupX), signupX, what);
+      assert.equal(await alertsAvailable(), false, what);
+      // Not known to have been taken in, so it's tried again on the next visit.
+      assert.equal(await syncAlertBuilds(signupX, []), 'failed', what);
+    });
+    // A failure status keeps its meaning whatever came with it.
+    await withFakeFetch(t, answered(500, body), async () => {
+      await assert.rejects(signUpForAlerts('builder@example.com', []), (e: Error & { status?: number }) => { assert.equal(e.message, ALERTS_FAILED, what); assert.equal(e.status, 500, what); return true; });
+      assert.deepEqual(await checkAlertSignup(signupX), signupX, what);
+      assert.equal(await syncAlertBuilds(signupX, []), 'failed', what);
+    });
+    await withFakeFetch(t, answered(404, body), async () => {
+      assert.equal(await checkAlertSignup(signupX), null, what);
+      assert.equal(await syncAlertBuilds(signupX, []), 'gone', what);
+    });
+    await withFakeFetch(t, answered(400, body), async () => { assert.equal(await syncAlertBuilds(signupX, []), 'refused', what); });
+  }
+  // The service's reason must be text to be shown.
+  for (const error of [{ text: 'no' }, 7, null, ['no']]) {
+    await withFakeFetch(t, answered(429, { error }), async () => {
+      await assert.rejects(signUpForAlerts('builder@example.com', []), { message: ALERTS_FAILED, status: 429 });
+    });
+  }
+  // Sound answers read as they did.
+  await withFakeFetch(t, ok200({ token: TOKEN_X, email: 'builder@example.com', confirmed: false }), async () => {
+    assert.deepEqual(await signUpForAlerts('builder@example.com', []), signupX);
+  });
+  await withFakeFetch(t, ok200({ ok: true }), async () => { assert.equal(await syncAlertBuilds(signupX, []), 'sent'); });
+  await withFakeFetch(t, ok200({ enabled: true }), async () => { assert.equal(await alertsAvailable(), true); });
+  // The words are the ones already used, written once.
+  assert.equal(readFileSync('src/alerts.ts', 'utf8').split(ALERTS_FAILED).length - 1, 1);
+});
+
+/** A real part stored under a slot that isn't its own: the platform, the slot, the part, and the part's own slot. */
+const WRONG_SLOT: [string, string, string, string][] = [['ar15', 'stock', 'ar-lower-anderson', 'lower'], ['p320', 'grip', 'p-light-tlr7a', 'light']];
+/** What a page does with a selection before it draws it, the platform's fit rules included: a part under the wrong slot threw there. */
+function fits(pid: string, sel: Selection) {
+  const platform = PLATFORMS.find((p) => p.id === pid)!;
+  drawable(pid, sel);
+  issuesFor(platform, toBuild(platform, sel), placementOf(sel));
+  statesFor(platform, toBuild(platform, sel), placementOf(sel));
+}
+
+test('a part kept under a slot that is not its own is dropped as the build is read, and the rest of the build stays', (t) => {
+  const savedWas = storage.get(KEY);
+  t.after(() => { if (savedWas === undefined) storage.delete(KEY); else storage.set(KEY, savedWas); });
+  for (const [pid, slot, partId, own] of WRONG_SLOT) {
+    const platform = PLATFORMS.find((p) => p.id === pid)!;
+    assert.equal(platform.parts.find((x) => x.id === partId)?.slot, own, `${partId} is a real ${pid} part for another slot`);
+    // The premium starter with an owned mark and a placement, so there is something to keep.
+    const good: Selection = { ...presetSelection(platform, 'premium'), ['+' + own]: 'own', '@light': 'r45' };
+    const bad: Selection = { ...good, [slot]: partId, ['+' + slot]: 'own' };
+    const { [slot]: _dropped, ...rest } = bad;
+    const what = `${pid} ${slot}`;
+
+    // The build in progress: on screen, and for a builder not on screen.
+    const draft = withTabKept(TAB_DRAFT_KEY, { platform: pid, selections: { [pid]: bad, ar10: { barrel: 'a10-bbl-not-listed' } } }, loadPersisted);
+    assert.deepEqual(draft, { platform: pid, selections: { [pid]: rest, ar10: { barrel: 'a10-bbl-not-listed' } } }, what);
+    fits(pid, draft!.selections[pid]);
+
+    // A Compare side.
+    const side = { kind: 'My Builds', name: 'Mine', platform: pid, selection: bad };
+    const sides = withTabKept(TAB_COMPARE_KEY, [side, { ...side, selection: good }], loadCompare);
+    assert.deepEqual(sides, [{ ...side, selection: rest }, { ...side, selection: good }], what);
+    fits(pid, sides[0]!.selection);
+
+    // A saved build: its name, id and date stay, and so does the price kept for every part still in it.
+    const prices = Object.fromEntries(Object.values(presetSelection(platform, 'premium')).map((id, i) => [id, 100 + i]));
+    const entry = { id: 's1', name: 'My saved build', platform: pid, savedAt: '2026-12-01T00:00:00.000Z', selection: bad, prices, pricesChecked: true, estimateEraCleared: true };
+    const sound = { ...entry, id: 's2', selection: good };
+    storage.set(KEY, JSON.stringify([entry, sound]));
+    const [loaded, other] = loadSavedBuilds(new Set());
+    assert.deepEqual(loaded.selection, rest, what);
+    assert.deepEqual([loaded.id, loaded.name, loaded.platform, loaded.savedAt], ['s1', 'My saved build', pid, '2026-12-01T00:00:00.000Z'], what);
+    fits(pid, loaded.selection);
+    priceChanges(loaded);
+    // The same build without the misplaced part reads exactly as it always did, and the damaged one differs from it only by that part.
+    assert.deepEqual(other.selection, good, what);
+    const { [good[slot]]: _gone, ...keptPrices } = other.prices!;
+    assert.ok(Object.keys(keptPrices).length > 0, what);
+    assert.deepEqual(loaded.prices, keptPrices, what);
+    assert.deepEqual(loaded.pricesAt, other.pricesAt, what);
+  }
+});
+
+test('reading a kept build changes nothing the app itself writes: parts in their own slots, old ids, placements, owned marks', () => {
+  const read = (pid: string, sel: Selection) => withTabKept(TAB_DRAFT_KEY, { platform: pid, selections: { [pid]: sel } }, loadPersisted)?.selections[builderIdOf(pid)];
+  const side = (pid: string, sel: Selection) => withTabKept(TAB_COMPARE_KEY, [{ kind: 'k', name: 'n', platform: pid, selection: sel }], loadCompare)[0]?.selection;
+  let checked = 0;
+  const unchanged = (pid: string, sel: Selection, what: string) => {
+    assert.deepEqual(read(pid, sel), sel, `draft ${what}`);
+    assert.deepEqual(side(pid, sel), sel, `Compare ${what}`);
+    checked++;
+  };
+  for (const p of PLATFORMS) {
+    unchanged(p.id, {}, p.id);
+    unchanged(p.id, baseSelection(p), `${p.id} base`);
+    for (const tier of ['budget', 'value', 'premium'] as const) unchanged(p.id, presetSelection(p, tier), `${p.id} ${tier}`);
+    // Every part in its own slot, owned and placed, and marked as the builder's own part instead.
+    for (const part of p.parts) {
+      unchanged(p.id, { [part.slot]: part.id, ['+' + part.slot]: 'own', ['@' + part.slot]: 'r45' }, part.id);
+      unchanged(p.id, { ...baseSelection(p), [part.slot]: part.id }, `${part.id} on base`);
+    }
+    for (const slot of p.slots) unchanged(p.id, { ['+' + slot.id]: 'other', ['@' + slot.id]: 't0' }, `${p.id} own ${slot.id}`);
+    // A part the site no longer lists stays where it is, as it did: it draws as an empty slot.
+    unchanged(p.id, { [p.slots[0].id]: 'no-such-part', barrel: 'ar-bbl-not-listed' }, `${p.id} unlisted`);
+    // No part's id is listed twice on a platform, so "its own slot" is one slot.
+    assert.equal(new Set(p.parts.map((x) => x.id)).size, p.parts.length, p.id);
+  }
+  // Starter builds, under the model ids they were saved with before the Glocks became one builder.
+  for (const fb of FEATURED) {
+    unchanged(fb.platform.id, fb.selection, fb.id);
+    const model = fb.platform.models?.find((m) => fb.id.startsWith(m.id + '-'));
+    if (model) unchanged(model.id, fb.selection, `${fb.id} as ${model.id}`);
+  }
+  // A retired id still becomes its stand-in, in the slot it was in.
+  for (const [old, now] of Object.entries(RETIRED_IDS)) for (const p of PLATFORMS) {
+    const part = p.parts.find((x) => x.id === now);
+    if (!part) continue;
+    assert.deepEqual(read(p.id, { [part.slot]: old, ['+' + part.slot]: 'own' }), { [part.slot]: now, ['+' + part.slot]: 'own' }, old);
+    assert.deepEqual(side(p.id, { [part.slot]: old }), { [part.slot]: now }, old);
+    checked++;
+  }
+  assert.ok(checked > 1000, String(checked));
+});
+
+test('votes kept in the browser that are not a list of build ids read as no votes, or as the ids that are sound', () => {
+  const was = storage.get('firearm-designer:votes:v1');
+  try {
+    for (const damaged of ['7', '{}', 'true', '"abc123def0"', 'null', '{"0":"abc123def0","length":1}', '{not json']) {
+      storage.set('firearm-designer:votes:v1', damaged);
+      assert.deepEqual([...myVotes()], [], damaged);
+    }
+    // A list keeps the entries that are ids.
+    storage.set('firearm-designer:votes:v1', JSON.stringify([7, null, { id: 'abc123def0' }, ['abc123def0'], true]));
+    assert.deepEqual([...myVotes()], []);
+    storage.set('firearm-designer:votes:v1', JSON.stringify([7, 'abc123def0', null, 'abc123def1', {}, 'abc123def0']));
+    assert.deepEqual([...myVotes()], ['abc123def0', 'abc123def1']);
+    storage.set('firearm-designer:votes:v1', JSON.stringify(['abc123def0']));
+    assert.deepEqual([...myVotes()], ['abc123def0']);
+    storage.delete('firearm-designer:votes:v1');
+    assert.deepEqual([...myVotes()], []);
+  } finally {
+    if (was === undefined) storage.delete('firearm-designer:votes:v1'); else storage.set('firearm-designer:votes:v1', was);
+  }
+  // The error screen's Reload still clears the tab's two keys only: the votes aren't among them.
+  const clearing = readFileSync('src/draft.ts', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(clearing.includes('    sessionStorage.removeItem(TAB_DRAFT_KEY);\n    sessionStorage.removeItem(TAB_COMPARE_KEY);\n  } catch'));
+  assert.equal(clearing.match(/removeItem\(/g)?.length, 2);
+  assert.ok(!clearing.includes('votes:v1') && !clearing.includes('localStorage'));
+  assert.equal(readFileSync('src/ui.tsx', 'utf8').match(/removeItem\(/g), null);
+});
+
+test('only the service saying a community build is not there (404, 410) reads as not there', async (t) => {
+  for (const status of [404, 410])
+    await withFakeFetch(t, answered(status, { error: 'Not found' }), async () => { assert.equal(await getBuild('abc123def0'), undefined, String(status)); });
+  // Every other refusal or failure is an error with the service's words, never "not there".
+  for (const status of [400, 401, 403, 405, 409, 415, 429, 500, 502, 503]) {
+    await withFakeFetch(t, answered(status, { error: 'Service words' }), async () => {
+      await assert.rejects(getBuild('abc123def0'), (e: Error & { status?: number }) => { assert.equal(e.message, 'Service words', String(status)); assert.equal(e.status, status); return true; });
+    });
+    await withFakeFetch(t, answered(status, { error: 'Service words' }), async () => {
+      const { linkedCommunityBuild } = compareModule;
+      assert.deepEqual(await linkedCommunityBuild('abc123def0', null), { error: 'Service words' }, String(status));
+    });
+  }
+});
+
+test('a name every object has (constructor, toString) is never taken for a platform', () => {
+  for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) {
+    assert.equal(builderIdOf(name), name);
+    assert.equal(PLATFORMS.some((p) => p.id === builderIdOf(name)), false, name);
+    // As the platform of a kept draft, a Compare side and a kept community build, it's just a platform the site doesn't have.
+    const draft = withTabKept(TAB_DRAFT_KEY, JSON.parse(`{"platform":"${name}","selections":{"${name}":{"barrel":"ar-bbl-ba16"}}}`), loadPersisted);
+    assert.equal(draft?.platform, name);
+    assert.deepEqual(Object.keys(draft?.selections ?? {}), [name]);
+    assert.equal(Object.getPrototypeOf(draft?.selections), Object.prototype, name);
+    assert.equal(openDraft(draft, NOTHING_OPEN, null, false, []).draft.platform, PLATFORMS[0].id, name);
+    assert.deepEqual(withTabKept(TAB_COMPARE_KEY, [{ kind: 'k', name: 'n', platform: name, selection: {} }], loadCompare), [null, null], name);
+    assert.equal(keptOpen({ community: { id: 'abc123def0', name: 'N', platform: name } }).community, null, name);
+  }
+  // The old Glock ids still open the one builder.
+  for (const p of PLATFORMS) for (const m of p.models ?? []) assert.equal(builderIdOf(m.id), p.id);
+  assert.equal(builderIdOf('ar15'), 'ar15');
 });
 
 /* ------------------------------------------------------------------ the drawings download is tried twice */
