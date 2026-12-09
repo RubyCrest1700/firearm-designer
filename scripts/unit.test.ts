@@ -7591,7 +7591,11 @@ test('the Community page remembers each choice as it is made, and its place as a
   assert.ok(src.includes('  }, [filter, sort, attempt]);\n'));
   assert.equal(src.match(/listBuilds\(/g)?.length, 1);
   // and goes back to its place once, when there is one: before the page is painted, so it is never shown at the top first.
-  assert.ok(src.includes('  useLayoutEffect(() => { const y = takeCommunityScroll(); if (y !== null) window.scrollTo(0, y); }, []);\n'));
+  // In a browser that is a layout effect; only where there is no page at all (these tests) is it a plain one, which React asks for.
+  assert.ok(src.includes("const useBeforePaint = typeof document === 'undefined' ? useEffect : useLayoutEffect;\n"));
+  assert.ok(src.includes('  useBeforePaint(() => { const y = takeCommunityScroll(); if (y !== null) window.scrollTo(0, y); }, []);\n'));
+  assert.equal(src.match(/useLayoutEffect/g)?.length, 2, 'the import and the one use');
+  assert.equal(src.match(/useBeforePaint/g)?.length, 2);
   assert.equal(src.match(/takeCommunityScroll\(\)/g)?.length, 1 + 1, 'its own definition and the one use');
   assert.equal(src.match(/window\.scrollTo\(/g)?.length, 1);
   assert.equal(src.match(/setFilter\(/g)?.length, 1);

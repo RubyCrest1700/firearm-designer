@@ -113,7 +113,7 @@ export default function App() {
   // Replacing the whole build, or putting one back, takes a link's build off the screen, so its note is no longer owed.
   const setDraft = (d: Draft) => { setPlatformId(d.platform); setSelections(d.selections); setOpenSavedId(d.openSavedId); setCommunityOpen(d.community); noteOwed.current = false; };
   /** A platform picked on the home page, in the builder's menu or in the owned finder. The one already on screen keeps its open saved or community build. */
-  const showPlatform = (id: string) => { const d = switchPlatform(draft, id); setPlatformId(d.platform); setOpenSavedId(d.openSavedId); setCommunityOpen(d.community); };
+  const showPlatform = (id: string) => { const d = switchPlatform(draft, id); if (d === draft) return; setPlatformId(d.platform); setOpenSavedId(d.openSavedId); setCommunityOpen(d.community); };
   /** The Undo on offer: its toast, the draft its replace left, and what puts the earlier build back (see undoAfter). */
   const offered = useRef<{ toast: Toast; after: Draft; undo: (now: Draft) => Draft } | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);

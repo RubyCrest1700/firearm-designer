@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PLATFORMS } from './data';
 import { bestOffer, partIds, partsLabel, type Selection } from './engine';
 import { type CompareItem } from './Compare';
@@ -13,8 +13,8 @@ function topParts(build: Build) {
 }
 
 const SORT_LABEL: [CommunitySort, string][] = [['top', 'Top Voted'], ['new', 'Newest'], ['bought', 'Most Bought']];
-/** The platform filter's choices: everything, a family, or one platform. */
-const FILTERS: string[] = ['all', 'Rifle', 'Pistol', ...PLATFORMS.map((p) => p.id)];
+/** The platform filter's choices, each with its chip's label: everything, a family, or one platform. */
+export const COMMUNITY_FILTERS: [string, string][] = [['all', 'All'], ['Rifle', 'Rifles'], ['Pistol', 'Pistols'], ...PLATFORMS.map((p) => [p.id, p.name] as [string, string])];
 
 /** Where the visitor was on this page: the filter and sort chosen, the lists as loaded, and how far down the page was when a build was opened from it. */
 export interface CommunityPlace { filter: string; sort: CommunitySort; builds: CommunityBuild[] | null; featured: CommunityBuild[]; scroll: number | null }
@@ -27,10 +27,16 @@ export interface CommunityPlace { filter: string; sort: CommunitySort; builds: C
 const place: CommunityPlace = { filter: 'all', sort: 'top', builds: null, featured: [], scroll: null };
 /** What the page next opens with (a copy). */
 export const communityPlace = (): CommunityPlace => ({ ...place });
-/** Remembers a change to any of it. A filter or sort that isn't one of the page's own, or a place that isn't a distance down a page, is ignored. */
+/**
+ * Remembers a change to any of it. A filter or sort that isn't one of the page's own, or a place that isn't a distance
+ * down a page, is ignored. The list remembered always belongs to the filter and sort remembered: a change to either
+ * forgets the list (it reads as not loaded) unless the new one's list comes with it.
+ */
 export function rememberCommunity(change: Partial<CommunityPlace>) {
-  if (change.filter !== undefined && FILTERS.includes(change.filter)) place.filter = change.filter;
+  const { filter, sort } = place;
+  if (change.filter !== undefined && COMMUNITY_FILTERS.some(([k]) => k === change.filter)) place.filter = change.filter;
   if (change.sort !== undefined && SORT_LABEL.some(([k]) => k === change.sort)) place.sort = change.sort;
+  if (place.filter !== filter || place.sort !== sort) place.builds = null;
   if (change.builds !== undefined) place.builds = change.builds;
   if (change.featured !== undefined) place.featured = change.featured;
   if (change.scroll === null || (typeof change.scroll === 'number' && Number.isFinite(change.scroll) && change.scroll >= 0)) place.scroll = change.scroll;
@@ -43,6 +49,8 @@ export function takeCommunityScroll(): number | null {
 }
 /** Notes how far down the page is, as the visitor leaves it from a card for the builder or Compare. */
 const noteScroll = () => rememberCommunity({ scroll: window.scrollY });
+/** An effect that runs before the page is painted (a layout effect). Where there is no page to paint (the tests draw this page as text), React warns about one, so it is a plain effect there. */
+const useBeforePaint = typeof document === 'undefined' ? useEffect : useLayoutEffect;
 
 export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCompare, onStart, onToast }: {
   onOpen: (b: CommunityBuild) => void; onOpenStarter: (fb: FeaturedBuild) => void; onCopyLink: (b: CommunityBuild) => void;
@@ -56,6 +64,8 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
   const [error, setError] = useState<string | null>(null);
   /** Bumped by Try Again to load the list again. */
   const [attempt, setAttempt] = useState(0);
+  /** The filter and sort the list on the page was loaded for. While another choice's list is on its way, the list shown isn't that choice's. */
+  const listFor = useRef(`${filter} ${sort}`);
   const [votes, setVotes] = useState(myVotes);
   const [confirmReport, setConfirmReport] = useState<string | null>(null);
   const isPlatform = PLATFORMS.some((p) => p.id === filter);
@@ -69,16 +79,17 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
     setError(null);
     const family = PLATFORMS.filter((p) => p.family === filter).map((p) => p.id).join(',');
     listBuilds(isPlatform ? filter : family || null, sort)
-      .then((list) => { if (live) setBuilds(list.filter((b) => matches(b.platform))); })
+      .then((list) => { if (live) { listFor.current = `${filter} ${sort}`; setBuilds(list.filter((b) => matches(b.platform))); } })
       .catch((e: Error) => { if (live) { setBuilds([]); setError(e.message); } });
     return () => { live = false; };
   }, [filter, sort, attempt]);
   useEffect(() => { featuredBuilds().then(setFeatured).catch(() => setFeatured([])); }, []);
   // The lists are remembered as they load and change. Both are still asked for each time the page opens (above), so a
-  // build shared since is there; the remembered ones show until the answer comes. A list that failed is remembered as not loaded.
-  useEffect(() => { rememberCommunity({ builds: error ? null : builds, featured }); }, [builds, featured, error]);
-  // Back from a build opened here returns to where the page was, once. The lists it had are already drawn, so the page is tall enough.
-  useEffect(() => { const y = takeCommunityScroll(); if (y !== null) window.scrollTo(0, y); }, []);
+  // build shared since is there; the remembered ones show until the answer comes. A list that failed, or one loaded
+  // for another filter or sort than the one now chosen, is remembered as not loaded.
+  useEffect(() => { rememberCommunity({ builds: error || listFor.current !== `${filter} ${sort}` ? null : builds, featured }); }, [builds, featured, error, filter, sort]);
+  // Back from a build opened here returns to where the page was, once, before the page is painted. The lists it had are already drawn, so the page is tall enough.
+  useBeforePaint(() => { const y = takeCommunityScroll(); if (y !== null) window.scrollTo(0, y); }, []);
 
   const replace = (b: CommunityBuild | undefined) => {
     if (!b) return;
@@ -170,7 +181,7 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
           </div>
         </div>
         <div className="filters" role="group" aria-label="Filter by platform">
-          {[['all', 'All'], ['Rifle', 'Rifles'], ['Pistol', 'Pistols'], ...PLATFORMS.map((p) => [p.id, p.name])].map(([k, label]) => (
+          {COMMUNITY_FILTERS.map(([k, label]) => (
             <button key={k} className={'chip' + (filter === k ? ' on' : '')} aria-pressed={filter === k} onClick={() => { rememberCommunity({ filter: k }); setFilter(k); }}>{label}</button>
           ))}
         </div>
