@@ -13,15 +13,46 @@ function topParts(build: Build) {
 }
 
 const SORT_LABEL: [CommunitySort, string][] = [['top', 'Top Voted'], ['new', 'Newest'], ['bought', 'Most Bought']];
+/** The platform filter's choices: everything, a family, or one platform. */
+const FILTERS: string[] = ['all', 'Rifle', 'Pistol', ...PLATFORMS.map((p) => p.id)];
+
+/** Where the visitor was on this page: the filter and sort chosen, the lists as loaded, and how far down the page was when a build was opened from it. */
+export interface CommunityPlace { filter: string; sort: CommunitySort; builds: CommunityBuild[] | null; featured: CommunityBuild[]; scroll: number | null }
+
+/**
+ * Kept while the page stays open, so coming back to this page (Back from a build opened in the builder) shows the same
+ * filter, sort and list at the same place. It lives in the page's memory only, like the picker's sort: a reload or a new
+ * visit starts again (the Privacy Policy lists what the site keeps on the device; this adds nothing to it).
+ */
+const place: CommunityPlace = { filter: 'all', sort: 'top', builds: null, featured: [], scroll: null };
+/** What the page next opens with (a copy). */
+export const communityPlace = (): CommunityPlace => ({ ...place });
+/** Remembers a change to any of it. A filter or sort that isn't one of the page's own, or a place that isn't a distance down a page, is ignored. */
+export function rememberCommunity(change: Partial<CommunityPlace>) {
+  if (change.filter !== undefined && FILTERS.includes(change.filter)) place.filter = change.filter;
+  if (change.sort !== undefined && SORT_LABEL.some(([k]) => k === change.sort)) place.sort = change.sort;
+  if (change.builds !== undefined) place.builds = change.builds;
+  if (change.featured !== undefined) place.featured = change.featured;
+  if (change.scroll === null || (typeof change.scroll === 'number' && Number.isFinite(change.scroll) && change.scroll >= 0)) place.scroll = change.scroll;
+}
+/** How far down the page was when it was left for a build, handed back once: only the next return goes there. */
+export function takeCommunityScroll(): number | null {
+  const y = place.scroll;
+  place.scroll = null;
+  return y;
+}
+/** Notes how far down the page is, as the visitor leaves it from a card for the builder or Compare. */
+const noteScroll = () => rememberCommunity({ scroll: window.scrollY });
 
 export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCompare, onStart, onToast }: {
   onOpen: (b: CommunityBuild) => void; onOpenStarter: (fb: FeaturedBuild) => void; onCopyLink: (b: CommunityBuild) => void;
   onSave: (name: string, platform: string, sel: Selection) => void; onCompare: (item: CompareItem) => void; onStart: () => void; onToast: (t: string) => void;
 }) {
-  const [filter, setFilter] = useState<string>('all');
-  const [sort, setSort] = useState<CommunitySort>('top');
-  const [builds, setBuilds] = useState<CommunityBuild[] | null>(null);
-  const [featured, setFeatured] = useState<CommunityBuild[]>([]);
+  // The page opens on what it remembered (communityPlace): a fresh page on every platform, Top Voted, nothing loaded.
+  const [filter, setFilter] = useState<string>(() => communityPlace().filter);
+  const [sort, setSort] = useState<CommunitySort>(() => communityPlace().sort);
+  const [builds, setBuilds] = useState<CommunityBuild[] | null>(() => communityPlace().builds);
+  const [featured, setFeatured] = useState<CommunityBuild[]>(() => communityPlace().featured);
   const [error, setError] = useState<string | null>(null);
   /** Bumped by Try Again to load the list again. */
   const [attempt, setAttempt] = useState(0);
@@ -43,6 +74,11 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
     return () => { live = false; };
   }, [filter, sort, attempt]);
   useEffect(() => { featuredBuilds().then(setFeatured).catch(() => setFeatured([])); }, []);
+  // The lists are remembered as they load and change. Both are still asked for each time the page opens (above), so a
+  // build shared since is there; the remembered ones show until the answer comes. A list that failed is remembered as not loaded.
+  useEffect(() => { rememberCommunity({ builds: error ? null : builds, featured }); }, [builds, featured, error]);
+  // Back from a build opened here returns to where the page was, once. The lists it had are already drawn, so the page is tall enough.
+  useEffect(() => { const y = takeCommunityScroll(); if (y !== null) window.scrollTo(0, y); }, []);
 
   const replace = (b: CommunityBuild | undefined) => {
     if (!b) return;
@@ -94,10 +130,10 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
             <button className={'btn vote' + (voted ? ' on' : '')} aria-pressed={voted} onClick={() => void toggleVote(b)}>
               ▲ {voted ? 'Voted' : 'Vote'}
             </button>
-            <button className="btn primary" onClick={() => onOpen(b)}>Open in Builder</button>
+            <button className="btn primary" onClick={() => { noteScroll(); onOpen(b); }}>Open in Builder</button>
             <button className="btn ghost" onClick={() => onSave(b.name, b.platform, sel)}>Save</button>
             <button className="btn ghost" onClick={() => onCopyLink(b)}>Copy Link</button>
-            <button className="btn ghost" onClick={() => onCompare({ kind: 'Community', name: b.name, platform: b.platform, selection: sel })}>Compare</button>
+            <button className="btn ghost" onClick={() => { noteScroll(); onCompare({ kind: 'Community', name: b.name, platform: b.platform, selection: sel }); }}>Compare</button>
             <button className="btn ghost" onClick={() => setConfirmReport(b.id)}>Report</button>
           </>
         )}
@@ -129,13 +165,13 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
           <h2 className="section-title">All Shared Builds</h2>
           <div className="segctl" role="group" aria-label="Sort by">
             {SORT_LABEL.map(([k, label]) => (
-              <button key={k} aria-pressed={sort === k} className={sort === k ? 'on' : ''} onClick={() => setSort(k)}>{label}</button>
+              <button key={k} aria-pressed={sort === k} className={sort === k ? 'on' : ''} onClick={() => { rememberCommunity({ sort: k }); setSort(k); }}>{label}</button>
             ))}
           </div>
         </div>
         <div className="filters" role="group" aria-label="Filter by platform">
           {[['all', 'All'], ['Rifle', 'Rifles'], ['Pistol', 'Pistols'], ...PLATFORMS.map((p) => [p.id, p.name])].map(([k, label]) => (
-            <button key={k} className={'chip' + (filter === k ? ' on' : '')} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label}</button>
+            <button key={k} className={'chip' + (filter === k ? ' on' : '')} aria-pressed={filter === k} onClick={() => { rememberCommunity({ filter: k }); setFilter(k); }}>{label}</button>
           ))}
         </div>
         {error ? (
@@ -172,9 +208,9 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
                   <ul className="highlights">{topParts(build).map((p) => <li key={p.id}><span className="brand-dim">{p.brand}</span> {p.name}</li>)}</ul>
                 </>}
                 actions={<>
-                  <button className="btn primary" onClick={() => onOpenStarter(fb)}>Open in Builder</button>
+                  <button className="btn primary" onClick={() => { noteScroll(); onOpenStarter(fb); }}>Open in Builder</button>
                   <button className="btn" onClick={() => onSave(fb.name, fb.platform.id, fb.selection)}>Save</button>
-                  <button className="btn ghost" onClick={() => onCompare({ kind: 'Starter Build', name: fb.name, platform: fb.platform.id, selection: fb.selection })}>Compare</button>
+                  <button className="btn ghost" onClick={() => { noteScroll(); onCompare({ kind: 'Starter Build', name: fb.name, platform: fb.platform.id, selection: fb.selection }); }}>Compare</button>
                 </>}
               />
             );

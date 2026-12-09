@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { PLATFORMS } from './data';
 import { buyUrl, retailerName } from './data/retailers';
-import { bestOffer, encodeMount, estimateNote, estimatedCount, money, noPriceNote, ownedOf, placementOf, presetSelection, baseSelection, priceLabel, singleRetailerCarts, stockedRange, toBuild, totalNotes, unpricedCount, type Owned, type RetailerCart, type Selection } from './engine';
+import { bestOffer, encodeMount, estimateNote, estimatedCount, isEstimate, money, noPriceNote, ownedOf, placementOf, presetSelection, baseSelection, priceLabel, singleRetailerCarts, stockedRange, toBuild, totalNotes, unpricedCount, type Owned, type RetailerCart, type Selection } from './engine';
 import { CONFIRM_PRICE_NOTE, COPY_BY_HAND_LABEL, COPY_PARTS_LABEL, WHERE_TO_BUY_TITLE, buyRows, notListedLine, partsListText } from './partsList';
 import type { Offer } from './types';
 import type { RegionState } from './Blueprint';
@@ -185,6 +185,7 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
           <PartsList platform={platform} build={build} issues={issues} states={states} hover={hover} onHover={setHover} onOpen={setOpenSlot} onRemove={remove}
             mounts={mounts} onMount={setMount} owned={owned} onToggleOwn={toggleOwn} onBuyClick={onBuyClick} />
           <Summary
+            key={platform.id}
             platform={platform} build={build} issues={issues} aware={awarenessFor(platform, build)} states={states} status={status} total={total}
             owned={owned} openSaved={openSaved} onSave={onSave} onShare={onShare} onCopyLink={onCopyLink} onOpen={setOpenSlot} onCompare={onCompare}
             onFindOwned={() => setFinding(true)} onBuyClick={onBuyClick} onCopyParts={onCopyParts} next={next}
@@ -439,7 +440,9 @@ export function Summary({ platform, build, issues, aware, states, status, total,
   const ownedParts = all.filter((p) => owned.owned.has(p.slot));
   const ownedCount = ownedParts.length + owned.other.size;
   const ownedWorth = ownedParts.reduce((sum, p) => sum + (bestOffer(p)?.price ?? 0), 0);
-  const highest = chosen.reduce((sum, p) => sum + stockedRange(p)[1], 0);
+  // The saving the total line shows against each part's highest price, from live prices only: a part with an estimate
+  // among its prices is left out, as the picker's Save Up to leaves it out (owner's rule, 2026-12-08).
+  const below = chosen.filter((p) => !p.offers.some(isEstimate)).reduce((sum, p) => sum + stockedRange(p)[1] - stockedRange(p)[0], 0);
   // A part with no price has no retailer, so it isn't counted as one.
   const retailers = new Set(chosen.map((p) => bestOffer(p)?.retailer).filter(Boolean)).size;
   const noPrice = noPriceNote(unpricedCount(chosen));
@@ -470,7 +473,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
         <p className="total"><span>{dollars}</span><small>.{cents}</small></p>
         <p className="total-sub">
           {chosen.length} part{chosen.length === 1 ? '' : 's'}{ownedCount ? ' to buy' : ''} from {retailers} retailer{retailers === 1 ? '' : 's'}
-          {highest > total && <> · {money(highest - total)} below the highest prices</>}
+          {below > 0 && <> · {money(below)} below the highest prices</>}
           {estimates && <> · <span className="est-note">{estimates}</span></>}
           {noPrice && <> · <span className="no-price">{noPrice}</span></>}
         </p>

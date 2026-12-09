@@ -3,12 +3,12 @@ import { PLATFORMS, PRICES_READ_AT, canonicalPlatform, currentSelection } from '
 import { ownsAny, partIds, baseSelection, selectionTokens, withoutOwned, type Selection } from './engine';
 import { ComparePage, loadCompare, storeCompare, type CompareItem } from './Compare';
 import { droppedBuilds, linkNamesNoParts, loadSavedBuilds, priceChanges, newId, readSharedLink, savedPrices, selectionFromParts, shareUrl, unlistedNote, checkShareLinks, storeSavedBuilds, SAVED_KEY, type SavedBuild } from './store';
-import { draftEntry, keptOpen, openDraft, openedText, replaceDraft, undoAfter, type Draft, type KeptOpen } from './draft';
+import { draftEntry, keptOpen, openDraft, openedText, replaceDraft, switchPlatform, undoAfter, type Draft, type KeptOpen } from './draft';
 import { recordBuyClick, shareBuild, type CommunityBuild } from './community';
 import { ALERTS_KEY, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, checkAlertSignup, loadAlertSignup, loadAlertsUnsent, signUpForAlerts, stopAlerts, storeAlertSignup, syncAlertBuilds, type AlertSignup } from './alerts';
 import type { Part } from './types';
 import { BuilderPage } from './BuilderPage';
-import { CommunityPage } from './CommunityPage';
+import { CommunityPage, rememberCommunity } from './CommunityPage';
 import { PARTS_COPIED, copyText } from './partsList';
 import { HomePage } from './HomePage';
 import { focusHeading, plainClick } from './nav';
@@ -112,6 +112,8 @@ export default function App() {
   const noteOwed = useRef(false);
   // Replacing the whole build, or putting one back, takes a link's build off the screen, so its note is no longer owed.
   const setDraft = (d: Draft) => { setPlatformId(d.platform); setSelections(d.selections); setOpenSavedId(d.openSavedId); setCommunityOpen(d.community); noteOwed.current = false; };
+  /** A platform picked on the home page, in the builder's menu or in the owned finder. The one already on screen keeps its open saved or community build. */
+  const showPlatform = (id: string) => { const d = switchPlatform(draft, id); setPlatformId(d.platform); setOpenSavedId(d.openSavedId); setCommunityOpen(d.community); };
   /** The Undo on offer: its toast, the draft its replace left, and what puts the earlier build back (see undoAfter). */
   const offered = useRef<{ toast: Toast; after: Draft; undo: (now: Draft) => Draft } | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -236,6 +238,8 @@ export default function App() {
   const go = (r: Route) => {
     const url = r === 'home' ? location.pathname : `#${r}`;
     try { if (r === route) history.replaceState(null, '', url); else history.pushState(null, '', url); } catch { /* sandboxed */ }
+    // A link to the Community page starts it at the top. Only Back (the hashchange listener above) returns to the place it was left at.
+    if (r === 'community') rememberCommunity({ scroll: null });
     setRoute(r);
     window.scrollTo(0, 0);
   };
@@ -338,7 +342,7 @@ export default function App() {
       <main className="site-main">
         {route === 'home' && (
           <HomePage
-            onPick={(id, part) => { setPlatformId(id); setOpenSavedId(null); setCommunityOpen(null); setStartPart(part ?? null); go('build'); }}
+            onPick={(id, part) => { showPlatform(id); setStartPart(part ?? null); go('build'); }}
             onStart={() => go('build')}
             onBrowse={() => go('community')}
           />
@@ -347,7 +351,7 @@ export default function App() {
           <BuilderPage
             platformId={platformId}
             startPart={startPart}
-            setPlatformId={(id) => { setPlatformId(id); setOpenSavedId(null); setCommunityOpen(null); }}
+            setPlatformId={showPlatform}
             selection={selOf(platformId)}
             setSelection={(sel) => { setSelections((s) => ({ ...s, [platformId]: sel })); setCommunityOpen(null); }}
             startOver={(sel, said) => replaceBuild(platformId, sel, said, null, null, selOf(platformId))}
