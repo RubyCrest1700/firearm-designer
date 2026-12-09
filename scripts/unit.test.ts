@@ -7398,7 +7398,9 @@ test('the Community page remembers its filter, sort, list and place while the pa
     rememberCommunity({ sort: 'new' });
     rememberCommunity({ builds: list, featured: week });
     assert.deepEqual(communityPlace(), { filter: 'Pistol', sort: 'new', builds: list, featured: week, scroll: null });
-    for (const f of ['all', 'Rifle', 'Pistol', ...PLATFORMS.map((p) => p.id)]) { rememberCommunity({ filter: f }); assert.equal(communityPlace().filter, f); }
+    // Every filter the page offers can be remembered. The page's one list of them: all, each family, each platform.
+    assert.deepEqual(CommunityView.COMMUNITY_FILTERS, [['all', 'All'], ['Rifle', 'Rifles'], ['Pistol', 'Pistols'], ...PLATFORMS.map((p) => [p.id, p.name])]);
+    for (const [f] of CommunityView.COMMUNITY_FILTERS) { rememberCommunity({ filter: f }); assert.equal(communityPlace().filter, f); }
     // What it hands out is a copy: changing that doesn't change what's remembered.
     communityPlace().sort = 'bought';
     assert.equal(communityPlace().sort, 'new');
@@ -7432,6 +7434,68 @@ test('the Community page remembers its filter, sort, list and place while the pa
   // It lives in the page's memory only. The Privacy Policy lists what the site keeps on the device, and this isn't on it.
   const src = readFileSync('src/CommunityPage.tsx', 'utf8');
   assert.doesNotMatch(src, /sessionStorage|localStorage|document\.cookie|history\.|indexedDB|caches\./);
+});
+
+test('the list the Community page remembers always belongs to the filter and sort it remembers', (t) => {
+  const { communityPlace, rememberCommunity } = CommunityView;
+  t.after(forgetPlace);
+  const rifles = [sharedBuild('aaaaaaaaaa', 'ar15', 'Kept AR')];
+  const week = [sharedBuild('cccccccccc', 'ar15', 'Kept Featured')];
+  const start = () => rememberCommunity({ filter: 'Rifle', sort: 'top', builds: rifles, featured: week, scroll: 640 });
+  // Another filter: the rifles are not its list, so until its own list arrives nothing is remembered as loaded.
+  start();
+  rememberCommunity({ filter: 'Pistol' });
+  assert.deepEqual(communityPlace(), { filter: 'Pistol', sort: 'top', builds: null, featured: week, scroll: 640 });
+  // Another sort: the same.
+  start();
+  rememberCommunity({ sort: 'new' });
+  assert.deepEqual(communityPlace(), { filter: 'Rifle', sort: 'new', builds: null, featured: week, scroll: 640 });
+  // The same filter and sort again: the list is still theirs.
+  start();
+  rememberCommunity({ filter: 'Rifle' });
+  rememberCommunity({ sort: 'top' });
+  rememberCommunity({ filter: 'Rifle', sort: 'top' });
+  assert.equal(communityPlace().builds, rifles);
+  // A filter or sort it doesn't know changes nothing, so the list stays.
+  rememberCommunity({ filter: 'no-such-platform' });
+  rememberCommunity({ sort: 'cheapest' as 'top' });
+  assert.equal(communityPlace().builds, rifles);
+  // A list handed over with its filter and sort is that filter's list.
+  const pistols = [sharedBuild('bbbbbbbbbb', 'glock9', 'Kept Glock')];
+  rememberCommunity({ filter: 'Pistol', sort: 'bought', builds: pistols });
+  assert.deepEqual(communityPlace(), { filter: 'Pistol', sort: 'bought', builds: pistols, featured: week, scroll: 640 });
+
+  // On the page: pressing another filter chip or sort button forgets the list at once, and the page drawn from that
+  // memory (leaving while the new list is still loading, then Back) says Loading under the new choice, not the old list.
+  const buttons = (tree: ReactElement[], label: string) => tree.filter((e) => e.type === 'button' && e.props.children === label);
+  for (const [label, want] of [['Pistols', { filter: 'Pistol', sort: 'top' }], ['Newest', { filter: 'Rifle', sort: 'new' }]] as const) {
+    start();
+    assert.ok(communityHtml().includes('Kept AR'));
+    treeAfter(CommunityView.CommunityPage, communityProps, [(tree) => { assert.equal(buttons(tree, label).length, 1); buttons(tree, label)[0].props.onClick(); }]);
+    assert.deepEqual(communityPlace(), { ...want, builds: null, featured: week, scroll: 640 }, label);
+    const back = communityHtml();
+    assert.ok(!back.includes('Kept AR'), label);
+    assert.ok(back.includes('<p class="dim">Loading shared builds…</p>'), label);
+    assert.ok(pressedLabels(back, label === 'Pistols' ? 'Filter by platform' : 'Sort by').includes(label), label);
+  }
+  // Pressing the choice already on leaves the list.
+  start();
+  treeAfter(CommunityView.CommunityPage, communityProps, [(tree) => buttons(tree, 'Rifles')[0].props.onClick(), (tree) => buttons(tree, 'Top Voted')[0].props.onClick()]);
+  assert.equal(communityPlace().builds, rifles);
+
+  // What can't be run without a page, as written. The page knows which filter and sort the list it shows was loaded
+  // for, and remembers that list only while they are the ones chosen: a vote or a report while another list is on its
+  // way can't put the old list back into memory.
+  const src = readFileSync('src/CommunityPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes('  const listFor = useRef(`${filter} ${sort}`);\n'));
+  assert.ok(src.includes('      .then((list) => { if (live) { listFor.current = `${filter} ${sort}`; setBuilds(list.filter((b) => matches(b.platform))); } })\n'));
+  assert.ok(src.includes('  useEffect(() => { rememberCommunity({ builds: error || listFor.current !== `${filter} ${sort}` ? null : builds, featured }); }, [builds, featured, error, filter, sort]);\n'));
+  assert.equal(src.match(/listFor\.current/g)?.length, 2);
+  // The chips and the check of a remembered filter read the one list.
+  assert.ok(src.includes('          {COMMUNITY_FILTERS.map(([k, label]) => (\n'));
+  assert.ok(src.includes('  if (change.filter !== undefined && COMMUNITY_FILTERS.some(([k]) => k === change.filter)'));
+  assert.equal(src.match(/'Rifles'/g)?.length, 1);
+  assert.equal(src.match(/\[p\.id, p\.name\]/g)?.length, 1);
 });
 
 test('the Community page opens on what it remembered: the filter, the sort and the builds already loaded', () => {
@@ -7522,12 +7586,14 @@ test('the Community page remembers each choice as it is made, and its place as a
   assert.ok(src.includes('  const [builds, setBuilds] = useState<CommunityBuild[] | null>(() => communityPlace().builds);\n'));
   assert.ok(src.includes('  const [featured, setFeatured] = useState<CommunityBuild[]>(() => communityPlace().featured);\n'));
   // keeps the lists remembered as they load and change (a list that failed is remembered as not loaded),
-  assert.ok(src.includes('  useEffect(() => { rememberCommunity({ builds: error ? null : builds, featured }); }, [builds, featured, error]);\n'));
+  assert.ok(src.includes('  useEffect(() => { rememberCommunity({ builds: error || listFor.current !== `${filter} ${sort}` ? null : builds, featured }); }, [builds, featured, error, filter, sort]);\n'));
   // still asks the service for the list every time it opens, so a build shared since is there,
   assert.ok(src.includes('  }, [filter, sort, attempt]);\n'));
   assert.equal(src.match(/listBuilds\(/g)?.length, 1);
-  // and goes back to its place once, when there is one.
-  assert.ok(src.includes('  useEffect(() => { const y = takeCommunityScroll(); if (y !== null) window.scrollTo(0, y); }, []);\n'));
+  // and goes back to its place once, when there is one: before the page is painted, so it is never shown at the top first.
+  assert.ok(src.includes('  useLayoutEffect(() => { const y = takeCommunityScroll(); if (y !== null) window.scrollTo(0, y); }, []);\n'));
+  assert.equal(src.match(/takeCommunityScroll\(\)/g)?.length, 1 + 1, 'its own definition and the one use');
+  assert.equal(src.match(/window\.scrollTo\(/g)?.length, 1);
   assert.equal(src.match(/setFilter\(/g)?.length, 1);
   assert.equal(src.match(/setSort\(/g)?.length, 1);
   // Back comes to the page by the app's hashchange listener, which keeps the place. The app's own links to the page
@@ -7558,7 +7624,8 @@ test('picking the platform already on screen changes nothing: the open saved bui
   // The app: the home page's tiles and price drops, the builder's Change Platform menu and the owned finder's
   // "switch to that build" all go through it, and nothing else drops the open builds on a platform pick.
   const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
-  assert.ok(app.includes('  const showPlatform = (id: string) => { const d = switchPlatform(draft, id); setPlatformId(d.platform); setOpenSavedId(d.openSavedId); setCommunityOpen(d.community); };\n'));
+  // The platform already on screen: the same draft comes back and the app sets nothing at all.
+  assert.ok(app.includes('  const showPlatform = (id: string) => { const d = switchPlatform(draft, id); if (d === draft) return; setPlatformId(d.platform); setOpenSavedId(d.openSavedId); setCommunityOpen(d.community); };\n'));
   assert.ok(app.includes("onPick={(id, part) => { showPlatform(id); setStartPart(part ?? null); go('build'); }}"));
   assert.ok(app.includes('            setPlatformId={showPlatform}\n'));
   assert.equal(app.match(/switchPlatform\(/g)?.length, 1);
