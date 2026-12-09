@@ -6972,8 +6972,18 @@ const ownText = (p: Platform, x: Part, w: string) => searchText(p, x).toLowerCas
  * models the names and short names of the models that list it. The tests' own copy, like searchText above.
  */
 const whereNames = (p: Platform, x: Part) => (p.models ? p.models.filter((m) => !m.parts || m.parts(x)).flatMap((m) => [m.name, m.short]) : [p.name]);
-/** True when the typed word is a whole word of one of those names, or a whole name with its dashes and spaces left out (ar15, glock19). */
-const inWhere = (p: Platform, x: Part, w: string) => whereNames(p, x).some((n) => typedWords(n).includes(w) || (squeezed(w).length >= 3 && squeezed(n) === squeezed(w)));
+/** A bare number or a single letter: in a name it counts only beside another word of that name (the 15 of AR-15 beside "ar"). */
+const loneWord = (w: string) => w.length === 1 || /^[\d.]+$/.test(w);
+/**
+ * True when the typed word at `i` is a whole word of one of those names, or a whole name with its dashes and spaces
+ * left out (ar15, glock19). A bare number or single letter counts only next to another word of the same name.
+ */
+const inWhere = (p: Platform, x: Part, typed: string[], i: number) => whereNames(p, x).some((n) => {
+  const w = typed[i];
+  if (!loneWord(w) && squeezed(w).length >= 3 && squeezed(n) === squeezed(w)) return true;
+  if (!typedWords(n).includes(w)) return false;
+  return !loneWord(w) || [typed[i - 1], typed[i + 1]].some((near) => near !== undefined && !loneWord(near) && typedWords(n).includes(near));
+});
 /** True when the word stands on its own in the part's text: "trigger" in "Trigger group", not in "Triggers". */
 const wholeWord = (p: Platform, x: Part, w: string) => typedWords(searchText(p, x)).includes(w);
 /**
@@ -7133,7 +7143,7 @@ test('search retries a plural word in the singular, after the parts that have th
 test('search reads the platform and model names, after the parts that have the words themselves', (t) => {
   const p320 = platform('p320');
   const mp2 = platform('mp2');
-  const found = (p: Platform, x: Part, q: string) => typedWords(q).every((w) => ownText(p, x, w) || inWhere(p, x, w));
+  const found = (p: Platform, x: Part, q: string) => typedWords(q).every((w, i, typed) => ownText(p, x, w) || inWhere(p, x, typed, i));
   const cases: [string, Platform][] = [['glock 19 barrel', glock], ['glock 17 barrel', glock], ['g19 barrel', glock], ['glock19 barrel', glock], ['glock 26 slide', glock], ['g34 slide', glock],
     ['glock 19x barrel', glock], ['ar-15 trigger', ar15], ['ar15 trigger', ar15], ['ar 15 trigger', ar15], ['AR-15 Trigger', ar15], ['ar-10 barrel', ar10], ['ar-9 barrel', ar9], ['ar9 barrel', ar9],
     ['p320 barrel', p320], ['sig p320 barrel', p320], ['hellcat trigger', hellcat], ['springfield hellcat trigger', hellcat], ['m&p 2.0 barrel', mp2], ['glock 43x barrel', platform('glock43x')],
@@ -7197,8 +7207,10 @@ test('search knows "red dot" and "dot" as optics and "bcm" as Bravo Company, and
     }
     // "red" alone is only the word.
     for (const id of hereIds('red', p)) assert.ok(ownText(p, part(p, id), 'red'), `red on ${p.id}: ${id}`);
-    const bravo = p.parts.filter((x) => x.brand === 'Bravo Company').map((x) => x.id);
-    for (const q of ['bcm', 'BCM', ' bcm ']) assert.deepEqual(hereIds(q, p), bravo, `${q} on ${p.id}`);
+    // The parts whose own text says "bcm" first (none today), then the Bravo Company parts in catalog order.
+    const says = asBefore('bcm', p);
+    const bravo = p.parts.filter((x) => x.brand === 'Bravo Company' && !says.includes(x.id)).map((x) => x.id);
+    for (const q of ['bcm', 'BCM', ' bcm ']) assert.deepEqual(hereIds(q, p), [...says, ...bravo], `${q} on ${p.id}`);
   }
   assert.ok(hereIds('bcm').length >= 8);
   assert.deepEqual(hereIds('bcm stock'), ['ar-stock-bcm']);
@@ -7225,6 +7237,89 @@ test('search knows "red dot" and "dot" as optics and "bcm" as Bravo Company, and
   // Nothing else is a short name: these find what their own letters find.
   for (const q of ['psa', 'lw', 'ba', 'sw', 'kac', 'mag', 'can', 'scope', 'rds', 'suppressor', 'silencer', 'sear', '80%'])
     for (const p of PLATFORMS) assert.deepEqual(hereIds(q, p), asBefore(q, p), `${q} on ${p.id}`);
+});
+
+test('search reads a name\'s number or letter only beside the name, keeps a quoted query\'s first finds first, and never widens "brace"', (t) => {
+  const mp2 = platform('mp2');
+  const sorted = (ids: string[]) => ids.slice().sort();
+  // A bare number or letter that is only in a platform or model name finds nothing by itself: these find what they always found.
+  for (const q of ['15 handguard', '10 barrel', '15', '9', '10', '19', '17', '26', 's', 'w', 'm', 'p', '2.0', '48', '21', '320', '19 barrel', '15 trigger', 'barrel 9', 'slide 17 gen5'])
+    for (const p of PLATFORMS) assert.deepEqual(hereIds(q, p), asBefore(q, p), `${q} on ${p.id}`);
+  assert.deepEqual(hereIds('15 handguard'), ['ar-hg-mi', 'ar-hg-aero15']);
+  assert.deepEqual(hereIds('10 barrel', ar10), ['a10-bbl-ba20']);
+  // Beside its name word the number counts, on either side.
+  assert.ok(hereIds('handguard').length > 2);
+  for (const q of ['ar 15 handguard', 'ar-15 handguard', 'ar15 handguard', 'handguard ar 15', '15 ar handguard']) assert.deepEqual(sorted(hereIds(q)), sorted(hereIds('handguard')), q);
+  assert.deepEqual(sorted(hereIds('glock 19 barrel', glock)), sorted(hereIds('g19 barrel', glock)));
+  const plain = findPart(t, ar15, 'beside', 'Flat Widget');
+  const run = (q: string) => hereIds(q).filter((id) => id.startsWith('syn-find-'));
+  for (const q of ['15 zzqx widget', 'zzqx 15 widget', 'zzqx widget 15', 'ar zzqx 15 widget', '15 zzqx ar widget']) assert.deepEqual(run(q), [], q);
+  for (const q of ['zzqx widget ar 15', '15 ar zzqx widget', 'zzqx ar-15 widget', 'ars 15 zzqx widget']) assert.deepEqual(run(q), [plain.id], q);
+  // A name run together is the whole name, never a start of it or more than it.
+  assert.deepEqual(run('ar15 zzqx widget'), [plain.id]);
+  for (const q of ['ar1 zzqx widget', 'ar150 zzqx widget', 'xar15 zzqx widget', 'ar155 zzqx widget']) assert.deepEqual(run(q), [], q);
+  for (const q of ['glock1 barrel', 'glock 1 barrel', 'g1 barrel', 'gloc barrel', 'glock190 barrel', 'glo barrel']) assert.deepEqual(hereIds(q, glock), asBefore(q, glock), q);
+  // A plural of the name is the name.
+  for (const [q, p] of [['glocks', glock], ['hellcats', hellcat], ['Glocks', platform('glock43x')]] as const) {
+    assert.deepEqual(hereIds(q, p).slice(0, asBefore(q, p).length), asBefore(q, p), `${q} on ${p.id}`);
+    assert.deepEqual(sorted(hereIds(q, p)), sorted(p.parts.map((x) => x.id)), `${q} on ${p.id}`);
+  }
+  assert.deepEqual(hereIds('hellcats', hellcat).slice(0, 3), ['hc-sight-nf', 'hc-sight-trooper', 'hc-sight-ag'], 'what main found comes first');
+  assert.deepEqual(sorted(hereIds('glocks barrel', glock)), sorted(hereIds('glock barrel', glock)));
+  assert.ok(hereIds('glocks barrel', glock).length >= glock.parts.filter((x) => x.slot === 'barrel').length);
+  assert.deepEqual(sorted(hereIds('hellcats barrel', hellcat)), sorted(hereIds('hellcat barrel', hellcat)));
+
+  // A fully quoted query that ends in a number: what it found before (the number as a length) stays first, in the same order.
+  const fifteen = hereIds('"15"');
+  assert.deepEqual(fifteen.slice(0, 2), ['ar-hg-mi', 'ar-hg-aero15']);
+  assert.deepEqual(hereIds('15"'), ['ar-hg-mi', 'ar-hg-aero15']);
+  assert.ok(fifteen.length > 2);
+  assert.deepEqual(sorted(fifteen), sorted(hereIds('15')));
+  assert.deepEqual(fifteen.slice(2), hereIds('15').filter((id) => !fifteen.slice(0, 2).includes(id)), 'then what the number finds, in its own order');
+  const four = hereIds('"barrel 4"', mp2);
+  assert.deepEqual(four.slice(0, 3), ['mp-bbl-faxc', 'mp-bbl-apexc', 'mp-c4']);
+  assert.deepEqual(sorted(four), sorted([...new Set([...hereIds('barrel 4"', mp2), ...hereIds('barrel 4', mp2)])]));
+  for (const q of ['“15”', ' "15" ', '" 15 "']) assert.deepEqual(hereIds(q), fifteen, q);
+  assert.deepEqual(hereIds('"glock 19"', glock), hereIds('glock 19', glock));
+  assert.ok(hereIds('"glock 19"', glock).length >= 20);
+  // Made-up parts listed in the order that would be wrong: the fraction first.
+  const nut = findPart(t, ar15, 'order-nut', '1-7/16" Nut');
+  const rod = findPart(t, ar15, 'order-rod', '16" Rod');
+  assert.deepEqual(run('zzqx 16'), [nut.id, rod.id]);
+  assert.deepEqual(run('zzqx 16"'), [rod.id]);
+  for (const q of ['"zzqx 16"', '“zzqx 16”']) assert.deepEqual(run(q), [rod.id, nut.id], q);
+  // Another platform's parts are offered once, and not when the same product is listed here.
+  for (const [q, p] of [['"15"', ar15], ['"barrel 4"', mp2], ['"glock 19"', ar15], ['"16"', glock]] as const) {
+    const r = findParts(q, p);
+    const keys = r.elsewhere.map((f) => `${f.platform.id}:${f.part.id}`);
+    assert.equal(new Set(keys).size, keys.length, q);
+    assert.equal(new Set(foundIds(r.here)).size, r.here.length, q);
+    const shown = new Set(r.here.map((f) => `${f.part.brand} ${f.part.name}`));
+    for (const f of r.elsewhere) assert.ok(!shown.has(`${f.part.brand} ${f.part.name}`), `${q}: ${f.part.id}`);
+    assert.ok(r.elsewhere.every((f) => f.platform.id !== p.id), q);
+  }
+
+  // "brace" and "braces" get no wider read at all (a regulated term; the owner's decision): exactly what they found before.
+  for (const q of ['brace', 'braces', 'Braces', 'ar-9 brace', 'ar 9 brace', 'ar9 braces', 'ar-15 brace', 'pistol brace', 'pistol braces', 'glock braces', 'bcm brace', 'red dot brace', 'stocks brace', 'sb tactical braces', '"brace"', '"ar-9 braces"', "'braces'"])
+    for (const p of PLATFORMS) {
+      const r = findParts(q, p);
+      assert.deepEqual(foundIds(r.here), asBefore(q, p), `${q} on ${p.id}`);
+      const before = new Set(asBefore(q, p).map((id) => { const x = part(p, id); return `${x.brand} ${x.name}`; }));
+      const offered = PLATFORMS.filter((o) => o.id !== p.id).flatMap((o) => asBefore(q, o).filter((id) => { const x = part(o, id); return !before.has(`${x.brand} ${x.name}`); }).map((id) => `${o.id}:${id}`));
+      assert.deepEqual(r.elsewhere.map((f) => `${f.platform.id}:${f.part.id}`), offered, `${q} on ${p.id}, other platforms`);
+    }
+  assert.deepEqual(hereIds('braces', ar9), ['a9-brace-sba3', 'a9-brace-sba4']);
+  assert.deepEqual(findParts('ar-9 brace', ar9), { here: [], elsewhere: [] });
+  assert.deepEqual(findParts('"brace 4"', ar9), findParts('brace 4"', ar9));
+  // The same words without it are still widened.
+  assert.ok(hereIds('ar-9 stocks', ar9).length > 0);
+  assert.deepEqual(asBefore('ar-9 stocks', ar9), []);
+
+  // A part whose own text says "bcm" comes first; the Bravo Company parts follow.
+  const own = findPart(t, ar15, 'bcm-own', 'Abcm Rail');
+  const bravo = ar15.parts.filter((x) => x.brand === 'Bravo Company').map((x) => x.id);
+  assert.deepEqual(hereIds('bcm'), [own.id, ...bravo]);
+  assert.deepEqual(hereIds('zzqx bcm'), [own.id]);
 });
 
 test('a pasted store link whose page sells several parts finds the one its parameters name', (t) => {
