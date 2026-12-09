@@ -91,9 +91,10 @@ function fixture(t) {
 /**
  * One night of the real script. Checks what must hold on every night, then returns its output for the test's own checks.
  * `reads` are the pages the night must fetch, each once. `unfetched` are stub entries that must not be fetched as pages
- * (a robots.txt answer, or a page behind a refused redirect).
+ * (a robots.txt answer, or a page behind a refused redirect). `soldOut` and `dropped` name pairs ("part@STORE") of the
+ * starting prices that must come out marked out of stock at the same price, or be gone; every other pair must stay as it was.
  */
-function night(dir, { now, reads, updated, held, kept = 0, failed = 0, rejected = 0, blocked = 0, offsite = 0, moved = 0, unfetched = {}, unwritable }) {
+function night(dir, { now, reads, updated, held, kept = 0, failed = 0, rejected = 0, blocked = 0, offsite = 0, moved = 0, unfetched = {}, unwritable, soldOut = [], dropped = [] }) {
   const start = json(dir, 'prices.json');
   const log = join(dir, 'requests.log');
   const summaryFile = join(dir, 'summary.md');
@@ -137,8 +138,12 @@ function night(dir, { now, reads, updated, held, kept = 0, failed = 0, rejected 
 
   const after = json(dir, 'prices.json');
   for (const [part, stores] of Object.entries(start.offers))
-    for (const [store, { price, inStock }] of Object.entries(stores))
-      assert.deepEqual({ price: after.offers[part]?.[store]?.price, inStock: after.offers[part]?.[store]?.inStock }, { price, inStock }, `${part} @ ${store}`);
+    for (const [store, { price, inStock }] of Object.entries(stores)) {
+      const pair = `${part}@${store}`;
+      const want = dropped.includes(pair) ? { price: undefined, inStock: undefined } : { price, inStock: soldOut.includes(pair) ? false : inStock };
+      assert.deepEqual({ price: after.offers[part]?.[store]?.price, inStock: after.offers[part]?.[store]?.inStock }, want, `${part} @ ${store}`);
+    }
+  for (const pair of [...soldOut, ...dropped]) assert.ok(start.offers[pair.split('@')[0]]?.[pair.split('@')[1]], `${pair} is a starting price`);
 
   return { out, summary: readFileSync(summaryFile, 'utf8') };
 }
@@ -605,4 +610,134 @@ test('the step summary lists moved reads by part, then store, whatever order the
     '',
   ].join('\n'));
   sameFiles(dir, control.dir);
+});
+
+// Bud's Gun Shop's sold-out stand-in (2026-12-09): Bud's lists a sold-out item at $6,543.21 and says OutOfStock beside
+// it. With a previous row under 7 days old, that row is kept at its price and date, marked out of stock. Anything else
+// (no previous row, no out-of-stock signal, another store, an old row) is ignored as a misread, exactly as before. The
+// store id is what counts, so the made-up Bud's links sit on Shop B's host and no other host is added to the night.
+
+const BUDS_ONLY = `${SHOP_B}/p/buds-only`;
+const TWO_A = `${SHOP_A}/p/two`;
+const TWO_BUDS = `${SHOP_B}/p/two-buds`;
+/** The stub writes these as JSON-LD offers: price "6543.21", availability OutOfStock (or InStock). */
+const STAND_IN = { price: 6543.21, inStock: false };
+const STAND_IN_LISTED = { price: 6543.21, inStock: true };
+const MISREAD = 'ignored, looks like a misread: $6543.21 is a store\'s stand-in for a sold-out item';
+
+/** The usual fixture plus BUDS, part-buds (Bud's only) and part-buds-two (Shop A and Bud's), with the given rows. */
+function budsFixture(t, { rows = {}, history = {}, holds = [] } = {}) {
+  const dir = fixture(t);
+  writeFileSync(join(dir, 'src', 'data', 'retailers.ts'), RETAILERS_TS.replace('};\n', `  BUDS: { id: 'BUDS', name: "Bud's Gun Shop", search: '${SHOP_B}/search?q=' },\n};\n`));
+  const sources = json(dir, 'sources.json');
+  Object.assign(sources.parts, { 'part-buds': { BUDS: BUDS_ONLY }, 'part-buds-two': { SHA: TWO_A, BUDS: TWO_BUDS } });
+  put(dir, 'sources.json', sources);
+  put(dir, 'prices.json', { updatedAt: LAST_NIGHT, offers: { ...FIXTURE['prices.json'].offers, ...rows } });
+  put(dir, 'price-history.json', { parts: { ...FIXTURE['price-history.json'].parts, ...history } });
+  put(dir, 'price-holds.json', { holds });
+  return dir;
+}
+const linesFor = (out, part) => out.split('\n').filter((l) => l.startsWith(`${part} @ BUDS: `));
+
+test('a Bud\'s stand-in that says out of stock keeps the last real price, out of stock, at its old date; holds untouched', (t) => {
+  // A hold can't normally sit beside a live row. It is here to show this path neither releases nor rewrites one.
+  const oddHold = { part: 'part-buds', store: 'BUDS', price: 95, baseline: 90, baselineType: 'history', firstHeld: '2026-11-01' };
+  const dir = budsFixture(t, {
+    rows: { 'part-buds': { BUDS: offer(BUDS_ONLY, 90, LAST_NIGHT) }, 'part-buds-two': { SHA: offer(TWO_A, 120, LAST_NIGHT), BUDS: offer(TWO_BUDS, 100, LAST_NIGHT) } },
+    history: { 'part-buds': [['2026-11-02', 90]], 'part-buds-two': [['2026-11-02', 100]] },
+    holds: [oddHold],
+  });
+  const reads = { ...READS, [BUDS_ONLY]: STAND_IN, [TWO_A]: { price: 120, inStock: true }, [TWO_BUDS]: STAND_IN };
+  const { out, summary } = night(dir, { now: NIGHT_1, reads, updated: 6, held: 0, kept: 2, soldOut: ['part-buds@BUDS', 'part-buds-two@BUDS'] });
+
+  assert.deepEqual(linesFor(out, 'part-buds'), ['part-buds @ BUDS: sold out (stand-in price), kept $90 from 2026-11-02 as out of stock']);
+  assert.deepEqual(linesFor(out, 'part-buds-two'), ['part-buds-two @ BUDS: sold out (stand-in price), kept $100 from 2026-11-02 as out of stock']);
+  assert.ok(!out.includes('misread'), out);
+  assert.equal(out.split('\n').filter((l) => l.includes('sold out')).length, 2, out);
+  noCommands(out);
+
+  const prices = json(dir, 'prices.json');
+  assert.equal(prices.updatedAt, NIGHT_1);
+  assert.deepEqual(prices.offers['part-buds'], { BUDS: offer(BUDS_ONLY, 90, LAST_NIGHT, false) });
+  assert.deepEqual(prices.offers['part-buds-two'], { SHA: offer(TWO_A, 120, NIGHT_1), BUDS: offer(TWO_BUDS, 100, LAST_NIGHT, false) });
+
+  // No made-up point: Bud's alone keeps its last real price, and with Shop A in stock the lowest in-stock price is
+  // Shop A's real read tonight, as the site will show it.
+  const history = json(dir, 'price-history.json').parts;
+  assert.deepEqual(history['part-buds'], [['2026-11-02', 90]]);
+  assert.deepEqual(history['part-buds-two'], [['2026-11-02', 100], [DAY_1, 120]]);
+
+  assert.deepEqual(json(dir, 'price-holds.json'), { holds: [oddHold] });
+  assert.ok(summary.includes('| part-buds | BUDS | $95 | $90 | history | 2026-11-01 |'), summary);
+});
+
+test('a night whose only good reads are Bud\'s stand-ins moves no read date: not the prices\' nor the retailer list\'s', async (t) => {
+  const { advanceChecks } = await import('./retailer-list.mjs');
+  const dir = budsFixture(t, {
+    rows: { 'part-buds': { BUDS: offer(BUDS_ONLY, 90, LAST_NIGHT) }, 'part-buds-two': { SHA: offer(TWO_A, 120, LAST_NIGHT), BUDS: offer(TWO_BUDS, 100, LAST_NIGHT) } },
+    history: { 'part-buds': [['2026-11-02', 90]] },
+  });
+  const reads = { [STEADY_A]: null, [STEADY_B]: null, [NEW_B]: null, [UP_A]: null, [DOWN_B]: null, [TWO_A]: null, [BUDS_ONLY]: STAND_IN, [TWO_BUDS]: STAND_IN };
+  night(dir, { now: NIGHT_1, reads, updated: 0, held: 0, kept: 5, failed: 6, soldOut: ['part-buds@BUDS', 'part-buds-two@BUDS'] });
+  const prices = json(dir, 'prices.json');
+  assert.equal(prices.updatedAt, LAST_NIGHT);
+  for (const row of Object.values(prices.offers).flatMap((byStore) => Object.values(byStore))) assert.equal(row.checkedAt, LAST_NIGHT);
+  assert.deepEqual(advanceChecks({ BUDS: '2026-11-02', SHA: '2026-11-02', SHB: '2026-11-02' }, prices), { BUDS: '2026-11-02', SHA: '2026-11-02', SHB: '2026-11-02' });
+  assert.deepEqual(json(dir, 'price-history.json').parts['part-buds'], [['2026-11-02', 90]]);
+  assert.deepEqual(json(dir, 'price-holds.json'), { holds: [] });
+});
+
+test('a Bud\'s stand-in with no previous row is ignored as a misread, as before: no price, no hold, no history', (t) => {
+  const dir = budsFixture(t, { history: { 'part-buds-two': [['2026-11-02', 100]] } });
+  const reads = { ...READS, [BUDS_ONLY]: STAND_IN, [TWO_A]: { price: 120, inStock: true }, [TWO_BUDS]: STAND_IN };
+  const { out, summary } = night(dir, { now: NIGHT_1, reads, updated: 6, held: 0, failed: 2, rejected: 2 });
+  assert.deepEqual(linesFor(out, 'part-buds'), [`part-buds @ BUDS: ${MISREAD}`]);
+  assert.deepEqual(linesFor(out, 'part-buds-two'), [`part-buds-two @ BUDS: ${MISREAD}`]);
+  const prices = json(dir, 'prices.json');
+  assert.equal(prices.offers['part-buds'], undefined);
+  assert.deepEqual(prices.offers['part-buds-two'], { SHA: offer(TWO_A, 120, NIGHT_1) });
+  assert.equal(json(dir, 'price-history.json').parts['part-buds'], undefined);
+  assert.deepEqual(json(dir, 'price-holds.json'), { holds: [] });
+  assert.equal(summary, '');
+});
+
+test('a stand-in listed in stock, or out of stock at another store, is still a misread; a real Bud\'s price reads as usual', (t) => {
+  const dir = budsFixture(t, {
+    rows: { 'part-buds': { BUDS: offer(BUDS_ONLY, 90, LAST_NIGHT) } },
+    history: { 'part-buds': [['2026-11-02', 90]], 'part-buds-two': [['2026-11-02', 100]] },
+  });
+  const reads = { ...READS, [STEADY_B]: STAND_IN, [BUDS_ONLY]: STAND_IN_LISTED, [TWO_A]: { price: 120, inStock: true }, [TWO_BUDS]: { price: 95, inStock: false } };
+  const { out } = night(dir, { now: NIGHT_1, reads, updated: 6, held: 0, kept: 2, failed: 2, rejected: 2 });
+  assert.deepEqual(linesFor(out, 'part-buds'), [`part-buds @ BUDS: ${MISREAD}`]);
+  assert.deepEqual(out.split('\n').filter((l) => l.startsWith('part-steady @ SHB: ')), [`part-steady @ SHB: ${MISREAD}`]);
+  assert.deepEqual(linesFor(out, 'part-buds-two'), ['part-buds-two @ BUDS: $95 (out of stock; jsonld: "https://schema.org/OutOfStock")']);
+  assert.ok(!out.includes('sold out (stand-in price)'), out);
+  const prices = json(dir, 'prices.json');
+  // Kept exactly as it was, in stock, by the usual 7-day keep.
+  assert.deepEqual(prices.offers['part-buds'], { BUDS: offer(BUDS_ONLY, 90, LAST_NIGHT) });
+  assert.deepEqual(prices.offers['part-steady'], { SHA: offer(STEADY_A, 100, NIGHT_1), SHB: offer(STEADY_B, 150, LAST_NIGHT, false) });
+  assert.deepEqual(prices.offers['part-buds-two'], { SHA: offer(TWO_A, 120, NIGHT_1), BUDS: offer(TWO_BUDS, 95, NIGHT_1, false) });
+});
+
+test('a kept sold-out row still drops 7 days after its last real price, on the night the usual keep would drop it', (t) => {
+  const sevenDays = '2026-10-27T08:17:00.000Z'; // exactly 7 days before NIGHT_1: dropped that night
+  const justInside = '2026-10-27T08:18:00.000Z'; // a minute short of 7 days on NIGHT_1, 8 days on NIGHT_2
+  const dir = budsFixture(t, {
+    rows: { 'part-buds': { BUDS: offer(BUDS_ONLY, 90, sevenDays) }, 'part-buds-two': { SHA: offer(TWO_A, 120, LAST_NIGHT), BUDS: offer(TWO_BUDS, 100, justInside) } },
+    history: { 'part-buds': [['2026-10-27', 90]], 'part-buds-two': [['2026-10-27', 100]] },
+  });
+  const reads = { ...READS, [BUDS_ONLY]: STAND_IN, [TWO_A]: { price: 120, inStock: true }, [TWO_BUDS]: STAND_IN };
+
+  const first = night(dir, { now: NIGHT_1, reads, updated: 6, held: 0, kept: 1, failed: 1, rejected: 1, soldOut: ['part-buds-two@BUDS'], dropped: ['part-buds@BUDS'] });
+  assert.deepEqual(linesFor(first.out, 'part-buds'), [`part-buds @ BUDS: ${MISREAD}`]);
+  assert.deepEqual(linesFor(first.out, 'part-buds-two'), ['part-buds-two @ BUDS: sold out (stand-in price), kept $100 from 2026-10-27 as out of stock']);
+  assert.equal(json(dir, 'prices.json').offers['part-buds'], undefined);
+  assert.deepEqual(json(dir, 'prices.json').offers['part-buds-two'].BUDS, offer(TWO_BUDS, 100, justInside, false));
+  // A part left with no price adds no point.
+  assert.deepEqual(json(dir, 'price-history.json').parts['part-buds'], [['2026-10-27', 90]]);
+
+  const second = night(dir, { now: NIGHT_2, reads, updated: 6, held: 0, failed: 2, rejected: 2, dropped: ['part-buds-two@BUDS'] });
+  assert.deepEqual(linesFor(second.out, 'part-buds-two'), [`part-buds-two @ BUDS: ${MISREAD}`]);
+  assert.deepEqual(json(dir, 'prices.json').offers['part-buds-two'], { SHA: offer(TWO_A, 120, NIGHT_2) });
+  assert.deepEqual(json(dir, 'price-holds.json'), { holds: [] });
 });
