@@ -4,7 +4,8 @@ import type { Part, Platform } from './types';
 
 /**
  * Finding a part the builder already owns. They can type what's on the box (brand, model, a part number or a
- * spec like "RMR cut"), or paste the product link from any store we track, which finds the exact part.
+ * spec like "RMR cut"), or paste the product link from any store we track, which finds the exact part. Typed words
+ * are matched as typed first; plurals, a few short names and the platform's own name widen the search after that.
  */
 
 export interface Found { part: Part; platform: Platform; byLink: boolean }
@@ -63,6 +64,16 @@ function byLink(pasted: Link): Found[] {
   return new Set(onPage.map((x) => productKey(x.found.part))).size <= 1 ? onPage.map((x) => x.found) : [];
 }
 
+/**
+ * A fully quoted query without its quotes: "glock 19" is glock 19, so its closing quote is not read as an inch mark.
+ * Only when no quote of that kind is inside: in "16" barrel" the first mark is a real one, and the query is read as
+ * typed, which already ignores a quote that follows no number. Null when the query is not quoted.
+ */
+function unquoted(s: string): string | null {
+  const m = /^(?:["“”]([^"“”]*)["“”]|['‘’]([^'‘’]*)['‘’])$/.exec(s.trim());
+  return m ? (m[1] ?? m[2]).trim() : null;
+}
+
 /** The mark a length in inches is kept under while matching, in the query and in the part's text alike. */
 const INCH = '″';
 /*
@@ -110,24 +121,100 @@ function haystack(platform: Platform, part: Part): string {
   return inches([part.brand, part.name, slot, part.mpn ?? '', ...part.specs].join(' '), MARK);
 }
 
-/** Every query word appears in the part's brand, name, slot, part number or specs. Brand and name hits rank first. */
-function score(platform: Platform, part: Part, q: string[]): number {
+/** A part's own text, read once for a search: all of it, the same without dashes and spaces, and its brand and name alone. */
+interface Text { hay: string; compact: string; named: string }
+
+function textOf(platform: Platform, part: Part): Text {
   const hay = haystack(platform, part);
-  const compact = hay.replace(/[^a-z0-9]/g, '');
-  const named = `${part.brand} ${part.name}`.toLowerCase();
+  return { hay, compact: hay.replace(/[^a-z0-9]/g, ''), named: `${part.brand} ${part.name}`.toLowerCase() };
+}
+
+/** How well a part's own text carries one typed word, as typed: 0 when it doesn't. Brand and name hits count double. */
+function wordFit(t: Text, w: string): number {
+  if (isLength(w)) {
+    const inName = lengthFit(inches(t.named, MARK), w);
+    const fit = inName || lengthFit(t.hay, w);
+    if (!fit) return 0;
+    // The exact figure comes before a longer one it starts (9.2" before 9.25"), without moving anything else.
+    return (inName ? 2 : 1) - (fit === 1 ? 0.01 : 0);
+  }
+  if (t.hay.includes(w)) return t.named.includes(w) ? 2 : 1;
+  // Part numbers are typed with or without dashes and spaces.
+  const bare = w.replace(/[^a-z0-9]/g, '');
+  return bare.length >= 3 && t.compact.includes(bare) ? 1 : 0;
+}
+
+/** Every query word appears, as typed, in the part's brand, name, slot, part number or specs. Brand and name hits rank first. */
+function score(t: Text, q: string[]): number {
   let total = 0;
   for (const w of q) {
-    const bare = w.replace(/[^a-z0-9]/g, '');
-    if (isLength(w)) {
-      const inName = lengthFit(inches(named, MARK), w);
-      const fit = inName || lengthFit(hay, w);
-      if (!fit) return 0;
-      // The exact figure comes before a longer one it starts (9.2" before 9.25"), without moving anything else.
-      total += (inName ? 2 : 1) - (fit === 1 ? 0.01 : 0);
-    } else if (hay.includes(w)) total += named.includes(w) ? 2 : 1;
-    // Part numbers are typed with or without dashes and spaces.
-    else if (bare.length >= 3 && compact.includes(bare)) total += 1;
-    else return 0;
+    const fit = wordFit(t, w);
+    if (!fit) return 0;
+    total += fit;
+  }
+  return total;
+}
+
+/**
+ * The singular forms a typed plural may stand for: triggers is trigger, boxes is box, batteries is battery. Only a
+ * word of letters, four or more, that ends in one s (not glass), so a part number or a model like 19s is left alone.
+ */
+function singulars(w: string): string[] {
+  if (!/^[a-z]{3,}s$/.test(w) || w.endsWith('ss')) return [];
+  const out = [w.slice(0, -1)];
+  if (/(?:s|x|z|ch|sh)es$/.test(w)) out.push(w.slice(0, -2));
+  if (w.endsWith('ies')) out.push(`${w.slice(0, -3)}y`);
+  return out;
+}
+
+/**
+ * Short names builders type for something the catalog calls by another name. Kept short on purpose: add one only when
+ * it is plainly the same thing and names something already in the catalog. Nothing here for a regulated term: "brace"
+ * finds only the parts whose own text says it (the owner's decision).
+ */
+const ALIASES: { typed: string[]; fits: (part: Part) => boolean }[] = [
+  { typed: ['red', 'dot'], fits: (part) => part.slot === 'optic' },
+  { typed: ['dot'], fits: (part) => part.slot === 'optic' },
+  { typed: ['bcm'], fits: (part) => part.brand === 'Bravo Company' },
+];
+
+/**
+ * The names a part is also found under: its platform's, or on a platform with models (the Glock 17, 19 and 26 share
+ * one builder) the names and short names of the models that list it, so "glock 19 barrel" is not every barrel there.
+ */
+function namesOf(platform: Platform, part: Part): string[] {
+  const names = platform.models ? platform.models.filter((m) => !m.parts || m.parts(part)).flatMap((m) => [m.name, m.short]) : [platform.name];
+  return names.map((n) => n.toLowerCase());
+}
+
+/**
+ * The wider read, for a part that does not carry every word as typed. A word it lacks may be a short name (red dot,
+ * bcm), a plural of a whole word in its text (triggers for "Trigger group"; never "len" for "length"), or a whole word
+ * of its platform or model name (glock 19, ar-15, or ar15 run together). A length is never widened. These parts are
+ * listed after the ones that carry every word as typed, so nothing that was found before moves down.
+ */
+function wideScore(platform: Platform, part: Part, t: Text, q: string[]): number {
+  let own: string[] | undefined;
+  let names: string[] | undefined;
+  let total = 0;
+  for (let i = 0; i < q.length; ) {
+    const typed = wordFit(t, q[i]);
+    if (typed) { total += typed; i += 1; continue; }
+    if (isLength(q[i])) return 0;
+    const alias = ALIASES.find((a) => a.typed.every((word, k) => q[i + k] === word || (q[i + k] !== undefined && singulars(q[i + k]).includes(word))) && a.fits(part));
+    if (alias) { total += 1; i += alias.typed.length; continue; }
+    const w = q[i];
+    const one = singulars(w);
+    own ??= words(t.hay);
+    if (one.some((s) => own!.includes(s))) total += one.some((s) => words(t.named).includes(s)) ? 2 : 1;
+    else {
+      names ??= namesOf(platform, part);
+      const bare = w.replace(/[^a-z0-9]/g, '');
+      const nameWords = names.flatMap(words);
+      if ([w, ...one].some((s) => nameWords.includes(s)) || (bare.length >= 3 && names.some((n) => n.replace(/[^a-z0-9]/g, '') === bare))) total += 1;
+      else return 0;
+    }
+    i += 1;
   }
   return total;
 }
@@ -144,22 +231,34 @@ export function findParts(query: string, platform: Platform): { here: Found[]; e
     }
   }
   const typed = text.slice(0, QUERY_MAX);
+  // A fully quoted query is read without its quotes first, and as typed only when that finds nothing.
   // "19 in black" reads as a 19" length first. When nothing has that length, "in" is taken as the plain word it may be,
   // and last the text is read as typed, for a part whose own name or number says "16 inch" or "16IN".
-  let last = '';
-  for (const form of [SPACED, ATTACHED, MARK]) {
-    const q = words(inches(typed, form));
-    if (q.join(' ') === last) continue;
-    last = q.join(' ');
-    const found = byWords(q, platform);
-    if (found.here.length || found.elsewhere.length) return found;
-  }
+  const inner = unquoted(typed);
+  const reads: string[][] = [];
+  for (const s of inner === null ? [typed] : [inner, typed])
+    for (const form of [SPACED, ATTACHED, MARK]) {
+      const q = words(inches(s, form));
+      if (!reads.some((r) => r.join(' ') === q.join(' '))) reads.push(q);
+    }
+  // Every read is tried with the words as typed before any is tried with the wider read (plurals, short names, platform
+  // names). A read that finds parts as typed lists them first, as it always has, and the wider read's parts after them.
+  for (const wide of [false, true])
+    for (const q of reads) {
+      const found = byWords(q, platform, wide);
+      if (found.here.length || found.elsewhere.length) return wide ? found : byWords(q, platform, true);
+    }
   return { here: [], elsewhere: [] };
 }
 
-function byWords(q: string[], platform: Platform): { here: Found[]; elsewhere: Found[] } {
+function byWords(q: string[], platform: Platform, wide: boolean): { here: Found[]; elsewhere: Found[] } {
   if (!q.length) return { here: [], elsewhere: [] };
-  const rank = (p: Platform) => p.parts.map((part) => ({ part, platform: p, byLink: false, s: score(p, part, q) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s);
+  const rank = (p: Platform) => {
+    const read = p.parts.map((part) => { const t = textOf(p, part); return { part, platform: p, byLink: false, t, s: score(t, q) }; });
+    const best = (list: typeof read) => list.filter((x) => x.s > 0).sort((a, b) => b.s - a.s).map(({ t: _, ...found }) => found);
+    const typed = best(read);
+    return wide ? [...typed, ...best(read.filter((x) => x.s === 0).map((x) => ({ ...x, s: wideScore(p, x.part, x.t, q) })))] : typed;
+  };
   const here = rank(platform);
   // Glock frames, slides and many accessories are listed under each model, so only count other platforms' parts we don't already show.
   const shown = new Set(here.map((h) => `${h.part.brand} ${h.part.name}`));

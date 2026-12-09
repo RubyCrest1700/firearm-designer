@@ -7154,8 +7154,7 @@ test('search reads the platform and model names, after the parts that have the w
   for (const x of listed) assert.ok(hereIds('glock 19 barrel', glock).includes(x.id), x.id);
   assert.ok(barrels.some((x) => !hereIds('glock 19 barrel', glock).includes(x.id)), 'a barrel only another model lists is left out');
   assert.ok(hereIds('glock 19 barrel', glock).length > asBefore('glock 19 barrel', glock).length);
-  assert.deepEqual(asBefore('hellcat trigger', hellcat).length, 1);
-  assert.ok(hereIds('hellcat trigger', hellcat).length > 1);
+  assert.deepEqual(asBefore('ar-15 trigger', ar15), []);
   // Every AR-15 trigger, and nothing a plain "trigger" search would not find.
   assert.deepEqual(hereIds('ar-15 trigger').slice().sort(), hereIds('trigger').slice().sort());
   assert.ok(hereIds('trigger').length >= 5);
