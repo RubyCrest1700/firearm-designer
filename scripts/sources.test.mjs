@@ -357,3 +357,43 @@ test('the three Faxon AR-9 barrels\' dead Bud\'s links are gone from data/source
   }
   for (const [id, byRetailer] of Object.entries(sources.parts)) assert.ok(Object.keys(byRetailer).length > 0, id);
 });
+
+/**
+ * Links taken out on 2026-12-09 (owner decision) after a check of the store pages: the four Aerospace Arms pages now
+ * redirect to a category page and the store's product sitemap has no replacement; the Aero Precision buffer kit page is
+ * configurable, with no price markup (never read in 48 nights); the GlockStore S15 page is a 16-way colour picker with
+ * no single price (never read).
+ */
+const DROPPED_DEC_9 = [
+  ['a9-lower-aero', 'AA', 'https://aerospacearms.com/aero-precision-epc-9-lower-receiver-anodized-black-free-shipping/'],
+  ['a9-upper-aero', 'AA', 'https://aerospacearms.com/aero-precision-epc-9-enhanced-upper-receiver-w-lrbho-anodized-black-free-shipping/'],
+  ['a10-mz-a2', 'AA', 'https://aerospacearms.com/aero-precision-ar-308-a2-birdcage-flash-hider-5-8x24-tpi/'],
+  ['a9-ch-aero', 'AA', 'https://aerospacearms.com/aero-precision-ar15-m4-5-56-charging-handle/'],
+  ['ar-buf-aero', 'AERO', 'https://www.aeroprecisionusa.com/ar15-carbine-buffer-kit-w-heavy-buffer'],
+  ['gs-mag-s15', 'GS', 'https://www.glockstore.com/Shield-Arms-S15-Gen3-Magazines-for-G43X-48'],
+];
+
+test('the six links dropped on 2026-12-09 are gone from data/sources.json, under any part, and each part keeps its other links', () => {
+  const links = Object.values(sources.parts).flatMap((byRetailer) => Object.values(byRetailer));
+  for (const [id, store, url] of DROPPED_DEC_9) {
+    assert.equal(sources.parts[id]?.[store], undefined, `${id} ${store}`);
+    assert.ok(!links.includes(url), url);
+    assert.ok(Object.keys(sources.parts[id] ?? {}).length > 0, id);
+  }
+});
+
+/** The Bud's ROMEO5X page a9-opt-romeo5x already tracks, added to ar-opt-romeo5x on 2026-12-09 (same name and specs). */
+const ROMEO5X_BUDS = 'https://www.budsgunshop.com/products/optics-red-dots/sig-sauer-romeo5x-gen-ii-1x20-2-moa-red-dot-rose-192855';
+
+test('both ROMEO5X parts track the one Bud\'s page, and they stay two parts on the same-name list rather than one product', () => {
+  assert.equal(sources.parts['ar-opt-romeo5x']?.BUDS, ROMEO5X_BUDS);
+  assert.equal(sources.parts['a9-opt-romeo5x']?.BUDS, ROMEO5X_BUDS);
+  const list = JSON.parse(read('data/same-name-parts.json'));
+  const entry = list.entries.find((e) => e.ids.includes('ar-opt-romeo5x'));
+  assert.deepEqual(entry?.ids, ['ar-opt-romeo5x', 'a9-opt-romeo5x']);
+  assert.ok(!/only shared link is at a paused store/.test(entry.reason), entry.reason);
+  for (const file of ['src/data/ar15.ts', 'src/data/ar9.ts']) {
+    const line = read(file).split(/\r?\n/).find((l) => l.includes("id: 'ar-opt-romeo5x'") || l.includes("id: 'a9-opt-romeo5x'"));
+    assert.ok(line && !line.includes('sameAs'), file);
+  }
+});
