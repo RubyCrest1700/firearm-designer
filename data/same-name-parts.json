@@ -19,7 +19,7 @@
     { "ids": ["ar-mz-sf3p30", "a10-mz-sf3p"], "status": "unchecked", "reason": "the two share one page at AT3 Tactical (paused) and link to different pages at AR15Discounts" },
     { "ids": ["ar-opt-holosun", "a9-opt-holosun"], "status": "unchecked", "reason": "no shared product link" },
     { "ids": ["ar-opt-aimpoint", "a9-opt-aimpoint"], "status": "unchecked", "reason": "no shared product link" },
-    { "ids": ["ar-opt-romeo5x", "a9-opt-romeo5x"], "status": "unchecked", "reason": "only shared link is at a paused store; page generation not checked" },
+    { "ids": ["ar-opt-romeo5x", "a9-opt-romeo5x"], "status": "unchecked", "reason": "same name and specs; both track one Bud's page (ROMEO5X Gen II, checked 2026-12-09) and one page at a paused store; kept as two parts, not grouped" },
     { "ids": ["ar-opt-exps3", "a9-opt-exps3"], "status": "different", "reason": "ar-opt-exps3 links EXPS3-0 pages; a9-opt-exps3 links EXPS3-2 and EXPS3-1 pages" },
     { "ids": ["a9-mag-gl9", "g-mag-pmag21"], "status": "unchecked", "reason": "no shared product link" },
     { "ids": ["g-sight-oem", "gl-sight-oem"], "status": "unchecked", "reason": "identical hand-checked list price entries (same page, price and date); fit across frame sizes not checked" },

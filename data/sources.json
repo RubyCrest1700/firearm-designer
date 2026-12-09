@@ -99,7 +99,6 @@
       "PSA": "https://palmettostatearmory.com/psa-5-56-nitride-mpi-full-auto-bolt-carrier-group-516446953.html"
     },
     "ar-buf-aero": {
-      "AERO": "https://www.aeroprecisionusa.com/ar15-carbine-buffer-kit-w-heavy-buffer",
       "RTB": "https://www.righttobear.com/Aero-Precision-AR15-Carbine-Buffer-Kit-w-H-Buffer-p/aprh100959c.htm",
       "ARD": "https://ar15discounts.com/products/aero-precision-ar-15-m4-carbine-buffer-kit-no-stock-h-buffer/"
     },
@@ -293,7 +292,6 @@
     },
     "gs-mag-s15": {
       "BRN": "https://www.brownells.com/gun-parts/magazines/handgun-magazines-parts/s15-9mm-luger-magazine-for-glock-43x48-gen3/",
-      "GS": "https://www.glockstore.com/Shield-Arms-S15-Gen3-Magazines-for-G43X-48",
       "KYG": "https://www.kygunco.com/product/shield-arms-s15me5insg3blk-s15-mag-gen-3-15rd-for-glock-43x48-black-nitride",
       "PA": "https://www.primaryarms.com/shield-arms-s15-gen3-magazine-for-glock-43x-48-15-rounds-black-nitride"
     },
@@ -490,6 +488,7 @@
     },
     "ar-opt-romeo5x": {
       "SIG": "https://www.sigsauer.com/romeo5x-1x20-mm.html",
+      "BUDS": "https://www.budsgunshop.com/products/optics-red-dots/sig-sauer-romeo5x-gen-ii-1x20-2-moa-red-dot-rose-192855",
       "ARD": "https://ar15discounts.com/products/sig-sauer-romeo5x-gen-ii-compact-red-dot-sight-1x20mm-2-moa-red-dot-1-moa-adj-aaa-m1913-black/"
     },
     "a10-opt-slx16": {
@@ -890,8 +889,7 @@
       "CTD": "https://www.cheaperthandirt.com/pelican-v730-vault-tactical-rifle-case-44x16x6.3-high-impact-polymer-black/fc-019428160388.html"
     },
     "a9-lower-aero": {
-      "SPW": "https://www.sportsmans.com/shooting-gear-gun-supplies/gun-parts-accessories/gun-parts-magazines/rifle-parts/receivers-lowers/aero-precision-epc-9-black-anodized-stripped-lower-rifle-receiver/p/1775172",
-      "AA": "https://aerospacearms.com/aero-precision-epc-9-lower-receiver-anodized-black-free-shipping/"
+      "SPW": "https://www.sportsmans.com/shooting-gear-gun-supplies/gun-parts-accessories/gun-parts-magazines/rifle-parts/receivers-lowers/aero-precision-epc-9-black-anodized-stripped-lower-rifle-receiver/p/1775172"
     },
     "a9-lower-spikes": {
       "KYG": "https://www.kygunco.com/product/spikes-tactical-stls910-forged-colt-9mm-spider-stripped-lower-receiver",
@@ -950,8 +948,7 @@
       "WING": "https://www.wingtactical.com/firearm-parts/ar-15-parts/grips-foregrips/pistol-grips/magpul-moe-k2-ar-15-grip/"
     },
     "a9-upper-aero": {
-      "KYG": "https://www.kygunco.com/product/aero-precision-apar620301ac-epc-9-9-40-enhanced-upper-receiver-lrbho",
-      "AA": "https://aerospacearms.com/aero-precision-epc-9-enhanced-upper-receiver-w-lrbho-anodized-black-free-shipping/"
+      "KYG": "https://www.kygunco.com/product/aero-precision-apar620301ac-epc-9-9-40-enhanced-upper-receiver-lrbho"
     },
     "a9-upper-m4e1": {
       "WING": "https://www.wingtactical.com/firearm-parts/ar-15-parts/ar-15-upper-receiver-parts/upper-receivers/aero-precision-m4e1-threaded-ar15-upper-receiver/",
@@ -1538,8 +1535,7 @@
     "a10-mz-a2": {
       "BUDS": "https://www.budsgunshop.com/products/uncategorized/noveske-a2-flash-hider-ar10-5-8x24-714037954",
       "KYG": "https://www.kygunco.com/product/one-horse-.30-cal-a2-flash-hider-and-crush-washer-5-8x24",
-      "RA": "https://www.rainierarms.com/milspec-gi-a2-flash-hider-5-8x24/",
-      "AA": "https://aerospacearms.com/aero-precision-ar-308-a2-birdcage-flash-hider-5-8x24-tpi/"
+      "RA": "https://www.rainierarms.com/milspec-gi-a2-flash-hider-5-8x24/"
     },
     "a10-opt-venom": {
       "GRITR": "https://gritrsports.com/vortex-venom-5-25x56-ffp-ebr-7c-riflescope-ven-52501",
@@ -1559,7 +1555,6 @@
       "ARD": "https://ar15discounts.com/products/jp-enterprises-9mm-bolt-carrier-group/"
     },
     "a9-ch-aero": {
-      "AA": "https://aerospacearms.com/aero-precision-ar15-m4-5-56-charging-handle/",
       "BRD": "https://blackrifledepot.com/aero-precision-ar15-m4-5-56-charging-handle/",
       "GRITR": "https://gritrsports.com/aero-precision-ar15-m4-556-charging-handle-aprh100000c",
       "CF": "https://www.classicfirearms.com/aero-precision-ar15-m4-5-56-charging-handle-aprh100000c/",

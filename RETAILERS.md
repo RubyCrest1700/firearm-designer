@@ -7,8 +7,8 @@ In the Status column, "active" only means the retailer is neither paused nor lin
 | Retailer | Domain | Status | Since | Reason | Links | Last price check |
 |---|---|---|---|---|---|---|
 | Abide Armory | abidearmory.com | active | - | - | 1 | 2026-12-08 |
-| Aero Precision | aeroprecisionusa.com | active | - | - | 23 | 2026-12-08 |
-| Aerospace Arms | aerospacearms.com | active | - | - | 13 | 2026-12-08 |
+| Aero Precision | aeroprecisionusa.com | active | - | - | 22 | 2026-12-08 |
+| Aerospace Arms | aerospacearms.com | active | - | - | 9 | 2026-12-08 |
 | AmeriGlo | ameriglo.com | active | - | - | 0 | none recorded |
 | AR15Discounts | ar15discounts.com | paused | 2026-10-24 | paused pending review of the retailer's terms on automated price collection | 68 | 2026-10-23 |
 | AT3 Tactical | at3tactical.com | paused | 2026-10-26 | robots.txt refuses the price bot | 39 | 2026-10-26 |
@@ -16,7 +16,7 @@ In the Status column, "active" only means the retailer is neither paused nor lin
 | Black Rifle Depot | blackrifledepot.com | links only | 2026-11-28 | its product pages answer the price bot with a 403 | 34 | 2026-11-22 |
 | Bravo Company | bravocompanyusa.com | active | - | - | 4 | 2026-12-08 |
 | Brownells | brownells.com | links only | 2026-10-31 | its product pages answer the price bot with a 403 | 48 | none recorded |
-| Bud's Gun Shop | budsgunshop.com | active | - | - | 61 | 2026-12-08 |
+| Bud's Gun Shop | budsgunshop.com | active | - | - | 62 | 2026-12-08 |
 | Cheaper Than Dirt | cheaperthandirt.com | links only | 2026-10-31 | its robots.txt answers the price bot with a 403 | 48 | 2026-10-16 |
 | Classic Firearms | classicfirearms.com | active | - | - | 8 | 2026-12-08 |
 | CMC Triggers | cmctriggers.com | active | - | - | 1 | 2026-12-08 |
@@ -26,7 +26,7 @@ In the Status column, "active" only means the retailer is neither paused nor lin
 | EuroOptic | eurooptic.com | active | - | - | 0 | none recorded |
 | Faxon Firearms | faxonfirearms.com | active | - | - | 8 | 2026-12-08 |
 | Forged Armory | forged-armory.odoo.com | active | - | - | 5 | 2026-12-08 |
-| GlockStore | glockstore.com | active | - | - | 12 | 2026-12-08 |
+| GlockStore | glockstore.com | active | - | - | 11 | 2026-12-08 |
 | Grey Ghost Precision | greyghostprecision.com | active | - | - | 2 | 2026-12-08 |
 | Gritr Sports | gritrsports.com | links only | 2026-11-06 | its product pages often answer the price bot with a 403 | 45 | 2026-11-05 |
 | Impact Guns | impactguns.com | active | - | - | 18 | 2026-12-08 |
