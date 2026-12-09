@@ -18,7 +18,8 @@ export const PLATFORMS: Platform[] = [ar15, ar10, ar9, glock9, glockSlim, glockL
  * Shared links, saved builds and community builds made before the merge still carry the old ids.
  */
 export const PLATFORM_ALIASES: Record<string, string> = Object.fromEntries(PLATFORMS.flatMap((p) => (p.models ?? []).map((m) => [m.id, p.id])));
-export const canonicalPlatform = (id: string) => PLATFORM_ALIASES[id] ?? id;
+/** Only the table's own entries count: a name every object has (`constructor`, `__proto__`) is not an old platform id. */
+export const canonicalPlatform = (id: string) => (Object.prototype.hasOwnProperty.call(PLATFORM_ALIASES, id) ? PLATFORM_ALIASES[id] : id);
 
 /**
  * Part ids the catalog dropped, and the part that stands in for each. Share links, community builds, saved builds and

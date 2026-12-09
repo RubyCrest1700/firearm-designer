@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { PLATFORMS, PRICES_READ_AT, canonicalPlatform, currentSelection } from './data';
+import { PLATFORMS, PRICES_READ_AT } from './data';
 import { ownsAny, partIds, baseSelection, selectionTokens, withoutOwned, type Selection } from './engine';
 import { ComparePage, loadCompare, storeCompare, type CompareItem } from './Compare';
 import { droppedBuilds, linkNamesNoParts, loadSavedBuilds, priceChanges, newId, readSharedLink, savedPrices, selectionFromParts, shareUrl, unlistedNote, checkShareLinks, storeSavedBuilds, SAVED_KEY, type SavedBuild } from './store';
-import { draftEntry, keptOpen, openDraft, openedText, replaceDraft, undoAfter, type Draft, type KeptOpen } from './draft';
+import { TAB_DRAFT_KEY, draftEntry, keptDraft, keptOpen, openDraft, openedText, replaceDraft, undoAfter, type Draft, type KeptOpen } from './draft';
 import { recordBuyClick, shareBuild, type CommunityBuild } from './community';
 import { ALERTS_KEY, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, checkAlertSignup, loadAlertSignup, loadAlertsUnsent, signUpForAlerts, stopAlerts, storeAlertSignup, syncAlertBuilds, type AlertSignup } from './alerts';
 import type { Part } from './types';
@@ -15,7 +15,7 @@ import { focusHeading, plainClick } from './nav';
 import { AlertsPanel, SavedPage } from './SavedPage';
 import { DRAWER_OPEN, ToastView, noteDue, priceStatus, toastAfterChange, toastHideMs, useLinkToastFocus, type Toast } from './ui';
 
-const STORE_KEY = 'firearm-designer:v2';
+const STORE_KEY = TAB_DRAFT_KEY;
 /** The home page's title, the same as the <title> in index.html. */
 const HOME_TITLE = 'Drop-In Builds: Plan Your Firearm Build Part by Part';
 type Route = 'home' | 'build' | 'community' | 'saved' | 'compare';
@@ -30,12 +30,8 @@ export function loadPersisted(): Persisted | null {
   try {
     localStorage.removeItem(STORE_KEY); // older versions kept the draft forever
     const raw = sessionStorage.getItem(STORE_KEY);
-    const p = raw ? (JSON.parse(raw) as Persisted) : null;
-    if (!p) return null;
-    // Drafts from before the Glock 17, 19 and 26 became one builder keep their old platform ids.
-    const selections: Record<string, Selection> = {};
-    for (const [k, v] of Object.entries(p.selections ?? {})) selections[canonicalPlatform(k)] ??= currentSelection(v);
-    return { platform: canonicalPlatform(p.platform), selections };
+    // What was kept is checked as it's read (keptDraft): a damaged build is dropped, so it can't fail the page on every reload.
+    return raw ? keptDraft(JSON.parse(raw)) : null;
   } catch {
     return null;
   }
