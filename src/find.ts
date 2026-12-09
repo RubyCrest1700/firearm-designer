@@ -169,8 +169,8 @@ function singulars(w: string): string[] {
 
 /**
  * Short names builders type for something the catalog calls by another name. Kept short on purpose: add one only when
- * it is plainly the same thing and names something already in the catalog. Nothing here for a regulated term: "brace"
- * finds only the parts whose own text says it (the owner's decision).
+ * it is plainly the same thing and names something already in the catalog. Nothing here for "brace" (the owner's
+ * decision): it finds the parts whose own text or slot name says it (the AR-9 slot is "Stock or brace"), as before.
  */
 const ALIASES: { typed: string[]; fits: (part: Part) => boolean }[] = [
   { typed: ['red', 'dot'], fits: (part) => part.slot === 'optic' },
@@ -208,8 +208,9 @@ function inName(names: string[], q: string[], i: number): boolean {
 
 /**
  * Words that get no wider read at all: a query with one of them finds exactly the parts that carry every word as
- * typed. "brace" is a regulated term, and the owner decided the search must not offer anything as a brace that does
- * not say so itself. Just that word and its plural; ask the owner before adding to it or taking from it.
+ * typed, in their own text or slot name (the AR-9 slot is "Stock or brace"), as it always did. This is the owner's
+ * decision: the search must not offer anything as a brace beyond that. Just the word and its plural, with any
+ * punctuation against them; ask the owner before adding to the list or taking from it.
  */
 const NEVER_WIDER = ['brace', 'braces'];
 
@@ -280,7 +281,8 @@ function search(s: string, platform: Platform): { found: { here: Found[]; elsewh
     const q = words(inches(s, form));
     if (!reads.some((r) => r.join(' ') === q.join(' '))) reads.push(q);
   }
-  const wider = !reads.some((q) => q.some((w) => NEVER_WIDER.includes(w)));
+  // The words keep a dot (5.56, .308), so the check reads letters and digits only: "brace." and ".braces" count too.
+  const wider = !reads.some((q) => q.some((w) => NEVER_WIDER.includes(w.replace(/[^a-z0-9]/g, ''))));
   // Every read is tried with the words as typed before any is tried with the wider read (plurals, short names, platform
   // names). A read that finds parts as typed lists them first, as it always has, and the wider read's parts after them.
   for (const q of reads) {

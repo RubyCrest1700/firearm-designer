@@ -7225,7 +7225,7 @@ test('search knows "red dot" and "dot" as optics and "bcm" as Bravo Company, and
     for (const id of hereIds(q, glock)) assert.ok(ownText(glock, part(glock, id), 'holosun'), `${q}: ${id}`);
   }
   for (const x of p320.parts.filter((y) => y.slot === 'optic')) assert.ok(hereIds('p320 red dot', p320).includes(x.id), x.id);
-  // No short name for "brace" (the owner's decision): the word finds only parts whose own text has it, as before.
+  // No short name for "brace" (the owner's decision): the word finds only parts whose own text or slot name has it (the AR-9 slot is "Stock or brace"), as before.
   for (const p of PLATFORMS) {
     assert.deepEqual(hereIds('brace', p), asBefore('brace', p), p.id);
     for (const q of ['braces', 'pistol brace', 'arm brace', 'stabilizing brace'])
@@ -7301,7 +7301,7 @@ test('search reads a name\'s number or letter only beside the name, keeps a quot
     assert.ok(r.elsewhere.every((f) => f.platform.id !== p.id), q);
   }
 
-  // "brace" and "braces" get no wider read at all (a regulated term; the owner's decision): exactly what they found before.
+  // "brace" and "braces" get no wider read at all (the owner's decision): exactly what they found before.
   for (const q of ['brace', 'braces', 'Braces', 'ar-9 brace', 'ar 9 brace', 'ar9 braces', 'ar-15 brace', 'pistol brace', 'pistol braces', 'glock braces', 'bcm brace', 'red dot brace', 'stocks brace', 'sb tactical braces', '"brace"', '"ar-9 braces"', "'braces'"])
     for (const p of PLATFORMS) {
       const r = findParts(q, p);
