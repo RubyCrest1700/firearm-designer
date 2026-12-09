@@ -141,3 +141,115 @@ test('the Worker deploys only from main, even on a manual run', () => {
   assert.equal(jobIf(workerJobs), "github.ref == 'refs/heads/main'");
   assert.ok(workerJobs.indexOf('    if: ') < workerJobs.indexOf('    steps:\n'), 'on the job, ahead of its steps');
 });
+
+/** The Worker workflow with its comment lines dropped, so only what runs is checked. */
+const workerCode = workerWorkflow.replace(/^\s*#.*\n/gm, '');
+/** The Worker job's steps, each from its `- ` to the next step or the end of the file. */
+const workerSteps = workerJobs.slice(workerJobs.indexOf('    steps:\n')).split('\n      - ').slice(1);
+const workerStep = (name) => {
+  const step = workerSteps.find((s) => s.startsWith(`name: ${name}\n`));
+  assert.ok(step, name);
+  return step;
+};
+const SECRETS = ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'FEEDBACK_EMAIL', 'MAILING_ADDRESS', 'RESEND_API_KEY'];
+/** The names of the repository or environment secrets a step reads. */
+const secretsIn = (text) => [...new Set([...text.matchAll(/\$\{\{ secrets\.(\w+) \}\}/g)].map((m) => m[1]))].sort();
+
+test('the Worker job runs in the production environment', () => {
+  // Its secrets live there, and the environment only lets main in, so a run from any other ref gets none.
+  assert.match(workerJobs, /^ {4}environment: production$/m);
+  assert.ok(workerJobs.indexOf('    environment: ') < workerJobs.indexOf('    steps:\n'), 'on the job, ahead of its steps');
+});
+
+test('the Worker workflow can only read the repository', () => {
+  assert.match(workerCode, /^permissions:\n {2}contents: read\n(?! {2})/m);
+  assert.doesNotMatch(workerCode, /:\s*write\b/);
+});
+
+test('the Worker job has a 20 minute limit', () => {
+  assert.match(workerJobs, /^ {4}timeout-minutes: 20$/m);
+});
+
+test('Worker deploys queue per ref and never cancel one already running', () => {
+  // A branch run can't take the place of a waiting main run, and a deploy is never stopped partway through migrations.
+  assert.match(workerCode, /^concurrency:\n {2}group: deploy-worker-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: false$/m);
+});
+
+test('every action the Worker workflow uses is pinned to a full commit, with its version beside it', () => {
+  const uses = [...workerWorkflow.matchAll(/^\s*(?:- )?uses: (.*)$/gm)].map((m) => m[1]);
+  assert.ok(uses.length >= 2, 'checkout and setup-node at least');
+  for (const u of uses) assert.match(u, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, u);
+});
+
+test('the Worker workflow reads only its five secrets, and only in the steps that use them', () => {
+  assert.deepEqual(secretsIn(workerWorkflow), SECRETS);
+  // Each one sits in a step's own env (values at ten spaces, under an `env:` at eight), never job-wide.
+  const lines = workerWorkflow.split('\n');
+  lines.forEach((line, i) => {
+    if (!line.includes('${{ secrets.')) return;
+    assert.match(line, /^ {10}[A-Z_]+: \$\{\{ secrets\.[A-Z_]+ \}\}$/, line);
+    let j = i - 1;
+    while (/^ {10}\S/.test(lines[j])) j--;
+    assert.equal(lines[j], '        env:', line);
+  });
+  assert.doesNotMatch(workerWorkflow.slice(0, workerWorkflow.indexOf('    steps:\n')), /\$\{\{ secrets\./, 'no secrets in a workflow or job env');
+  for (const step of workerSteps) {
+    const cloudflare = /\$WRANGLER|\$CLOUDFLARE_/.test(step);
+    const got = secretsIn(step);
+    if (cloudflare) for (const s of ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN']) assert.ok(got.includes(s), `${s} in ${step.split('\n')[0]}`);
+    else assert.deepEqual(got, [], step.split('\n')[0]);
+  }
+  assert.deepEqual(secretsIn(workerStep('Set the price alert email settings')), ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'MAILING_ADDRESS', 'RESEND_API_KEY']);
+  assert.deepEqual(secretsIn(workerStep('Set the feedback email address')), ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'FEEDBACK_EMAIL']);
+  for (const step of workerSteps.filter((s) => !/\$WRANGLER secret put (RESEND_API_KEY|MAILING_ADDRESS)/.test(s))) assert.doesNotMatch(step, /RESEND_API_KEY|MAILING_ADDRESS/, step.split('\n')[0]);
+  for (const step of workerSteps.filter((s) => !/\$WRANGLER secret put FEEDBACK_EMAIL/.test(s))) assert.doesNotMatch(step, /FEEDBACK_EMAIL/, step.split('\n')[0]);
+});
+
+test('the Worker still gets its email settings, as before', () => {
+  const alerts = workerStep('Set the price alert email settings');
+  assert.ok(alerts.includes(`printf '%s' "$RESEND_API_KEY" | $WRANGLER secret put RESEND_API_KEY`));
+  assert.ok(alerts.includes(`printf '%s' "$MAILING_ADDRESS" | $WRANGLER secret put MAILING_ADDRESS`));
+  assert.ok(workerStep('Set the feedback email address').includes(`printf '%s' "$FEEDBACK_EMAIL" | $WRANGLER secret put FEEDBACK_EMAIL`));
+});
+
+test('the Worker tests run before the database is touched, and a failure stops the job', () => {
+  const step = workerStep('Run the Worker tests');
+  assert.match(step, /^ {8}run: node --test api\.test\.mjs$/m);
+  assert.doesNotMatch(step, /continue-on-error|^ {8}if:/m);
+  const at = (name) => workerJobs.indexOf(`- name: ${name}\n`);
+  assert.ok(at('Run the Worker tests') < at('Find or create the database'), 'before the database');
+  assert.ok(at('Run the Worker tests') < at('Apply database migrations'), 'before the migrations');
+  assert.ok(at('Find or create the database') < at('Apply database migrations'));
+  assert.ok(at('Apply database migrations') < at('Deploy'));
+  // Nothing after it may run once a step has failed.
+  assert.doesNotMatch(workerCode, /\b(always|failure)\s*\(/i);
+  assert.doesNotMatch(workerJobs, /^ {4}continue-on-error:/m);
+});
+
+test('missing Cloudflare secrets on main fail the run instead of passing green', () => {
+  const step = workerStep('Check Cloudflare secrets');
+  assert.ok(step.includes('if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then'));
+  assert.match(step, /echo "::error::[^"]*production[^"]*"\n\s*exit 1\n/);
+  assert.doesNotMatch(step, /::notice::|continue-on-error|GITHUB_OUTPUT/);
+  assert.deepEqual(secretsIn(step), ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN']);
+  const at = (name) => workerJobs.indexOf(`- name: ${name}\n`);
+  assert.ok(at('Check Cloudflare secrets') < at('Find or create the database'));
+  // With a failed check there's no green no-op left to guard against.
+  assert.doesNotMatch(workerCode, /\bready\b/);
+});
+
+test('the Worker workflow never sets the private salt', () => {
+  // SALT was set once, long ago. Writing a new one would wipe the unsubscribe list, votes and reports, and it
+  // can't be undone, so no run may touch it. Without it the Worker refuses writes (worker/api.test.mjs).
+  assert.doesNotMatch(workerCode, /SALT/);
+  assert.doesNotMatch(workerCode, /randomBytes/);
+  assert.doesNotMatch(workerCode, /secret list/);
+});
+
+test('the Worker workflow header names the production environment and its five secrets', () => {
+  const header = workerWorkflow.slice(0, workerWorkflow.indexOf('\nname: '));
+  assert.match(header, /`production` environment/);
+  assert.match(header, /main only/i);
+  for (const s of SECRETS) assert.ok(header.includes(s), s);
+  assert.doesNotMatch(header, /salt/i);
+});

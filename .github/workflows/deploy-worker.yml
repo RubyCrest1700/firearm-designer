@@ -1,9 +1,12 @@
 # Publishes the community builds API (worker/) to Cloudflare's free Workers plan.
 # Runs only from main (a manual run from a branch is skipped), so nothing goes live until a pull request is merged.
-# Needs two repository secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
-# On its first run it creates the D1 database and a private salt for hashing visitor IPs.
-# Optional secrets RESEND_API_KEY and MAILING_ADDRESS turn on price alert emails; RESEND_API_KEY and
-# FEEDBACK_EMAIL turn on the daily email of visitor feedback.
+# Needs the `production` environment (Settings > Environments; deployment branches: main only) holding five
+# secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (required: a main run without them fails), plus
+# RESEND_API_KEY, MAILING_ADDRESS and FEEDBACK_EMAIL. Each step gets only the secrets it uses.
+# RESEND_API_KEY and MAILING_ADDRESS turn on price alert emails; RESEND_API_KEY and FEEDBACK_EMAIL turn on
+# the daily email of visitor feedback.
+# On its first run it creates the D1 database. The Worker's private hashing key is set by hand once and never
+# by this workflow (without it the Worker refuses writes).
 name: Deploy community API
 
 on:
@@ -12,37 +15,47 @@ on:
     paths: ['worker/**', '.github/workflows/deploy-worker.yml']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# One queue per ref: a run from another ref can't replace a waiting main run. A running deploy is never
+# cancelled, so it can't stop partway through the migrations; a newer main run waits for it.
 concurrency:
-  group: deploy-worker
+  group: deploy-worker-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: worker
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       WRANGLER: npx --yes wrangler@4.149.0
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
+      # A failing test stops the job before the database or the Worker is touched.
+      - name: Run the Worker tests
+        run: node --test api.test.mjs
       - name: Check Cloudflare secrets
-        id: secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::notice::Cloudflare secrets are not set yet, so the community API was not deployed."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "::error::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must both be set in the production environment. Nothing was deployed."
+            exit 1
           fi
       - name: Find or create the database
-        if: steps.secrets.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           find_id() { $WRANGLER d1 list --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const l=JSON.parse(s);const d=l.find(x=>x.name==="firearm-designer");process.stdout.write(d?d.uuid:"")})'; }
           ID=$(find_id)
@@ -50,21 +63,20 @@ jobs:
           test -n "$ID"
           sed -i "s/DATABASE_ID/$ID/" wrangler.toml
       - name: Apply database migrations
-        if: steps.secrets.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: $WRANGLER d1 migrations apply firearm-designer --remote
       - name: Deploy
-        if: steps.secrets.outputs.ready == 'true'
-        run: $WRANGLER deploy
-      - name: Set the IP hashing salt (first run only)
-        if: steps.secrets.outputs.ready == 'true'
-        run: |
-          if ! $WRANGLER secret list | grep -q '"SALT"'; then
-            node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))' | $WRANGLER secret put SALT
-          fi
-      # Price alert emails stay off until both of these repository secrets exist (see worker/src/alerts.js).
-      - name: Set the price alert email settings
-        if: steps.secrets.outputs.ready == 'true'
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: $WRANGLER deploy
+      # Price alert emails stay off until both of these secrets exist (see worker/src/alerts.js).
+      - name: Set the price alert email settings
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           MAILING_ADDRESS: ${{ secrets.MAILING_ADDRESS }}
         run: |
@@ -76,8 +88,9 @@ jobs:
           fi
       # The daily feedback email goes to this address. Feedback is saved either way (see worker/src/feedback.js).
       - name: Set the feedback email address
-        if: steps.secrets.outputs.ready == 'true'
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           FEEDBACK_EMAIL: ${{ secrets.FEEDBACK_EMAIL }}
         run: |
           if [ -n "$FEEDBACK_EMAIL" ]; then
@@ -89,8 +102,10 @@ jobs:
       # Worker when the API token is allowed to; otherwise it says so, and it can be added by hand in the
       # Cloudflare dashboard (Workers & Pages > firearm-designer-api > Settings > Domains & Routes).
       - name: Attach share.dropinbuilds.com
-        if: steps.secrets.outputs.ready == 'true'
         continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           API=https://api.cloudflare.com/client/v4
           AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
