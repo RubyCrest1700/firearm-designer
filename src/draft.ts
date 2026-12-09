@@ -31,6 +31,12 @@ export const switchedText = (model: string) => `Switched to ${model}.`;
 export const hasBuild = (sel?: Selection) => !!sel && Object.keys(sel).some((k) => !k.startsWith('@'));
 
 /**
+ * Shows another platform's builder: its build in progress is kept, and nothing is open from My Builds or the Community
+ * page. Picking the platform already on screen changes nothing, so the very same draft comes back.
+ */
+export const switchPlatform = (d: Draft, pid: string): Draft => (pid === d.platform ? d : { ...d, platform: pid, openSavedId: null, community: null });
+
+/**
  * Replaces the whole build on one platform and shows that platform. `savedId` and `community` say what the new build
  * was opened from. `undo` is offered when a build was lost: it puts back that build exactly (parts, owned marks,
  * placements) and, when it was the build on screen, the saved or community build it was. It takes the draft as it is
