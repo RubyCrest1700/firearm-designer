@@ -9870,6 +9870,15 @@ test('pressing the link button on a phone: a share that goes through or is cance
   assert.deepEqual(sent, [{ url: LINK }]);
   // The visitor closed the sheet (AbortError): nothing more, so no copy and no toast.
   assert.equal(await SendLink.linkSent(LINK, linkWindow(async () => { throw new DOMException('Share canceled', 'AbortError'); }, true).win), true);
+  // A second tap while the sheet is still open (InvalidStateError): the open sheet deals with it, so nothing more either.
+  assert.equal(await SendLink.linkSent(LINK, linkWindow(async () => { throw new DOMException('busy', 'InvalidStateError'); }, true).win), true);
+  // The sheet opens in the tap's own task: share is called during the linkSent call itself, before anything is
+  // awaited, or a phone can refuse it as not started by the visitor.
+  let calledNow = false;
+  const pending = SendLink.linkSent(LINK, linkWindow(async () => { calledNow = true; }, true).win);
+  const calledInCall = calledNow;
+  assert.equal(await pending, true);
+  assert.equal(calledInCall, true, 'share was called before linkSent first waited');
   // Any other failure falls back to copying: refused, a bad argument, share throwing outright, or something odd thrown.
   assert.equal(await SendLink.linkSent(LINK, linkWindow(async () => { throw new DOMException('no', 'NotAllowedError'); }, true).win), false);
   assert.equal(await SendLink.linkSent(LINK, linkWindow(async () => { throw new TypeError('bad'); }, true).win), false);
@@ -9897,8 +9906,11 @@ test('pressing the link button on a phone: a share that goes through or is cance
   };`));
   // One place shares, and nothing is sent or stored anywhere else.
   const files = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
-  assert.deepEqual(files.filter((f) => /\.share\(/.test(readFileSync(`src/${f}`, 'utf8'))), ['sendLink.ts']);
-  assert.equal(readFileSync('src/sendLink.ts', 'utf8').match(/\.share\(/g)?.length, 1);
+  // Called by name or by bracket (navigator['share']), with or without spaces before the bracket.
+  const SHARES = /\bshare\s*\(|\[\s*['"`]share['"`]\s*\]/g;
+  assert.deepEqual(files.filter((f) => new RegExp(SHARES.source).test(readFileSync(`src/${f}`, 'utf8'))), ['sendLink.ts']);
+  assert.equal(readFileSync('src/sendLink.ts', 'utf8').match(SHARES)?.length, 1);
+  for (const sneaky of ["navigator['share']({ url })", 'navigator["share"]({ url })', 'navigator.share ({ url })', 'nav[`share`](x)']) assert.match(sneaky, new RegExp(SHARES.source), sneaky);
   assert.doesNotMatch(readFileSync('src/sendLink.ts', 'utf8'), /fetch|localStorage|sessionStorage|sendBeacon/);
 });
 
