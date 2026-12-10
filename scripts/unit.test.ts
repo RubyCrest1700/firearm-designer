@@ -10318,3 +10318,131 @@ test('the parts-only note is not in the share service', () => {
     assert.ok(!text.includes(TOTAL_EXCLUDES_TEXT) && !text.includes('TOTAL_EXCLUDES') && !/transfer fee/i.test(text), f);
   }
 });
+
+/* ------------------------------------------------------------------ build sheet: printing a build */
+
+/** The one `@media print` block of a stylesheet, as its rules: each rule's selectors and its declarations. */
+function printRules(css: string): { selectors: string[]; body: string }[] {
+  const text = css.replace(/\r\n/g, '\n');
+  assert.equal(text.match(/@media print\s*\{/g)?.length, 1, 'one print block');
+  const start = text.search(/@media print\s*\{/);
+  // The block ends at the brace that closes it: count the braces from its own opening one.
+  let depth = 0;
+  let end = -1;
+  for (let i = text.indexOf('{', start); i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}' && --depth === 0) { end = i; break; }
+  }
+  assert.ok(end > start, 'the print block closes');
+  const inner = text.slice(text.indexOf('{', start) + 1, end).replace(/\/\*[\s\S]*?\*\//g, '');
+  return [...inner.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selectors: m[1].split(',').map((s) => s.trim()).filter(Boolean), body: m[2] }));
+}
+
+/** Every selector the print block hides with display: none. */
+const printHidden = (css: string) => printRules(css).filter((r) => /display:\s*none/.test(r.body)).flatMap((r) => r.selectors);
+
+/** The app's print block hides these: the site's chrome and the controls that only work on screen. */
+const PRINT_HIDDEN_APP = ['.skip-link', '.site-header', '.site-footer', '.dock', '.toast', '.drawer-wrap', '.pmenu', '.model-row', '.bp-toolbar', '.bp-zoom',
+  '.total-actions', '.save-form', '.parts-text', '.segments', '.btn', '.own-btn', '.part-chev', '.mount-ctl'];
+/** And never these: the build's name, the drawing, the parts and their stores, the total with its notes, the Legal notice and Heads Up. */
+const PRINT_KEPT_APP = ['.builder-head', '.blueprint', '.bp-canvas', '.title-block', '.parts', '.part-row', '.part-main', '.part-name', '.part-price', '.summary', '.card',
+  '.total-card', '.total', '.total-sub', '.status', '.legal-notice', '.issues', '.issue', '.where-to-buy', '.buy-rows', '.carts', '.cart-toggle', '.weight-line'];
+
+test('the app has one print stylesheet that hides the chrome and the controls', () => {
+  const css = readFileSync('src/styles.css', 'utf8');
+  const hidden = printHidden(css);
+  for (const sel of PRINT_HIDDEN_APP) assert.ok(hidden.includes(sel), `hidden in print: ${sel}`);
+  // Nothing it hides is, or sits on, something the sheet keeps: no hidden selector names a kept class anywhere in it.
+  for (const sel of hidden) {
+    for (const keep of PRINT_KEPT_APP) assert.ok(!new RegExp(`${keep.replace('.', '\\.')}(?![\\w-])`).test(sel), `${sel} would hide ${keep}`);
+  }
+  // Nothing is hidden any other way, and no link has its address written out after it (cautious default: no URLs).
+  const block = printRules(css).map((r) => r.body).join('\n');
+  assert.doesNotMatch(block, /visibility:\s*hidden|opacity:\s*0[;\s}]|attr\(href\)/);
+});
+
+test('the print stylesheet prints black on white, the drawing included, and keeps rows whole', () => {
+  const rules = printRules(readFileSync('src/styles.css', 'utf8'));
+  const all = rules.map((r) => r.body).join('\n');
+  // The page's own colours, whichever theme the screen is in: important, so the dark theme's rules can't win.
+  for (const [v, value] of [['--ink', '#000'], ['--surface', '#fff'], ['--bg', '#fff'], ['--bp-ink', '#000'], ['--bp-bg', '#fff'], ['--bp-bg-2', '#fff']]) {
+    assert.match(all, new RegExp(`${v}:\\s*${value}\\s*!important`), v);
+  }
+  assert.ok(rules.some((r) => r.selectors.includes(':root')), 'set on :root');
+  // A part row, a store line, a note and the Legal notice never split across two pages.
+  const whole = rules.filter((r) => /break-inside:\s*avoid/.test(r.body)).flatMap((r) => r.selectors);
+  for (const sel of ['.part-row', '.buy-rows li', '.issues li', '.legal-notice', '.total-card']) assert.ok(whole.includes(sel), `kept whole: ${sel}`);
+});
+
+/** The class lists of the elements that hold `at` in a server-rendered page (a small tag stack; void and self-closed tags skipped). */
+function classesAround(html: string, at: number): string[][] {
+  const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
+  const stack: { tag: string; classes: string[] }[] = [];
+  for (const m of html.slice(0, at).matchAll(/<(\/?)([a-zA-Z][\w-]*)([^>]*?)(\/?)>/g)) {
+    const [, close, tag, attrs, self] = m;
+    if (close) { const i = stack.map((s) => s.tag).lastIndexOf(tag); if (i >= 0) stack.length = i; continue; }
+    if (self || VOID.has(tag.toLowerCase())) continue;
+    stack.push({ tag, classes: (attrs.match(/class="([^"]*)"/)?.[1] ?? '').split(/\s+/).filter(Boolean) });
+  }
+  return stack.map((s) => s.classes);
+}
+
+test('a printed build keeps its parts, stores, total, parts-only note, Legal notice and Heads Up', () => {
+  const css = readFileSync('src/styles.css', 'utf8');
+  // The last class of each hidden selector: anything inside an element with one of these classes would not print.
+  const hiddenClasses = new Set(printHidden(css).map((s) => s.match(/\.([\w-]+)[^.]*$/)?.[1]).filter((c): c is string => !!c));
+  const noop = () => {};
+  const page = (p: Platform, sel: Selection) => {
+    const build = toBuild(p, sel);
+    const owned = ownedOf(sel);
+    const { issues, states } = statesFor(p, build);
+    const summary = renderToStaticMarkup(createElement(Summary, {
+      platform: p, build, issues, aware: awarenessFor(p, build), states, status: buildStatus(p, build, issues, owned.other), total: totalOf(p, build, owned.owned), owned,
+      openSaved: null, onSave: noop, onShare: async () => {}, onCopyLink: noop, onOpen: noop, onCompare: noop, onFindOwned: noop,
+    }));
+    const list = renderToStaticMarkup(createElement(PartsList, { platform: p, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned, onToggleOwn: noop }));
+    return { html: strip(list + summary), build, issues };
+  };
+  const prints = (html: string, text: string, what: string) => {
+    const at = html.indexOf(text);
+    assert.ok(at >= 0, `${what} is on the page`);
+    const hiddenBy = classesAround(html, at).flat().filter((c) => hiddenClasses.has(c));
+    assert.deepEqual(hiddenBy, [], `${what} prints`);
+  };
+  const shortSel = { ...baseSelection(ar15), ...CLEAN_SHORT_AR15['ar-bbl-ba10'] };
+  for (const [p, sel] of [[ar15, shortSel], [ar15, baseSelection(ar15)], [glock, baseSelection(glock)]] as [Platform, Selection][]) {
+    const { html, build, issues } = page(p, sel);
+    prints(html, TOTAL_EXCLUDES_TEXT, `${p.id}: the parts-only note`);
+    prints(html, 'Build Total at Best Prices', `${p.id}: the total`);
+    prints(html, `>${BuyList.WHERE_TO_BUY_TITLE}<`,`${p.id}: Where to Buy`);
+    for (const slot of p.slots) {
+      const part = build[slot.id];
+      if (!part) continue;
+      prints(html, part.name, `${p.id}: ${part.name}`);
+      const offer = bestOffer(part);
+      if (offer) prints(html, retailerName(offer.retailer), `${p.id}: ${part.name}'s store`);
+    }
+    if (issues.some((i) => i.legal)) {
+      prints(html, '>Legal notice<', `${p.id}: the Legal notice`);
+      for (const m of new Set(issues.filter((i) => i.legal).map((i) => i.message))) prints(html, m.replace(/"/g, '&quot;'), `${p.id}: the Legal notice's message`);
+    }
+    if (awarenessFor(p, build).length) prints(html, '>Heads Up<', `${p.id}: Heads Up`);
+  }
+  // The short-barrel build does raise the notice, so the check above ran.
+  assert.ok(page(ar15, shortSel).issues.some((i) => i.legal));
+});
+
+test('the guide and platform pages print without their header, menu and footer', () => {
+  for (const html of [indexPage(), platformPage(PAGE_VIEWS[0]), guidePage(GUIDES[0])]) {
+    const css = html.match(/<style>([\s\S]*?)<\/style>/)![1];
+    const hidden = printHidden(css);
+    for (const sel of ['.skip-link', '.site-header', '.site-footer']) assert.ok(hidden.includes(sel), sel);
+    for (const keep of ['.legal-notice', '.parts', '.starter', '.card', '.fit-row', '.grid']) {
+      for (const sel of hidden) assert.ok(!new RegExp(`${keep.replace('.', '\\.')}(?![\\w-])`).test(sel), `${sel} would hide ${keep}`);
+    }
+    const all = printRules(css).map((r) => r.body).join('\n');
+    assert.match(all, /--ink:\s*#000/);
+    assert.match(all, /--surface:\s*#fff/);
+    assert.doesNotMatch(all, /attr\(href\)/);
+  }
+});
