@@ -511,6 +511,97 @@ test('AR-10: a barrel under 16" with a stock is flagged too, though none is list
   assert.ok(awarenessFor(ar10, build).some((w) => w.level === 'caution' && w.title === 'Short-barreled rifle'));
 });
 
+/* ------------------------------------------------------------------ rifle magazines over 10 rounds: a Check your state note */
+
+/** The owner-approved wording (2026-12-10), byte for byte. */
+const RIFLE_MAG_TEXT = 'Some states restrict magazines over 10 rounds. Check current law where you live.';
+/** The pistol note, unchanged. */
+const PISTOL_STATE_TEXT = 'Some states restrict threaded pistol barrels or magazines over 10 rounds. Check current law where you live.';
+const rifleMagNotes = (p: ReturnType<typeof platform>, b: ReturnType<typeof toBuild>) => awarenessFor(p, b).filter((w) => w.message === RIFLE_MAG_TEXT);
+const STARTER_TIERS = ['base', 'budget', 'value', 'premium'] as const;
+const starterBuild = (p: ReturnType<typeof platform>, t: (typeof STARTER_TIERS)[number]) =>
+  toBuild(p, t === 'base' ? baseSelection(p) : presetSelection(p, t));
+
+test('rifle mag note: every AR-10 and AR-9 starter has a magazine over 10 rounds and shows the note once, exactly', () => {
+  // Which starter pages gain the line: every AR-10 starter (PMAG 20 LR/SR) and every AR-9 starter (G17 17 or PMAG 21 GL9).
+  const want: Record<string, Record<string, number>> = {
+    ar10: { base: 20, budget: 20, value: 20, premium: 20 },
+    ar9: { base: 17, budget: 21, value: 21, premium: 17 },
+  };
+  for (const p of [ar10, ar9])
+    for (const t of STARTER_TIERS) {
+      const notes = rifleMagNotes(p, starterBuild(p, t));
+      assert.deepEqual(notes, [{ level: 'note', title: 'Check your state', basis: `${want[p.id][t]}-round magazine`, message: RIFLE_MAG_TEXT }], `${p.id} ${t}`);
+    }
+});
+
+test('rifle mag note: every rifle magazine has a readable capacity, and the note follows it (over 10 shows, 10 or fewer and none do not)', () => {
+  const rifles = PLATFORMS.filter((p) => p.family === 'Rifle');
+  assert.deepEqual(rifles.map((p) => p.id).sort(), ['ar10', 'ar15', 'ar9']);
+  const mags = rifles.flatMap((p) => p.parts.filter((x) => x.slot === 'mag').map((x) => [p, x] as const));
+  assert.equal(mags.length, 7, 'AR-10 has 2, AR-9 has 5, AR-15 has none');
+  for (const [p, mag] of mags) {
+    const chip = mag.specs.map((s) => s.match(/^(\d+) rd$/)).find(Boolean);
+    assert.ok(chip, `${mag.id} has an "N rd" capacity chip`);
+    const rounds = Number(chip![1]);
+    if (mag.attrs.rounds !== undefined) assert.equal(mag.attrs.rounds, rounds, `${mag.id} rounds attr agrees with its chip`);
+    const b = toBuild(p, { ...baseSelection(p), mag: mag.id });
+    assert.equal(rifleMagNotes(p, b).length, rounds > 10 ? 1 : 0, mag.id);
+  }
+  const at = (p: ReturnType<typeof platform>, rounds: number | undefined) => {
+    const b = starterBuild(p, 'base');
+    if (rounds === undefined) delete b.mag;
+    else b.mag = { ...b.mag!, specs: b.mag!.specs.map((s) => (/^\d+ rd$/.test(s) ? `${rounds} rd` : s)), attrs: { ...b.mag!.attrs, ...(b.mag!.attrs.rounds !== undefined ? { rounds } : {}) } };
+    return rifleMagNotes(p, b).length;
+  };
+  for (const p of [ar10, ar9]) {
+    assert.equal(at(p, 10), 0, `${p.id} 10-round`);
+    assert.equal(at(p, 5), 0, `${p.id} 5-round`);
+    assert.equal(at(p, 11), 1, `${p.id} 11-round`);
+    assert.equal(at(p, 30), 1, `${p.id} 30-round`);
+    assert.equal(at(p, undefined), 0, `${p.id} no magazine chosen`);
+  }
+});
+
+test('rifle mag note: nothing on the AR-15 (no magazine slot) or on pistols; the pistol note is unchanged', () => {
+  assert.ok(!ar15.slots.some((s) => s.id === 'mag'));
+  for (const t of STARTER_TIERS) assert.deepEqual(rifleMagNotes(ar15, starterBuild(ar15, t)), [], `ar15 ${t}`);
+  for (const p of PLATFORMS.filter((x) => x.family === 'Pistol'))
+    for (const t of STARTER_TIERS) assert.deepEqual(rifleMagNotes(p, starterBuild(p, t)), [], `${p.id} ${t}`);
+  const glock = platform('glock9');
+  const g = toBuild(glock, { ...baseSelection(glock), mag: 'g-mag-oem17' });
+  const state = awarenessFor(glock, g).filter((w) => w.title === 'Check your state');
+  assert.equal(state.length, 1);
+  assert.equal(state[0].message, PISTOL_STATE_TEXT);
+  assert.match(state[0].basis, /17-round magazine/);
+});
+
+test('rifle mag note is its own note, beside the muzzle-device note', () => {
+  const b = starterBuild(ar10, 'budget');
+  assert.ok(b.muzzle);
+  const state = awarenessFor(ar10, b).filter((w) => w.title === 'Check your state');
+  assert.deepEqual(state.map((w) => w.message), [
+    'Some states restrict flash hiders and other muzzle devices on semi-auto rifles. Check current law where you live.',
+    RIFLE_MAG_TEXT,
+  ]);
+});
+
+test('rifle mag note wording appears in src exactly once, marked owner-approved', () => {
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? files(`${dir}/${e.name}`) : /\.(ts|tsx)$/.test(e.name) ? [`${dir}/${e.name}`] : []);
+  const hits = files('src').flatMap((f) => {
+    const text = readFileSync(f, 'utf8');
+    return text.split(RIFLE_MAG_TEXT).length > 1 ? [[f, text] as const] : [];
+  });
+  assert.equal(hits.length, 1);
+  const [f, text] = hits[0];
+  assert.equal(f, 'src/awareness.ts');
+  assert.equal(text.split(RIFLE_MAG_TEXT).length, 2, 'once');
+  const lines = text.split(/\r?\n/);
+  const at = lines.findIndex((l) => l.includes(RIFLE_MAG_TEXT));
+  assert.equal(lines[at - 1].trim(), '/** Owner-approved wording (2026-12-10). */');
+});
+
 test('no rule, awareness, pick or hint text says something "is legal" or tells people to approve ATF forms', () => {
   const dir = 'src/data';
   const files = [...readdirSync(dir).filter((f) => f.endsWith('.ts')).map((f) => `${dir}/${f}`), 'src/awareness.ts'];
