@@ -292,8 +292,11 @@ export function linkNamesNoParts(): boolean {
  * The part an Open in Builder link on a guide or platform page names (PART_PARAM, beside its `?b=` builder link): the
  * builder opens that part's picker with it listed first, as for a home page price drop. Only a part this builder
  * lists counts; an unknown id, another builder's part or anything else is ignored. It never goes into the build.
+ * Only on the bare builder link the site writes (linkNamesNoParts): a link that names parts replaces the build with an
+ * Undo toast, and no picker opens over that.
  */
 export function linkedPart(platformId: string): Part | null {
+  if (!linkNamesNoParts()) return null;
   try {
     const id = new URLSearchParams(location.search).get(PART_PARAM);
     return (id && PLATFORMS.find((p) => p.id === platformId)?.parts.find((p) => p.id === id)) || null;

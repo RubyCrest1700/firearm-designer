@@ -371,6 +371,8 @@ export function useMedia(query: string) {
 export function useDrawer(onClose: () => void, focusRef: RefObject<HTMLElement>) {
   const closeFn = useRef(onClose);
   closeFn.current = onClose;
+  // A passive effect on purpose: App cleans an opened link's address in a layout effect, which must come before
+  // this drawer's history entry (holdDrawer), or Back from a picker the link opened would leave the builder.
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     const page = document.getElementById('root');

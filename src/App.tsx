@@ -59,7 +59,7 @@ const routeFromHash = (): Route => {
 
 const DROPS_SEEN_KEY = 'firearm-designer:drops-seen:v1';
 
-/** useLayoutEffect in the browser; the home page is also drawn ahead of time without one (scripts/prerender-home.tsx). */
+/** A layout effect in the browser; the home page is also drawn ahead of time without one (scripts/prerender-home.tsx). */
 const useBeforePaint = typeof document === 'undefined' ? useEffect : useLayoutEffect;
 
 /**
