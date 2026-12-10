@@ -813,6 +813,11 @@ section{margin:0}
 .form-error{color:var(--err);margin:4px 0 0;font-size:15px}
 .small-print{margin:4px 0 0;font-size:13px}
 @media (max-width:560px){.feedback-form .cta{justify-self:stretch;text-align:center}}
+@media print{:root{--bg:#fff;--surface:#fff;--surface-2:#fff;--ink:#000;--muted:#000;--line:#999;--blue:#000;--cta:#000;--ok:#000;--warn:#000;--note:#000;--err:#000;--ok-soft:transparent;--warn-soft:transparent;--note-soft:transparent;--err-soft:transparent;--shadow:none;color-scheme:light}
+body{background:#fff;color:#000}
+.skip-link,.site-header,.site-footer,.crumbs{display:none!important}
+.grid-wrap{overflow:visible}
+.fit-row,.card,.starter,.parts tr,.legal-notice,.faq details{break-inside:avoid}}
 `;
 
 /** The FAQ moved from /guides/ to /faq/. GitHub Pages can't send real redirects, so each old address gets a

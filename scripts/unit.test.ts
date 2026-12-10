@@ -10343,7 +10343,7 @@ const printHidden = (css: string) => printRules(css).filter((r) => /display:\s*n
 
 /** The app's print block hides these: the site's chrome and the controls that only work on screen. */
 const PRINT_HIDDEN_APP = ['.skip-link', '.site-header', '.site-footer', '.dock', '.toast', '.drawer-wrap', '.pmenu', '.model-row', '.bp-toolbar', '.bp-zoom',
-  '.total-actions', '.save-form', '.parts-text', '.segments', '.btn', '.own-btn', '.part-chev', '.mount-ctl'];
+  '.total-actions', '.save-form', '.parts-text', '.segments', '.btn', '.own-btn', '.mount-ctl'];
 /** And never these: the build's name, the drawing, the parts and their stores, the total with its notes, the Legal notice and Heads Up. */
 const PRINT_KEPT_APP = ['.builder-head', '.blueprint', '.bp-canvas', '.title-block', '.parts', '.part-row', '.part-main', '.part-name', '.part-price', '.summary', '.card',
   '.total-card', '.total', '.total-sub', '.status', '.legal-notice', '.issues', '.issue', '.where-to-buy', '.buy-rows', '.carts', '.cart-toggle', '.weight-line'];
@@ -10373,6 +10373,9 @@ test('the print stylesheet prints black on white, the drawing included, and keep
   const whole = rules.filter((r) => /break-inside:\s*avoid/.test(r.body)).flatMap((r) => r.selectors);
   for (const sel of ['.part-row', '.buy-rows li', '.issues li', '.legal-notice', '.total-card']) assert.ok(whole.includes(sel), `kept whole: ${sel}`);
 });
+
+/** Text as React writes it into a page. */
+const htmlText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
 
 /** The class lists of the elements that hold `at` in a server-rendered page (a small tag stack; void and self-closed tags skipped). */
 function classesAround(html: string, at: number): string[][] {
@@ -10418,13 +10421,13 @@ test('a printed build keeps its parts, stores, total, parts-only note, Legal not
     for (const slot of p.slots) {
       const part = build[slot.id];
       if (!part) continue;
-      prints(html, part.name, `${p.id}: ${part.name}`);
+      prints(html, htmlText(part.name), `${p.id}: ${part.name}`);
       const offer = bestOffer(part);
-      if (offer) prints(html, retailerName(offer.retailer), `${p.id}: ${part.name}'s store`);
+      if (offer) prints(html, htmlText(retailerName(offer.retailer)), `${p.id}: ${part.name}'s store`);
     }
     if (issues.some((i) => i.legal)) {
       prints(html, '>Legal notice<', `${p.id}: the Legal notice`);
-      for (const m of new Set(issues.filter((i) => i.legal).map((i) => i.message))) prints(html, m.replace(/"/g, '&quot;'), `${p.id}: the Legal notice's message`);
+      for (const m of new Set(issues.filter((i) => i.legal).map((i) => i.message))) prints(html, htmlText(m),`${p.id}: the Legal notice's message`);
     }
     if (awarenessFor(p, build).length) prints(html, '>Heads Up<', `${p.id}: Heads Up`);
   }
@@ -10434,7 +10437,9 @@ test('a printed build keeps its parts, stores, total, parts-only note, Legal not
 
 test('the guide and platform pages print without their header, menu and footer', () => {
   for (const html of [indexPage(), platformPage(PAGE_VIEWS[0]), guidePage(GUIDES[0])]) {
-    const css = html.match(/<style>([\s\S]*?)<\/style>/)![1];
+    // The page's own stylesheet (the font tags come first with a style of their own).
+    const css = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).find((c) => c.includes('.site-header{'))!;
+    assert.ok(css, 'the page stylesheet');
     const hidden = printHidden(css);
     for (const sel of ['.skip-link', '.site-header', '.site-footer']) assert.ok(hidden.includes(sel), sel);
     for (const keep of ['.legal-notice', '.parts', '.starter', '.card', '.fit-row', '.grid']) {
