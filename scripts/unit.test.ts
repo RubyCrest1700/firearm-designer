@@ -3669,6 +3669,26 @@ test('the builder row writes its non-breaking space as an escape, so it shows in
   assert.ok(!src.includes(String.fromCharCode(0xa0)));
 });
 
+test('the picker draws a part\'s price chart only while its shown price is live, never under an estimate', (t) => {
+  const chart = /class="price-chart/;
+  const SERIES: [string, number][] = [['2026-10-09', 312.49], ['2026-11-20', 290]];
+  // A live best price with history: the chart, as before.
+  setPrice(t, liveOffer(280), SERIES);
+  assert.equal(hasHistory(part(ar15, MOVER)), true);
+  assert.match(candidate(part(ar15, MOVER)), chart, 'live');
+  // The same history under an estimate: the chart would end at the old live low, not the price shown, so there is none.
+  setPrice(t, estimateOffer(395), SERIES);
+  assert.equal(hasHistory(part(ar15, MOVER)), true);
+  assert.doesNotMatch(candidate(part(ar15, MOVER)), chart, 'estimate only');
+  // A cheaper estimate beside a live price is the price shown: no chart either.
+  setPrice(t, [...liveOffer(300), { retailer: 'BRN', price: 250, inStock: true }], SERIES);
+  assert.equal(isEstimate(bestOffer(part(ar15, MOVER))!), true);
+  assert.doesNotMatch(candidate(part(ar15, MOVER)), chart, 'cheaper estimate');
+  // A live price cheaper than the estimate beside it is shown, with its chart.
+  setPrice(t, [...liveOffer(240), { retailer: 'BRN', price: 250, inStock: true }], SERIES);
+  assert.match(candidate(part(ar15, MOVER)), chart, 'cheaper live');
+});
+
 test('a build with no live part draws as flat data', (t) => {
   setPrice(t, estimateOffer(395), [['2026-10-09', 312.49]], 'hc-slide-tp', hellcat);
   setPrice(t, estimateOffer(20), undefined, 'hc-mag-11', hellcat);
@@ -7895,6 +7915,26 @@ test('search never widens "brace" with punctuation against it, and two lone name
   assert.ok(hereIds('15 15').length > 0);
 });
 
+test('search never widens a half-typed "brac" or a "brace" run into other words: exactly what main found', () => {
+  const offeredBefore = (q: string, p: Platform) => {
+    const here = new Set(asBefore(q, p).map((id) => { const x = part(p, id); return `${x.brand} ${x.name}`; }));
+    return PLATFORMS.filter((o) => o.id !== p.id).flatMap((o) => asBefore(q, o).filter((id) => { const x = part(o, id); return !here.has(`${x.brand} ${x.name}`); }).map((id) => `${o.id}:${id}`));
+  };
+  // A word that starts with "brac" (typed part way) or has "brace" anywhere in it (run together with another word).
+  for (const q of ['ar-9 brac', 'ar9 brac', 'ar 9 brac', 'brac', 'Brac', 'ar-9 braced', 'ar-9 bracing', 'stockorbrace', 'ar-9 stockorbrace', 'stockorbraces', 'pistolbrace',
+    'ar-9 pistolbraces', 'armbrace', 'stocksbrace', '"ar-9 brac"', 'ar-9 brac.', 'brac stocks', 'ar-9 stocks brac'])
+    for (const p of PLATFORMS) {
+      const r = findParts(q, p);
+      assert.deepEqual(foundIds(r.here), asBefore(q, p), `${q} on ${p.id}`);
+      assert.deepEqual(r.elsewhere.map((f) => `${f.platform.id}:${f.part.id}`), offeredBefore(q, p), `${q} on ${p.id}, other platforms`);
+    }
+  // Main's results on the AR-9, written out.
+  assert.deepEqual(findParts('ar-9 brac', ar9), { here: [], elsewhere: [] });
+  assert.deepEqual(findParts('ar-9 stockorbrace', ar9), { here: [], elsewhere: [] });
+  // Without the word the same query is still widened.
+  assert.ok(hereIds('ar-9 stocks', ar9).length > 0);
+});
+
 test('a pasted store link whose page sells several parts finds the one its parameters name', (t) => {
   // Three recoil springs share one Brownells page and differ by ?sku=. The links come from data/sources.json.
   const SPRINGS = ['g17-rsa-g3', 'g19-rsa-g3', 'gs-rsa-48'];
@@ -8381,7 +8421,9 @@ test('the list the Community page remembers always belongs to the filter and sor
   assert.ok(src.includes('  const listFor = useRef(`${filter} ${sort}`);\n'));
   assert.ok(src.includes('      .then((list) => { if (live) { listFor.current = `${filter} ${sort}`; setBuilds(list.filter((b) => matches(b.platform))); } })\n'));
   assert.ok(src.includes('  useEffect(() => { rememberCommunity({ builds: error || listFor.current !== `${filter} ${sort}` ? null : builds, featured }); }, [builds, featured, error, filter, sort]);\n'));
-  assert.equal(src.match(/listFor\.current/g)?.length, 2);
+  // A list that fails to load is no choice's list: the empty list it leaves can't be remembered as the old one's later.
+  assert.ok(src.includes("      .catch((e: Error) => { if (live) { listFor.current = ''; setBuilds([]); setError(e.message); } });\n"));
+  assert.equal(src.match(/listFor\.current/g)?.length, 3);
   // The chips and the check of a remembered filter read the one list.
   assert.ok(src.includes('          {COMMUNITY_FILTERS.map(([k, label]) => (\n'));
   assert.ok(src.includes('  if (change.filter !== undefined && COMMUNITY_FILTERS.some(([k]) => k === change.filter)'));
