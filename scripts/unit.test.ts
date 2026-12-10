@@ -4517,7 +4517,7 @@ test('a phone part row is two lines with a chevron: the name is cut at two lines
   // On a phone the row's I Own This is hidden; the picker lists the part in the build first with the same button.
   assert.ok(phone.includes('  .part-price .own-btn { display: none; }'));
   const picker = readFileSync('src/Picker.tsx', 'utf8');
-  assert.ok(picker.includes(`<button className={'own-btn' + (owned ? ' on' : '')} aria-pressed={owned} onClick={() => onChoose(true)}>{owned ? '✓ Owned' : 'I Own This'}</button>`));
+  assert.ok(picker.includes(`<button className={'own-btn' + (owned ? ' on' : '')} aria-pressed={owned} aria-describedby={tid} onClick={() => onChoose(true)}>{owned ? '✓ Owned' : 'I Own This'}</button>`));
   assert.ok(picker.includes('onChoose={(own) => (c.part.id === selectedId ? onToggleOwn() : onChoose(c.part.id, own))}'));
   assert.doesNotMatch(css, /\.cand-buy \.own-btn \{[^}]*display: none/);
   // Nothing else in a filled row is hidden on a phone: fit tag, FFL tag, price label and store link all draw.

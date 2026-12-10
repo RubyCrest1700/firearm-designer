@@ -387,8 +387,41 @@ export function useDrawer(onClose: () => void, focusRef: RefObject<HTMLElement>)
   }, []);
 }
 
-export function BuildCard({ platformId, selection, badge, title, meta, body, actions, className }: {
-  platformId: string; selection: Selection; badge?: ReactNode; title: ReactNode; meta: ReactNode; body?: ReactNode; actions: ReactNode; className?: string;
+/**
+ * The id of a card's or option's title, which names the card and describes its buttons to a screen reader (each
+ * button's own word, then whose it is). The list's name keeps a build shown in two lists apart; anything in the
+ * item's id but letters, digits, _ and - becomes _.
+ */
+export const titleId = (list: string, id: string) => `${list}-title-${id.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+
+/**
+ * Which item to focus once one leaves a list: the one after it, the one before it when it was last, or null when
+ * none are left (or it wasn't in the list), for the list's heading.
+ */
+export function nextFocus(ids: readonly string[], removed: string): string | null {
+  const at = ids.indexOf(removed);
+  if (at < 0) return null;
+  return ids[at + 1] ?? ids[at - 1] ?? null;
+}
+
+/** Focuses the element with this id, if it is on the page. */
+export function focusById(doc: Pick<Document, 'getElementById'>, id: string) {
+  doc.getElementById(id)?.focus();
+}
+
+/** Returns a function that focuses the element with an id once the page has drawn the change that goes with it. */
+export function useFocusLater() {
+  const [target, setTarget] = useState<string | null>(null);
+  useEffect(() => { if (target === null) return; focusById(document, target); setTarget(null); }, [target]);
+  return setTarget;
+}
+
+/**
+ * A build card. `titleId` (titleId above) goes on the title, which names the card; the buttons in `actions` point
+ * at it themselves. `focusTitle` lets code focus the title, for a list a card can leave.
+ */
+export function BuildCard({ platformId, selection, badge, title, titleId: tid, focusTitle, meta, body, actions, className }: {
+  platformId: string; selection: Selection; badge?: ReactNode; title: ReactNode; titleId?: string; focusTitle?: boolean; meta: ReactNode; body?: ReactNode; actions: ReactNode; className?: string;
 }) {
   const { platform, build, place } = buildOf(platformId, selection);
   const { issues, states } = statesFor(platform, build, place);
@@ -398,13 +431,13 @@ export function BuildCard({ platformId, selection, badge, title, meta, body, act
   const noPrice = noPriceNote(unpricedOf(platform, build, owned.owned));
   const estimates = estimateNote(estimatedOf(platform, build, owned.owned));
   return (
-    <article className={'build-card card' + (className ? ' ' + className : '')}>
+    <article className={'build-card card' + (className ? ' ' + className : '')} aria-labelledby={tid}>
       <div className="thumb">
         <Blueprint platform={platform} build={build} place={place} states={states} compact />
         {badge}
       </div>
       <div className="build-card-body">
-        <h3>{title}</h3>
+        <h3 id={tid} tabIndex={focusTitle ? -1 : undefined}>{title}</h3>
         <p className="meta">{meta}</p>
         {body}
         <LegalNotice issues={issues} compact />

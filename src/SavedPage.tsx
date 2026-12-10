@@ -5,7 +5,7 @@ import { buildOf, estimatedOf, priceChanges, totalParts, type SavedBuild } from 
 import { totalSeries } from './data/history';
 import { PriceChart } from './PriceChart';
 import { ALERTS_BEHIND, type AlertSignup } from './alerts';
-import { BuildCard, shortDate } from './ui';
+import { BuildCard, nextFocus, shortDate, titleId, useFocusLater } from './ui';
 
 /** Email alerts for every saved build in this browser: sign up, waiting to confirm, or on. */
 export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, onStop }: {
@@ -61,6 +61,11 @@ export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, on
   );
 }
 
+/** The id of the page's heading, which takes the focus when the last build is deleted. */
+export const SAVED_HEADING_ID = 'saved-heading';
+/** The id of a saved build's Rename button, which takes the focus back when the rename is done. */
+const renameId = (id: string) => `${titleId('saved', id)}-rename`;
+
 /** What the build's parts cost now against when it was saved: the net change and the biggest movers. */
 function PriceSinceSaved({ s }: { s: SavedBuild }) {
   const { changes, drop } = priceChanges(s);
@@ -93,11 +98,12 @@ export function SavedPage({ saved, alerts, onOpen, onRename, onDuplicate, onDele
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const focusLater = useFocusLater();
   return (
     <div className="wrap page">
       <div className="page-head">
         <p className="kicker">My Builds</p>
-        <h1>Your Saved Builds</h1>
+        <h1 id={SAVED_HEADING_ID} tabIndex={-1}>Your Saved Builds</h1>
         <p className="lede">Builds are saved in this browser. We check prices every night at the stores we track, and each build shows what changed since you saved it. Use Copy Link to open one on another device or send it to someone.</p>
         {saved.length > 0 && <button className="btn" onClick={onCompareAll}>Compare Two Builds</button>}
       </div>
@@ -115,13 +121,16 @@ export function SavedPage({ saved, alerts, onOpen, onRename, onDuplicate, onDele
         <div className="card-grid">
           {saved.map((s) => {
             const platform = PLATFORMS.find((p) => p.id === s.platform)!;
+            const tid = titleId('saved', s.id);
             return (
               <BuildCard
                 key={s.id}
                 platformId={s.platform}
                 selection={s.selection}
+                titleId={tid}
+                focusTitle
                 title={renaming === s.id ? (
-                  <form className="rename" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onRename(s.id, draft.trim()); setRenaming(null); }}>
+                  <form className="rename" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onRename(s.id, draft.trim()); setRenaming(null); focusLater(renameId(s.id)); }}>
                     <label className="sr" htmlFor={`rename-${s.id}`}>Build Name</label>
                     <input id={`rename-${s.id}`} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus maxLength={60} />
                     <button className="btn primary" type="submit">Save</button>
@@ -132,17 +141,21 @@ export function SavedPage({ saved, alerts, onOpen, onRename, onDuplicate, onDele
                 actions={confirmDelete === s.id ? (
                   <>
                     <span className="confirm">Delete this build?</span>
-                    <button className="btn danger" onClick={() => { onDelete(s.id); setConfirmDelete(null); }}>Delete</button>
-                    <button className="btn ghost" onClick={() => setConfirmDelete(null)}>Keep</button>
+                    <button className="btn danger" aria-describedby={tid} onClick={() => {
+                      const next = nextFocus(saved.map((x) => x.id), s.id);
+                      onDelete(s.id); setConfirmDelete(null);
+                      focusLater(next === null ? SAVED_HEADING_ID : titleId('saved', next));
+                    }}>Delete</button>
+                    <button className="btn ghost" aria-describedby={tid} autoFocus onClick={() => setConfirmDelete(null)}>Keep</button>
                   </>
                 ) : (
                   <>
-                    <button className="btn primary" onClick={() => onOpen(s)}>Open</button>
-                    <button className="btn" onClick={() => onCopyLink(s)}>Copy Link</button>
-                    <button className="btn ghost" onClick={() => { setRenaming(s.id); setDraft(s.name); }}>Rename</button>
-                    <button className="btn ghost" onClick={() => onCompare(s)}>Compare</button>
-                    <button className="btn ghost" onClick={() => onDuplicate(s)}>Duplicate</button>
-                    <button className="btn ghost" onClick={() => setConfirmDelete(s.id)}>Delete</button>
+                    <button className="btn primary" aria-describedby={tid} onClick={() => onOpen(s)}>Open</button>
+                    <button className="btn" aria-describedby={tid} onClick={() => onCopyLink(s)}>Copy Link</button>
+                    <button className="btn ghost" id={renameId(s.id)} aria-describedby={tid} onClick={() => { setRenaming(s.id); setDraft(s.name); }}>Rename</button>
+                    <button className="btn ghost" aria-describedby={tid} onClick={() => onCompare(s)}>Compare</button>
+                    <button className="btn ghost" aria-describedby={tid} onClick={() => onDuplicate(s)}>Duplicate</button>
+                    <button className="btn ghost" aria-describedby={tid} onClick={() => setConfirmDelete(s.id)}>Delete</button>
                   </>
                 )}
               />

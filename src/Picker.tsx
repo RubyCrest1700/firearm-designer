@@ -8,7 +8,7 @@ import { daysAgo, hasHistory, partSeries } from './data/history';
 import { PriceChart } from './PriceChart';
 import { isPlural, titleCase, withArticle } from './text';
 import type { Build, Issue, Part, Placement, Platform, PlatformModel, Severity, Slot } from './types';
-import { ChangeChip, FitTag, NewTabNote, issueClass, legalOnly, offerAgeText, shortDate, useDrawer } from './ui';
+import { ChangeChip, FitTag, NewTabNote, issueClass, legalOnly, offerAgeText, shortDate, titleId, useDrawer } from './ui';
 
 type SortKey = 'fit' | 'price' | 'picks';
 const SORT_KEYS: SortKey[] = ['fit', 'price', 'picks'];
@@ -128,6 +128,8 @@ export function Candidate({ part, open, issues, sev, selected, owned, onChoose, 
   const [lo, hi] = stockedRange(part);
   const fit: RegionState = sev === 'ok' || sev === 'info' ? 'ok' : sev;
   const label = best ? priceLabel(best) : '';
+  // The part's name describes each of the option's buttons to a screen reader.
+  const tid = titleId('option', part.id);
   return (
     <li className={'cand ' + fit + (selected ? ' selected' : '')}>
       <div className="cand-top">
@@ -138,7 +140,7 @@ export function Candidate({ part, open, issues, sev, selected, owned, onChoose, 
       </div>
       <div className="cand-mid">
         <div className="cand-body">
-          <h3 className="cand-name"><span className="brand-dim">{part.brand}</span> {part.name}</h3>
+          <h3 className="cand-name" id={tid}><span className="brand-dim">{part.brand}</span> {part.name}</h3>
           <ul className="specs">{part.specs.map((s) => <li key={s}>{s}</li>)}{part.weight && <li className="spec-weight" title={part.weight.published ? 'Listed weight' : 'Estimated weight'}>{part.weight.published ? '' : '≈ '}{part.weight.oz} oz</li>}</ul>
           {part.pick && <p className="pick-note">{part.pick.note}</p>}
           {issues.map((i, n) => <p key={n} className={issueClass('row-issue', i)}>{i.message}</p>)}
@@ -147,12 +149,12 @@ export function Candidate({ part, open, issues, sev, selected, owned, onChoose, 
           {best ? <span className="amt">{priceText(best)}</span> : <span className="amt dim">—</span>}
           {best && <span className="src">{retailerName(best.retailer)}{label ? ` · ${label}` : ''}</span>}
           <ChangeChip part={part} long />
-          {!selected && <button className="btn primary" onClick={() => onChoose(false)}>Add to Build</button>}
-          <button className={'own-btn' + (owned ? ' on' : '')} aria-pressed={owned} onClick={() => onChoose(true)}>{owned ? '✓ Owned' : 'I Own This'}</button>
+          {!selected && <button className="btn primary" aria-describedby={tid} onClick={() => onChoose(false)}>Add to Build</button>}
+          <button className={'own-btn' + (owned ? ' on' : '')} aria-pressed={owned} aria-describedby={tid} onClick={() => onChoose(true)}>{owned ? '✓ Owned' : 'I Own This'}</button>
         </div>
       </div>
       {/* A part with no offers (sold only by a paused retailer) has no retailers to compare. */}
-      {part.offers.length > 0 && <button className="compare" aria-expanded={showPrices} onClick={() => setShowPrices(!showPrices)}>
+      {part.offers.length > 0 && <button className="compare" aria-expanded={showPrices} aria-describedby={tid} onClick={() => setShowPrices(!showPrices)}>
         <span>{part.offers.length > 1 ? `Compare ${part.offers.length} Retailers` : 'View Retailer'}</span>
         {hi > lo && !part.offers.some(isEstimate) && <span className="save">Save Up to {money(hi - lo)}</span>}
         <span className="chev" aria-hidden="true">{showPrices ? '−' : '+'}</span>

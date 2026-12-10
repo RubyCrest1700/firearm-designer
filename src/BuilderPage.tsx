@@ -18,7 +18,7 @@ import type { Build, Issue, Part, Platform, Side, Slot, Tier } from './types';
 import { GuideLinks } from './GuideLinks';
 import { OwnedFinder } from './OwnedFinder';
 import { Picker } from './Picker';
-import { ChangeChip, FitTag, LegalNotice, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, issueClass, issueLabel, legalOnly, useMedia } from './ui';
+import { ChangeChip, FitTag, LegalNotice, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
 
 export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts }: {
   platformId: string; startPart: Part | null; setPlatformId: (id: string) => void; selection: Selection; setSelection: (s: Selection) => void;
@@ -353,7 +353,7 @@ export function PartsList({ platform, build, issues, states, hover, onHover, onO
                   <button className="part-main" onClick={() => onOpen(slot.id)}>
                     <span className="part-slot">{slot.name}{!slot.required && <span className="opt">Optional</span>}</span>
                     {part ? (
-                      <span className="part-name picked"><span className="part-text"><span className="brand-dim">{part.brand}</span> {part.name}</span><FflTag part={part} /><span className="sr">. Change</span></span>
+                      <span className="part-name picked"><span className="part-text" id={titleId('row', slot.id)}><span className="brand-dim">{part.brand}</span> {part.name}</span><FflTag part={part} /><span className="sr">. Change</span></span>
                     ) : other ? (
                       <span className="part-name">Your own {slot.name.toLowerCase()} <span className="brand-dim">(not in our list, so its fit isn't checked)</span></span>
                     ) : (
@@ -366,7 +366,7 @@ export function PartsList({ platform, build, issues, states, hover, onHover, onO
                       : own && offer ? <><s className="amt dim">{money(offer.price)}</s><span className="src owned-note">You Own It</span></>
                       : offer ? <><span className="amt">{money(offer.price)}</span><span className="src">{part && <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />}{label ? `\u00a0· ${label}` : ''}<OutOfStockTag offer={offer} /></span>{part && <ChangeChip part={part} />}</> : <span className="amt dim">—</span>}
                     {part && (
-                      <button className={'own-btn' + (own ? ' on' : '')} aria-pressed={own} onClick={() => onToggleOwn(slot.id)}
+                      <button className={'own-btn' + (own ? ' on' : '')} aria-pressed={own} aria-describedby={titleId('row', slot.id)} onClick={() => onToggleOwn(slot.id)}
                         title={own ? "Count this part's price in the total again" : 'Already have this part? It stays in the fit checks but leaves the total.'}>
                         {own ? '✓ Owned' : 'I Own This'}
                       </button>

@@ -5,12 +5,17 @@ import { type CompareItem } from './Compare';
 import { FEATURED, TIER_LABEL, buildOf, selectionFromParts, type FeaturedBuild } from './store';
 import { communityLive, featuredBuilds, listBuilds, myVotes, reportBuild, setVote, type CommunityBuild, type CommunitySort } from './community';
 import type { Build, Part } from './types';
-import { BuildCard, shortDate } from './ui';
+import { BuildCard, nextFocus, shortDate, titleId, useFocusLater } from './ui';
 
 function topParts(build: Build) {
   return Object.values(build).filter((p): p is Part => !!p)
     .sort((a, b) => (bestOffer(b)?.price ?? 0) - (bestOffer(a)?.price ?? 0)).slice(0, 3);
 }
+
+/** The id of the All Shared Builds heading, which takes the focus when a report leaves a list with no builds. */
+export const SHARED_HEADING_ID = 'shared-heading';
+/** The page's two lists of shared builds. A build can be in both, so each card's title id names its list. */
+type SharedList = 'featured' | 'shared';
 
 const SORT_LABEL: [CommunitySort, string][] = [['top', 'Top Voted'], ['new', 'Newest'], ['bought', 'Most Bought']];
 /** The platform filter's choices, each with its chip's label: everything, a family, or one platform. */
@@ -67,7 +72,9 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
   /** The filter and sort the list on the page was loaded for. While another choice's list is on its way, the list shown isn't that choice's. Empty after a failed load: the empty list left then is no choice's. */
   const listFor = useRef(`${filter} ${sort}`);
   const [votes, setVotes] = useState(myVotes);
+  /** The card asking Report this build?: its list and the build's id. */
   const [confirmReport, setConfirmReport] = useState<string | null>(null);
+  const focusLater = useFocusLater();
   const isPlatform = PLATFORMS.some((p) => p.id === filter);
   const matches = (pid: string) => {
     const p = PLATFORMS.find((x) => x.id === pid);
@@ -100,25 +107,32 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
     const on = !votes.has(b.id);
     try { replace(await setVote(b.id, on)); setVotes(myVotes()); } catch (e) { onToast((e as Error).message); }
   };
-  const report = async (b: CommunityBuild) => {
+  const report = async (b: CommunityBuild, list: SharedList) => {
     try {
       await reportBuild(b.id);
-      setBuilds((list) => list?.filter((x) => x.id !== b.id) ?? null);
-      setFeatured((list) => list.filter((x) => x.id !== b.id));
+      // The reported card's place goes to the next card in its list, or the one before it, or the list heading.
+      const next = nextFocus((list === 'featured' ? featured : builds ?? []).map((x) => x.id), b.id);
+      setBuilds((all) => all?.filter((x) => x.id !== b.id) ?? null);
+      setFeatured((all) => all.filter((x) => x.id !== b.id));
+      focusLater(next === null ? SHARED_HEADING_ID : titleId(list, next));
       onToast('Thanks. Builds reported by several people are hidden.');
     } catch (e) { onToast((e as Error).message); }
     setConfirmReport(null);
   };
 
-  const card = (b: CommunityBuild, rank?: number) => {
+  const card = (b: CommunityBuild, list: SharedList, rank?: number) => {
     const sel = selectionFromParts(b.platform, b.parts);
     const { platform, build } = buildOf(b.platform, sel);
     const voted = votes.has(b.id);
+    const tid = titleId(list, b.id);
+    const asking = `${list} ${b.id}`;
     return (
       <BuildCard
         key={b.id}
         platformId={b.platform}
         selection={sel}
+        titleId={tid}
+        focusTitle
         badge={rank !== undefined ? <span className="tier-badge value">#{rank + 1} This Week</span> : undefined}
         title={b.name}
         meta={<>{platform.name} · {partsLabel(partIds(sel).length)} · Shared {shortDate(b.createdAt, true)}</>}
@@ -130,22 +144,22 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
             <span>{b.clicks} buy click{b.clicks === 1 ? '' : 's'}</span>
           </p>
         </>}
-        actions={confirmReport === b.id ? (
+        actions={confirmReport === asking ? (
           <>
             <span className="confirm">Report this build?</span>
-            <button className="btn danger" onClick={() => void report(b)}>Report</button>
-            <button className="btn ghost" onClick={() => setConfirmReport(null)}>Cancel</button>
+            <button className="btn danger" aria-describedby={tid} onClick={() => void report(b, list)}>Report</button>
+            <button className="btn ghost" aria-describedby={tid} autoFocus onClick={() => setConfirmReport(null)}>Cancel</button>
           </>
         ) : (
           <>
-            <button className={'btn vote' + (voted ? ' on' : '')} aria-pressed={voted} onClick={() => void toggleVote(b)}>
+            <button className={'btn vote' + (voted ? ' on' : '')} aria-pressed={voted} aria-describedby={tid} onClick={() => void toggleVote(b)}>
               ▲ {voted ? 'Voted' : 'Vote'}
             </button>
-            <button className="btn primary" onClick={() => { noteScroll(); onOpen(b); }}>Open in Builder</button>
-            <button className="btn ghost" onClick={() => onSave(b.name, b.platform, sel)}>Save</button>
-            <button className="btn ghost" onClick={() => onCopyLink(b)}>Copy Link</button>
-            <button className="btn ghost" onClick={() => { noteScroll(); onCompare({ kind: 'Community', name: b.name, platform: b.platform, selection: sel }); }}>Compare</button>
-            <button className="btn ghost" onClick={() => setConfirmReport(b.id)}>Report</button>
+            <button className="btn primary" aria-describedby={tid} onClick={() => { noteScroll(); onOpen(b); }}>Open in Builder</button>
+            <button className="btn ghost" aria-describedby={tid} onClick={() => onSave(b.name, b.platform, sel)}>Save</button>
+            <button className="btn ghost" aria-describedby={tid} onClick={() => onCopyLink(b)}>Copy Link</button>
+            <button className="btn ghost" aria-describedby={tid} onClick={() => { noteScroll(); onCompare({ kind: 'Community', name: b.name, platform: b.platform, selection: sel }); }}>Compare</button>
+            <button className="btn ghost" aria-describedby={tid} onClick={() => setConfirmReport(asking)}>Report</button>
           </>
         )}
       />
@@ -167,13 +181,13 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
       {featured.length > 0 && (
         <section className="community-section">
           <h2 className="section-title">Featured This Week</h2>
-          <div className="card-grid">{featured.map((b, i) => card(b, i))}</div>
+          <div className="card-grid">{featured.map((b, i) => card(b, 'featured', i))}</div>
         </section>
       )}
 
       <section className="community-section">
         <div className="section-head">
-          <h2 className="section-title">All Shared Builds</h2>
+          <h2 className="section-title" id={SHARED_HEADING_ID} tabIndex={-1}>All Shared Builds</h2>
           <div className="segctl" role="group" aria-label="Sort by">
             {SORT_LABEL.map(([k, label]) => (
               <button key={k} aria-pressed={sort === k} className={sort === k ? 'on' : ''} onClick={() => { rememberCommunity({ sort: k }); setSort(k); }}>{label}</button>
@@ -196,7 +210,7 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
             <p>Be the first. Put together a complete build, then press Share to Community.</p>
             <div className="build-card-actions"><button className="btn primary" onClick={onStart}>Start a Build</button></div>
           </div>
-        ) : <div className="card-grid">{builds.map((b) => card(b))}</div>}
+        ) : <div className="card-grid">{builds.map((b) => card(b, 'shared'))}</div>}
       </section>
 
       <section className="community-section">
@@ -205,12 +219,14 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
         <div className="card-grid">
           {starters.map((fb) => {
             const { build } = buildOf(fb.platform.id, fb.selection);
+            const tid = titleId('starter', fb.id);
             return (
               <BuildCard
                 key={fb.id}
                 className="starter"
                 platformId={fb.platform.id}
                 selection={fb.selection}
+                titleId={tid}
                 badge={<span className={'tier-badge ' + fb.tier}>{TIER_LABEL[fb.tier]}</span>}
                 title={fb.name}
                 meta={<>{fb.platform.family} · {partsLabel(partIds(fb.selection).length)}</>}
@@ -219,9 +235,9 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
                   <ul className="highlights">{topParts(build).map((p) => <li key={p.id}><span className="brand-dim">{p.brand}</span> {p.name}</li>)}</ul>
                 </>}
                 actions={<>
-                  <button className="btn primary" onClick={() => { noteScroll(); onOpenStarter(fb); }}>Open in Builder</button>
-                  <button className="btn" onClick={() => onSave(fb.name, fb.platform.id, fb.selection)}>Save</button>
-                  <button className="btn ghost" onClick={() => { noteScroll(); onCompare({ kind: 'Starter Build', name: fb.name, platform: fb.platform.id, selection: fb.selection }); }}>Compare</button>
+                  <button className="btn primary" aria-describedby={tid} onClick={() => { noteScroll(); onOpenStarter(fb); }}>Open in Builder</button>
+                  <button className="btn" aria-describedby={tid} onClick={() => onSave(fb.name, fb.platform.id, fb.selection)}>Save</button>
+                  <button className="btn ghost" aria-describedby={tid} onClick={() => { noteScroll(); onCompare({ kind: 'Starter Build', name: fb.name, platform: fb.platform.id, selection: fb.selection }); }}>Compare</button>
                 </>}
               />
             );

@@ -69,6 +69,8 @@ h1, h2, h3, p { margin: 0; }
 a { color: var(--blue); }
 :focus-visible { outline: 2px solid var(--cta); outline-offset: 2px; }
 .site-header :focus-visible, .site-footer :focus-visible { outline-color: var(--cta-on-navy); }
+/* The plain ring is under 3:1 on the drawing's blue and the toast's navy; the header's orange is over it. */
+.bp-strip :focus-visible, .toast button:focus-visible { outline-color: var(--cta-on-navy); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 .site { min-height: 100vh; display: flex; flex-direction: column; }
