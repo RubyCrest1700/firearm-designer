@@ -3687,6 +3687,13 @@ test('the picker draws a part\'s price chart only while its shown price is live,
   // A live price cheaper than the estimate beside it is shown, with its chart.
   setPrice(t, [...liveOffer(240), { retailer: 'BRN', price: 250, inStock: true }], SERIES);
   assert.match(candidate(part(ar15, MOVER)), chart, 'cheaper live');
+  // A dated List Price or Factory Part is checked by hand, not an estimate: it keeps its chart, though the nightly job never read it.
+  for (const [offer, why] of [[LIST, 'list price'], [FACTORY_DATED, 'dated factory part']] as const) {
+    setPrice(t, [offer], SERIES);
+    const best = bestOffer(part(ar15, MOVER))!;
+    assert.ok(!best.checkedAt && best.asOf && !isEstimate(best), why);
+    assert.match(candidate(part(ar15, MOVER)), chart, why);
+  }
 });
 
 test('a build with no live part draws as flat data', (t) => {
