@@ -104,6 +104,7 @@ import type { CommunityBuild } from '../src/community';
 import { nameWithArticle } from '../src/text';
 import { PLATFORM_NAMES as WORKER_PLATFORM_NAMES, nameWithArticle as workerNameWithArticle } from '../worker/src/share.js';
 import { TIER_LABEL } from '../src/store';
+import * as Store from '../src/store';
 import { ALERTS_BEHIND, ALERTS_UNREACHABLE, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, loadAlertsUnsent, signUpForAlerts, storeAlertsUnsent } from '../src/alerts';
 import { COMMUNITY_LOAD_FAILED, CommunityChoices } from '../src/Compare';
 import * as CommunityView from '../src/CommunityPage';
@@ -2118,7 +2119,7 @@ test('Copy Parts List copies plain text: the total, each part to buy with its st
   // The wiring, pinned as text. The summary hands the build's own issues to the text, so the Legal lines can't be
   // dropped without a test failing; the box to copy by hand starts hidden and shows only when the copy is refused.
   const src = readFileSync('src/BuilderPage.tsx', 'utf8');
-  assert.ok(src.includes('  const partsText = () => partsListText(platform, build, owned, issues);'));
+  assert.ok(src.includes('  const partsText = () => partsListText(platform, build, owned, issues, shareLink?.());'));
   assert.equal(src.match(/partsListText\(/g)?.length, 1);
   assert.ok(src.includes('  const [partsShown, setPartsShown] = useState(false);'));
   assert.ok(src.includes('  const copyParts = async () => setPartsShown(!(await onCopyParts?.(partsText())));'));
@@ -10342,7 +10343,7 @@ function printRules(css: string): { selectors: string[]; body: string }[] {
 const printHidden = (css: string) => printRules(css).filter((r) => /display:\s*none/.test(r.body)).flatMap((r) => r.selectors);
 
 /** The app's print block hides these: the site's chrome and the controls that only work on screen. */
-const PRINT_HIDDEN_APP = ['.skip-link', '.site-header', '.site-footer', '.dock', '.toast', '.drawer-wrap', '.pmenu', '.model-row', '.bp-toolbar', '.bp-zoom',
+const PRINT_HIDDEN_APP = ['.skip-link', '.site-header', '.dock', '.toast', '.drawer-wrap', '.pmenu', '.model-row', '.bp-toolbar', '.bp-zoom',
   '.total-actions', '.save-form', '.parts-text', '.segments', '.btn', '.own-btn', '.mount-ctl'];
 /** And never these: the build's name, the drawing, the parts and their stores, the total with its notes, the Legal notice and Heads Up. */
 const PRINT_KEPT_APP = ['.builder-head', '.blueprint', '.bp-canvas', '.title-block', '.parts', '.part-row', '.part-main', '.part-name', '.part-price', '.summary', '.card',
@@ -10441,7 +10442,7 @@ test('the guide and platform pages print without their header, menu and footer',
     const css = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).find((c) => c.includes('.site-header{'))!;
     assert.ok(css, 'the page stylesheet');
     const hidden = printHidden(css);
-    for (const sel of ['.skip-link', '.site-header', '.site-footer']) assert.ok(hidden.includes(sel), sel);
+    for (const sel of ['.skip-link', '.site-header']) assert.ok(hidden.includes(sel), sel);
     for (const keep of ['.legal-notice', '.parts', '.starter', '.card', '.fit-row', '.grid']) {
       for (const sel of hidden) assert.ok(!new RegExp(`${keep.replace('.', '\\.')}(?![\\w-])`).test(sel), `${sel} would hide ${keep}`);
     }
@@ -10449,5 +10450,101 @@ test('the guide and platform pages print without their header, menu and footer',
     assert.match(all, /--ink:\s*#000/);
     assert.match(all, /--surface:\s*#fff/);
     assert.doesNotMatch(all, /attr\(href\)/);
+  }
+});
+
+test("a printed build keeps the app footer's FFL note and leaves the rest of the footer off", () => {
+  // The footer's markup: the FFL note is the last paragraph of the footer's last column, as written.
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  const footer = app.slice(app.indexOf('<footer className="site-footer">'), app.indexOf('</footer>') + '</footer>'.length);
+  assert.ok(footer.includes('<div className="wrap footer-row">'));
+  assert.match(footer, new RegExp(`<p>${FFL_FOOTER.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</p>\\n\\s*</div>\\n\\s*</div>\\n\\s*</footer>$`));
+  assert.equal(footer.match(/<div>/g)?.length, 2, 'two columns');
+  // Print hides exactly the first column and the other paragraphs of the last one, so only the FFL note is left.
+  const css = readFileSync('src/styles.css', 'utf8');
+  const hidden = printHidden(css);
+  assert.deepEqual(hidden.filter((s) => /site-footer|footer-row|foot-/.test(s)).sort(),
+    ['.site-footer .footer-row > div:first-child', '.site-footer .footer-row > div:last-child > p:not(:last-child)']);
+  // And it prints black on white, like the rest of the sheet.
+  const rule = printRules(css).find((r) => r.selectors.includes('.site-footer'));
+  assert.ok(rule, 'a print rule for the footer');
+  assert.match(rule!.body, /background:\s*none/);
+  assert.match(rule!.body, /color:\s*#000/);
+});
+
+test("the guide and platform pages print their footer's serialized-parts sentence and nothing else of the footer", () => {
+  for (const html of [indexPage(), platformPage(PAGE_VIEWS[0]), guidePage(GUIDES[0])]) {
+    const css = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).find((c) => c.includes('.site-header{'))!;
+    const footer = html.slice(html.indexOf('<footer class="site-footer"><div class="wrap">'), html.indexOf('</footer>'));
+    const paras = [...footer.matchAll(/<p[ >][\s\S]*?<\/p>/g)].map((m) => m[0]);
+    assert.equal(paras.length, 4);
+    assert.ok(paras[2].includes('Parts that are serialized and treated as the firearm under federal law ship to a licensed dealer, and laws vary by state.'), 'the third paragraph');
+    assert.deepEqual(printHidden(css).filter((s) => /site-footer|foot/.test(s)), ['.site-footer .wrap>p:not(:nth-of-type(3))']);
+  }
+});
+
+/* ------------------------------------------------------------------ copied parts list: the build's link */
+
+const OPEN_BUILD_TEXT = 'Open this build:';
+
+test('the copied parts list label is the owner-approved wording', () => {
+  assert.equal(BuyList.OPEN_BUILD_LABEL, OPEN_BUILD_TEXT);
+  const src = readFileSync('src/partsList.ts', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes(`/** Owner-approved wording (2026-12-10). */\nexport const OPEN_BUILD_LABEL = '${OPEN_BUILD_TEXT}';`));
+  assert.equal(src.split(`'${OPEN_BUILD_TEXT}'`).length - 1, 1, 'written once');
+});
+
+test("given the build's link, the copied parts list ends with exactly one line for it, after everything else", () => {
+  const { platform, sel, build, owned } = whereToBuyFixture();
+  const legal: Issue = { severity: 'warn', slots: ['barrel', 'stock'], message: SBR_MESSAGE, legal: true };
+  const link = 'https://example.test/?b=ar15~made-up';
+  for (const issues of [[], [legal]]) {
+    const before = BuyList.partsListText(platform, build, owned, issues);
+    const after = BuyList.partsListText(platform, build, owned, issues, link);
+    assert.equal(after, `${before}\nOpen this build: ${link}`);
+    assert.equal(after.split('\n').filter((l: string) => l.startsWith(OPEN_BUILD_TEXT)).length, 1);
+  }
+  // No link, or an empty one: the list is exactly the old one.
+  assert.equal(BuyList.partsListText(platform, build, owned, [], undefined), BuyList.partsListText(platform, build, owned, []));
+  assert.equal(BuyList.partsListText(platform, build, owned, [], ''), BuyList.partsListText(platform, build, owned, []));
+  // An empty build has no line, even with a link.
+  const empty = toBuild(platform, {});
+  assert.equal(BuyList.partsListText(platform, empty, ownedOf({}), [], link), BuyList.partsListText(platform, empty, ownedOf({}), []));
+  assert.doesNotMatch(BuyList.partsListText(platform, empty, ownedOf({}), [], link), /Open this build/);
+  assert.ok(sel);
+});
+
+test("the copied list's link is the build's share link, the same one Copy Link and Send Link give", () => {
+  // The app hands the builder the very call Copy Link makes, with the same arguments (community build included).
+  const app = readFileSync('src/App.tsx', 'utf8');
+  const ARGS = 'platformId, selOf(platformId), communityOpen?.platform === platformId ? communityOpen.id : undefined';
+  assert.ok(app.includes(`onCopyLink={() => copyLink(${ARGS})}`));
+  assert.ok(app.includes(`shareLink={() => shareUrl(${ARGS})}`));
+  assert.equal(app.match(/shareLink=\{/g)?.length, 1);
+  assert.ok(app.includes('    const url = shareUrl(pid, sel, communityId);'), 'Copy Link and Send Link use shareUrl');
+  // The builder passes it to the summary, and the summary puts it in the one text it copies and shows.
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.ok(src.includes('  const partsText = () => partsListText(platform, build, owned, issues, shareLink?.());'));
+  assert.equal(src.match(/partsListText\(/g)?.length, 1);
+  assert.ok(src.includes('  const copyParts = async () => setPartsShown(!(await onCopyParts?.(partsText())));'));
+  assert.ok(src.includes('{partsShown && chosen.length > 0 && <PartsTextBox text={partsText()} onClose={() => setPartsShown(false)} />}'));
+  assert.ok(builderSummaryTag(src).includes(' shareLink={shareLink} '));
+  assert.equal(src.match(/shareLink=\{/g)?.length, 1);
+  assert.ok(src.includes('  shareLink?: () => string;'), 'BuilderPage takes it');
+  // For a real build, the line is that build's share link.
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { value: { search: '', origin: 'https://example.test', pathname: '/' }, configurable: true });
+  try {
+    for (const [p, s] of [[ar15, baseSelection(ar15)], [glock, { ...baseSelection(glock), '+slide': 'own' }]] as [Platform, Selection][]) {
+      const b = toBuild(p, s);
+      const url = Store.shareUrl(p.id, s);
+      assert.ok(url.startsWith('https://example.test/?b='), url);
+      const lines = BuyList.partsListText(p, b, ownedOf(s), issuesFor(p, b), url).split('\n');
+      assert.equal(lines.at(-1), `Open this build: ${url}`);
+      assert.equal(lines.at(-2), 'Always confirm the price at the retailer.');
+      assert.equal(Store.shareUrl(p.id, s, 'community-id'), url, 'a community build gets the same link while the share service is off');
+    }
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'location', had); else delete (globalThis as { location?: unknown }).location;
   }
 });
