@@ -5,7 +5,7 @@
  */
 import { PLATFORMS, PRICES_READ_AT } from '../data';
 import { buyUrl, retailerName } from '../data/retailers';
-import { bestOffer, estimateNote, estimatedCount, isEstimate, money, noPriceNote, partsLabel, presetSelection, priceLabel, priceText, unpricedCount, worst } from '../engine';
+import { OUT_OF_STOCK_LABEL, bestOffer, estimateNote, estimatedCount, isEstimate, isLiveOutOfStock, money, noPriceNote, partsLabel, presetSelection, priceLabel, priceText, unpricedCount, worst } from '../engine';
 import type { Part, Platform, Severity, Tier } from '../types';
 import { GUIDES, type AcrossChart, type FitChart, type Guide, type PairChart } from './content';
 import { nameWithArticle, titleCase } from '../text';
@@ -182,7 +182,7 @@ export function priceHtml(part: Part) {
   const store = retailerName(o.retailer);
   const href = buyUrl(o, `${part.brand} ${part.name}`);
   const label = priceLabel(o).toLowerCase();
-  const when = o.checkedAt ? `checked ${shortDate(o.checkedAt)}` : o.asOf ? `${label}, checked ${shortDate(o.asOf)}` : o.basis === 'factory' ? 'factory part, estimated' : 'estimate';
+  const when = o.checkedAt ? `${isLiveOutOfStock(o) ? `${OUT_OF_STOCK_LABEL.toLowerCase()}, ` : ''}checked ${shortDate(o.checkedAt)}` : o.asOf ? `${label}, checked ${shortDate(o.asOf)}` : o.basis === 'factory' ? 'factory part, estimated' : 'estimate';
   // A store that isn't in RETAILERS gets no link (buyUrl gives nothing for it).
   const at = href ? `<a href="${esc(href)}" rel="sponsored nofollow noopener" target="_blank">${esc(store)}</a>` : esc(store);
   return `<p class="price"><b>${priceText(o)}</b> at ${at} <span class="muted">(${when})</span></p>`;

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { PLATFORMS, canonicalPlatform } from './data';
 import type { RegionState } from './Blueprint';
 import { Blueprint } from './drawings';
-import { ESTIMATE_LABEL, bestOffer, estimateNote, isEstimate, money, noPriceNote, ownedOf, partIds, totalNotes, type Selection } from './engine';
+import { ESTIMATE_LABEL, OUT_OF_STOCK_LABEL, bestOffer, estimateNote, isEstimate, isLiveOutOfStock, money, noPriceNote, ownedOf, partIds, totalNotes, type Selection } from './engine';
 import { FEATURED, buildOf, estimatedOf, isRecord, isSelection, isText, selectionFromParts, storedSelection, totalOf, unlistedNote, unlistedParts, unpricedOf, type SavedBuild } from './store';
 import { TAB_COMPARE_KEY } from './draft';
 import { getBuild, listBuilds, type CommunityBuild } from './community';
@@ -225,7 +225,7 @@ function PartCell({ f, slot }: { f: Facts; slot: Slot }) {
     <span className="cmp-cell">
       <span><span className="brand-dim">{part.brand}</span> {part.name}</span>
       <span className="cmp-price">
-        {f.owned.owned.has(slot.id) ? <span className="owned-note">You Own It</span> : best ? <span>{money(best.price)}{isEstimate(best) && <small className="to-buy"> {ESTIMATE_LABEL}</small>}</span> : '—'}
+        {f.owned.owned.has(slot.id) ? <span className="owned-note">You Own It</span> : best ? <span>{money(best.price)}{isEstimate(best) && <small className="to-buy"> {ESTIMATE_LABEL}</small>}{isLiveOutOfStock(best) && <small className="oos"> {OUT_OF_STOCK_LABEL}</small>}</span> : '—'}
         {fit && <span className={'fit-tag ' + f.states[slot.id]}>{fit}</span>}
       </span>
     </span>
