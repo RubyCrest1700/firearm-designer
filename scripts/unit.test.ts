@@ -8779,12 +8779,16 @@ const drawnPart = (p: Platform, slot: string, id: string) => {
 };
 /** The Sig grip modules traced with their photo's front face: the frame is cut back to that face, which takes many points. */
 const FRONT_MODULES = { wilson365: ['p365', 'p365-grip-wilson'], wilson: ['p320', 'p-grip-wilson'], axg: ['p320', 'p-grip-axg'], sub: ['p320', 'p-grip-sub'] } as const;
-/** Measured 2026-12-10 after the front modules' outlines were simplified: the biggest outline was the P320 X-Carry module's
- *  (24.9 KB), the biggest drawing the AR-15 with the MOE SL stock (103 KB). A drawing that outgrows these draws slowly on a phone. */
+/** Points in each front module's drawn outline, in its factory build, at OUTLINE_TOL. */
+const FRONT_OUTLINE_POINTS: Record<keyof typeof FRONT_MODULES, number> = { wilson365: 177, wilson: 183, axg: 142, sub: 75 };
+/** Measured 2026-12-10 after the front modules' outlines were simplified: the biggest path among a part's own slot pieces was
+ *  the P320 X-Carry module's outline (24.9 KB), the biggest drawing the AR-15 with the MOE SL stock (103 KB). A drawing that
+ *  outgrows these draws slowly on a phone. Only the part's own slot pieces count toward OUTLINE_MAX: a path drawn outside them
+ *  (some are bigger than OUTLINE_MAX) is checked through the whole drawing's limit only. */
 const OUTLINE_MAX = 40_000;
 const DRAWING_MAX = 120_000;
 
-test('every part draws within the size budget: its biggest path and the whole builder drawing', () => {
+test("every part draws within the size budget: the biggest path among its own slot's pieces, and the whole builder drawing", () => {
   const over: string[] = [];
   let parts = 0;
   const seen = new Set<string>();
@@ -8832,6 +8836,9 @@ test('simplify keeps the end points, drops points in line and stays within its t
   assert.deepEqual(simplify([0, 0, 1, 0.0009, 2, 0], 0.001, false), [0, 0, 2, 0]);
   // A point just past the tolerance stays.
   assert.deepEqual(simplify([0, 0, 1, 0.0011, 2, 0], 0.001, false), [0, 0, 1, 0.0011, 2, 0]);
+  // Distance is to the segment kept, not the line through it: a point beyond its end, in line with it, stays.
+  assert.deepEqual(simplify([0, 0, 4, 0, 1, 0], 0.001, false), [0, 0, 4, 0, 1, 0]);
+  assert.deepEqual(simplify([0, 0, 2, 0, -1, 0, 3, 0], 0.001, false), [0, 0, 2, 0, -1, 0, 3, 0]);
   // A closed outline: the points along each side of a square go, the corners stay, in their order from the first point.
   assert.deepEqual(simplify([0, 0, 1, 0, 2, 0, 2, 1, 2, 2, 1, 2, 0, 2, 0, 1], 0.001), [0, 0, 2, 0, 2, 2, 0, 2]);
   // The closing side counts: (0, 1) lies on it when the outline is closed, but ends the line when it is open.
@@ -8881,6 +8888,10 @@ test('the front-faced Sig grip modules draw a simplified outline no more than 0.
     const [pid, id] = FRONT_MODULES[key];
     const frameD = drawnPart(platform(pid), 'grip', id).own.join('').match(/ d="([^"]*)"/)![1];
     assert.ok(frameD.length < OUTLINE_MAX, `${id}: ${frameD.length} B`);
+    // The outline drawn (the frame path's first subpath; the trigger guard's opening follows it) has the points simplify
+    // gives at OUTLINE_TOL, counted 2026-12-10: a looser tolerance in the drawing drops points, a tighter one adds them.
+    const outline = frameD.slice(0, frameD.indexOf('Z'));
+    assert.equal(outline.match(/[ML]/g)!.length, FRONT_OUTLINE_POINTS[key], `${id} outline points`);
   }
 });
 
