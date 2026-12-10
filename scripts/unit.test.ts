@@ -8386,7 +8386,8 @@ test('with no live prices at all the catalog still builds and every page still r
       const list = strip(renderToStaticMarkup(createElement(PartsList, { platform: p, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf(sel), onToggleOwn: noop })));
       neverPrints(list, where);
       // The store name is a link since 2026-11-27 (P3); the label is the row's words with the link's tags taken off.
-      const labels = [...list.matchAll(/<span class="src">((?:<a [^>]*>[^<]*<\/a>)?[^<]*)<\/span>/g)].map((m) => m[1].replace(/<[^>]*>/g, ''));
+      // Since 2026-12-10 (PR C) the link ends with its screen-reader-only words, taken off with it.
+      const labels = [...list.matchAll(/<span class="src">((?:<a [^>]*>[^<]*<span class="sr">[^<]*<\/span><\/a>)?[^<]*)<\/span>/g)].map((m) => m[1].replace(/<span class="sr">[^<]*<\/span>/, '').replace(/<[^>]*>/g, ''));
       assert.equal(labels.length, chosen.length - none, where);
       for (const label of labels) assert.ok(NOT_LIVE_LABELS.some((l) => label.endsWith(`\u00a0· ${l}`)), `${where}: ${label}`);
     }
@@ -9057,7 +9058,8 @@ test('the platform pages say Search <store> for a search link, every store link 
   for (const v of PAGE_VIEWS) for (const x of v.parts) {
     const o = bestOffer(x);
     if (!o) continue;
-    assert.ok(priceHtml(x).includes(`>${o.url ? '' : 'Search '}${retailerName(o.retailer)}${NEW_TAB_SR}</a> `), x.id);
+    // The pages escape the name (Smith &amp; Wesson).
+    assert.ok(priceHtml(x).includes(`>${o.url ? '' : 'Search '}${amp(retailerName(o.retailer))}${NEW_TAB_SR}</a> `), x.id);
   }
   // Every store link on the real pages ends with the words, and the pages' own CSS hides them the way the app's .sr does.
   const appSr = readFileSync('src/styles.css', 'utf8').match(/^\.sr \{ (.*) \}$/m)![1].replace(/: /g, ':').replace(/; /g, ';').replace(/;$/, '');
@@ -9083,9 +9085,10 @@ test('every new-tab store link under src/ carries the screen-reader words; Compa
   assert.equal(pageLinks.length, 1);
   assert.ok(pageLinks[0].includes('<span class="sr"> ${NEW_TAB_NOTE}</span>'));
   assert.doesNotMatch(readFileSync('src/Compare.tsx', 'utf8'), /target="_blank"|rel="sponsored/);
-  // The words are written once, in the constant.
+  // The words are written once, in the constant (App.tsx has the phrase only in a comment about header links).
   for (const f of readdirSync('src', { recursive: true }).map(String).filter((n) => /\.(tsx?|css)$/.test(n))) {
-    const n = (readFileSync(`src/${f}`, 'utf8').match(/opens in a new tab/gi) ?? []).length;
+    const n = (readFileSync(`src/${f}`, 'utf8').match(/\(opens in a new tab\)/gi) ?? []).length;
     assert.equal(n, f.replace(/\\/g, '/') === 'data/retailers.ts' ? 1 : 0, f);
   }
+  assert.ok(readFileSync('src/App.tsx', 'utf8').includes('/** A header link to one of the app\'s pages: a real link, so it opens in a new tab like any other.'));
 });

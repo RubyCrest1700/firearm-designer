@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { PLATFORMS } from './data';
-import { buyUrl, retailerName } from './data/retailers';
+import { buyUrl, retailerName, storeLinkText } from './data/retailers';
 import { OUT_OF_STOCK_LABEL, bestOffer, encodeMount, estimateNote, estimatedCount, isEstimate, isLiveOutOfStock, money, noPriceNote, ownedOf, placementOf, presetSelection, baseSelection, priceLabel, singleRetailerCarts, stockedRange, toBuild, totalNotes, unpricedCount, type Owned, type RetailerCart, type Selection } from './engine';
 import { CONFIRM_PRICE_NOTE, COPY_BY_HAND_LABEL, COPY_PARTS_LABEL, WHERE_TO_BUY_TITLE, buyRows, notListedLine, partsListText } from './partsList';
 import type { Offer } from './types';
@@ -18,7 +18,7 @@ import type { Build, Issue, Part, Platform, Side, Slot, Tier } from './types';
 import { GuideLinks } from './GuideLinks';
 import { OwnedFinder } from './OwnedFinder';
 import { Picker } from './Picker';
-import { ChangeChip, FitTag, LegalNotice, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, issueClass, issueLabel, legalOnly, useMedia } from './ui';
+import { ChangeChip, FitTag, LegalNotice, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, issueClass, issueLabel, legalOnly, useMedia } from './ui';
 
 export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts }: {
   platformId: string; startPart: Part | null; setPlatformId: (id: string) => void; selection: Selection; setSelection: (s: Selection) => void;
@@ -257,13 +257,14 @@ function opticTag(optic?: Part) {
 
 /**
  * A store's name as a link to the part there: its product page when we have one, else the store's search for the
- * part (buyUrl), marked and counted like the picker's retailer links. A store we can't link shows as plain text.
- * These are plain links to the store, not affiliate links.
+ * part (buyUrl), read "Search <store>" then (storeLinkText), marked and counted like the picker's retailer links, and
+ * ending with the screen-reader-only new-tab words. A store we can't link shows as plain text. A cart passes the
+ * part's name as children, which shows instead. These are plain links to the store, not affiliate links.
  */
 export function StoreLink({ offer, part, onBuyClick, children }: { offer: Offer; part: Part; onBuyClick?: () => void; children?: ReactNode }) {
   const href = buyUrl(offer, `${part.brand} ${part.name}`);
-  const text = children ?? retailerName(offer.retailer);
-  return href ? <a href={href} target="_blank" rel="sponsored noopener" onClick={onBuyClick}>{text} ↗</a> : <>{text}</>;
+  const text = children ?? storeLinkText(offer, retailerName(offer.retailer));
+  return href ? <a href={href} target="_blank" rel="sponsored noopener" onClick={onBuyClick}>{text} ↗<NewTabNote /></a> : <>{text}</>;
 }
 
 /**

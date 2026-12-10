@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { buyUrl, retailerName } from './data/retailers';
+import { SEARCH_WORD, buyUrl, isSearchLink, retailerName } from './data/retailers';
 import { bestOffer, candidateIssues, isEstimate, listedParts, money, priceLabel, priceText, stockedRange, worst } from './engine';
 import type { RegionState } from './Blueprint';
 import { TIER_LABEL } from './store';
@@ -8,7 +8,7 @@ import { daysAgo, hasHistory, partSeries } from './data/history';
 import { PriceChart } from './PriceChart';
 import { isPlural, titleCase, withArticle } from './text';
 import type { Build, Issue, Part, Placement, Platform, PlatformModel, Severity, Slot } from './types';
-import { ChangeChip, FitTag, issueClass, legalOnly, offerAgeText, shortDate, useDrawer } from './ui';
+import { ChangeChip, FitTag, NewTabNote, issueClass, legalOnly, offerAgeText, shortDate, useDrawer } from './ui';
 
 type SortKey = 'fit' | 'price' | 'picks';
 const SORT_KEYS: SortKey[] = ['fit', 'price', 'picks'];
@@ -169,7 +169,7 @@ export function Candidate({ part, open, issues, sev, selected, owned, onChoose, 
                   <td className="num">{priceText(o)}</td>
                   <td>{!o.checkedAt ? 'Check store' : o.inStock ? 'In Stock' : <span className="oos">Out</span>}</td>
                   <td className="dim">{o.checkedAt ? offerAgeText(o.checkedAt) : o.asOf ? `${priceLabel(o)} ${shortDate(o.asOf)}` : priceLabel(o)}</td>
-                  <td className="num">{href && <a href={href} target="_blank" rel="sponsored noopener" onClick={onBuyClick}>{o.url ? 'View ↗' : 'Search ↗'}</a>}</td>
+                  <td className="num">{href && <a href={href} target="_blank" rel="sponsored noopener" onClick={onBuyClick}>{isSearchLink(o) ? `${SEARCH_WORD} ↗` : 'View ↗'}<NewTabNote /></a>}</td>
                 </tr>
               ); })}
             </tbody>
