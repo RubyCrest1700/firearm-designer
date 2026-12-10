@@ -7,6 +7,7 @@ import { communityLive, featuredBuilds, listBuilds, myVotes, reportBuild, setVot
 import type { Build, Part } from './types';
 import { BuildCard, focusFree, nextFocus, shortDate, titleId, useFocusLater } from './ui';
 import { useLinkLabel } from './sendLink';
+import { OPEN_IN_BUILDER } from './nav';
 
 function topParts(build: Build) {
   return Object.values(build).filter((p): p is Part => !!p)
@@ -166,7 +167,7 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
             <button className={'btn vote' + (voted ? ' on' : '')} aria-pressed={voted} aria-describedby={tid} onClick={() => void toggleVote(b)}>
               ▲ {voted ? 'Voted' : 'Vote'}
             </button>
-            <button className="btn primary" aria-describedby={tid} onClick={() => { noteScroll(); onOpen(b); }}>Open in Builder</button>
+            <button className="btn primary" aria-describedby={tid} onClick={() => { noteScroll(); onOpen(b); }}>{OPEN_IN_BUILDER}</button>
             <button className="btn ghost" aria-describedby={tid} onClick={() => onSave(b.name, b.platform, sel)}>Save</button>
             <button className="btn ghost" aria-describedby={tid} onClick={() => onCopyLink(b)}>{linkText}</button>
             <button className="btn ghost" aria-describedby={tid} onClick={() => { noteScroll(); onCompare({ kind: 'Community', name: b.name, platform: b.platform, selection: sel }); }}>Compare</button>
@@ -246,7 +247,7 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
                   <ul className="highlights">{topParts(build).map((p) => <li key={p.id}><span className="brand-dim">{p.brand}</span> {p.name}</li>)}</ul>
                 </>}
                 actions={<>
-                  <button className="btn primary" aria-describedby={tid} onClick={() => { noteScroll(); onOpenStarter(fb); }}>Open in Builder</button>
+                  <button className="btn primary" aria-describedby={tid} onClick={() => { noteScroll(); onOpenStarter(fb); }}>{OPEN_IN_BUILDER}</button>
                   <button className="btn" aria-describedby={tid} onClick={() => onSave(fb.name, fb.platform.id, fb.selection)}>Save</button>
                   <button className="btn ghost" aria-describedby={tid} onClick={() => { noteScroll(); onCompare({ kind: 'Starter Build', name: fb.name, platform: fb.platform.id, selection: fb.selection }); }}>Compare</button>
                 </>}

@@ -10,6 +10,7 @@ import { buildStatus, statesFor } from './status';
 import { buildWeight, formatWeight } from './weight';
 import type { Issue, Part, Slot } from './types';
 import { LegalNotice, issueClass } from './ui';
+import { OPEN_IN_BUILDER } from './nav';
 
 /** One side of the comparison: where the build came from, its name, and its parts. */
 export interface CompareItem { kind: string; name: string; platform: string; selection: Selection }
@@ -95,7 +96,7 @@ export function ComparePage({ items, onSet, saved, current, lastPlatform, onOpen
       <LegalNotice issues={f.issues} compact />
       <div className="thumb"><Blueprint platform={f.platform} build={f.build} place={f.place} states={f.states} compact /></div>
       <div className="build-card-actions">
-        <button className="btn primary" onClick={() => onOpen(f.item)}>Open in Builder</button>
+        <button className="btn primary" onClick={() => onOpen(f.item)}>{OPEN_IN_BUILDER}</button>
         <button className="btn ghost" onClick={() => onSet(i, null)}>Change</button>
       </div>
     </div>

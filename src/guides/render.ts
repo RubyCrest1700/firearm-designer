@@ -12,7 +12,7 @@ import { nameWithArticle, titleCase } from '../text';
 import { COMMUNITY_API, CONTENT_SECURITY_POLICY } from '../config';
 import { fontTags } from '../fonts';
 import { SBR_MESSAGE } from '../data/helpers';
-import { MAIN_ID, SKIP_LINK_TEXT } from '../nav';
+import { MAIN_ID, OPEN_IN_BUILDER, PART_PARAM, SKIP_LINK_TEXT } from '../nav';
 import { PRIVACY_MD, TERMS_MD, legalHtml, legalTitle } from './legal';
 
 export const SITE = 'https://dropinbuilds.com';
@@ -33,6 +33,22 @@ const builderUrl = (platform: string, ids: string[]) => `/?b=${encodeURIComponen
  * already in progress there, and otherwise opens the plain factory build.
  */
 const baseUrl = (platform: PageView) => builderUrl(platform.pageId, []);
+
+/** The id of a part's name on a guide or platform page, which an Open in Builder link's name ends with. */
+const nameId = (p: Part) => `pn-${p.id}`;
+
+/**
+ * Open in Builder for one part on a guide or platform page: the page's own builder link (the visitor's build in progress
+ * there is kept, else the factory build) plus the part, whose picker opens with it listed first. Its accessible name is
+ * its words then the part's name (nameId), so no two on a page sound the same. Nothing for a part its builder doesn't
+ * list. nofollow: the builder's address has its own canonical, so these aren't pages to crawl.
+ */
+export function openPartHtml(platform: PageView, p: Part) {
+  if (!PLATFORMS.find((x) => x.id === platform.id)?.parts.some((x) => x.id === p.id)) return '';
+  const id = `ob-${p.id}`;
+  const href = `${baseUrl(platform)}&${PART_PARAM}=${encodeURIComponent(p.id)}`;
+  return `<a class="to-builder" id="${id}" href="${esc(href)}" rel="nofollow" aria-labelledby="${id} ${nameId(p)}">${OPEN_IN_BUILDER}</a>`;
+}
 
 /* ------------------------------------------------------------------ legal notice */
 
@@ -190,7 +206,7 @@ export function priceHtml(part: Part) {
   return `<p class="price"><b>${priceText(o)}</b> at ${at} <span class="muted">(${when})</span></p>`;
 }
 
-function picksHtml(platform: Platform, slots: string[]) {
+function picksHtml(platform: PageView, slots: string[]) {
   return slots
     .map((slot) => {
       const all = platform.parts.filter((p) => p.slot === slot);
@@ -202,10 +218,11 @@ function picksHtml(platform: Platform, slots: string[]) {
       <div class="cards">${list.map((p) => `
         <div class="card">
           ${p.pick ? `<p class="tier tier-${p.pick.tier}">${TIER_LABEL[p.pick.tier]}</p>` : ''}
-          <p class="pname">${esc(label(p))}</p>
+          <p class="pname" id="${nameId(p)}">${esc(label(p))}</p>
           <p class="specs">${p.specs.map(esc).join(' · ')}</p>
           ${p.pick ? `<p>${esc(p.pick.note)}</p>` : ''}
           ${priceHtml(p)}
+          ${openPartHtml(platform, p)}
         </div>`).join('')}
       </div>`;
     })
@@ -497,7 +514,7 @@ function starterListHtml(platform: Platform) {
   }).join('');
 }
 
-function slotTableHtml(platform: Platform) {
+function slotTableHtml(platform: PageView) {
   return platform.slots
     .map((slot) => {
       const parts = partsByPrice(platform.parts.filter((p) => p.slot === slot.id));
@@ -510,8 +527,8 @@ function slotTableHtml(platform: Platform) {
         <p class="muted">${parts.length} option${parts.length > 1 ? 's' : ''}${range ? `, ${range}${estimatedCount(parts) ? ', some estimated' : ''}` : ''}.${slot.hint ? ` ${esc(slot.hint)}` : ''}</p>
         <div class="grid-wrap"><table class="parts">
           <tbody>${parts.map((p) => `
-            <tr><th scope="row">${esc(label(p))}${p.pick ? ` <span class="tier tier-${p.pick.tier}">${TIER_LABEL[p.pick.tier]}</span>` : ''}<span class="specs">${p.specs.map(esc).join(' · ')}</span></th>
-              <td>${priceHtml(p)}</td></tr>`).join('')}
+            <tr><th scope="row"><span id="${nameId(p)}">${esc(label(p))}</span>${p.pick ? ` <span class="tier tier-${p.pick.tier}">${TIER_LABEL[p.pick.tier]}</span>` : ''}<span class="specs">${p.specs.map(esc).join(' · ')}</span></th>
+              <td>${priceHtml(p)}${openPartHtml(platform, p)}</td></tr>`).join('')}
           </tbody>
         </table></div>
       </section>`;
@@ -788,6 +805,7 @@ section{margin:0}
 .parts th .tier{display:inline-block;margin-left:6px}
 .parts td{white-space:nowrap;width:1%}
 .parts td .price{margin:0}
+.to-builder{display:inline-block;margin-top:4px;font-size:14px;font-weight:700;color:var(--blue)}
 @media (max-width:560px){.parts td{white-space:normal;width:38%}.parts td .muted{display:block}}
 .guide-list.cols{columns:2 200px}
 .site-footer{border-top:1px solid var(--line);padding:24px 0 40px;color:var(--muted);font-size:14px}
@@ -815,7 +833,7 @@ section{margin:0}
 @media (max-width:560px){.feedback-form .cta{justify-self:stretch;text-align:center}}
 @media print{:root{--bg:#fff;--surface:#fff;--surface-2:#fff;--ink:#000;--muted:#000;--line:#999;--blue:#000;--cta:#000;--cta-ink:#000;--ok:#000;--warn:#000;--note:#000;--err:#000;--ok-soft:transparent;--warn-soft:transparent;--note-soft:transparent;--err-soft:transparent;--shadow:none;color-scheme:light}
 body{background:#fff;color:#000}
-.skip-link,.site-header,.crumbs{display:none!important}
+.skip-link,.site-header,.crumbs,.to-builder{display:none!important}
 .site-footer .wrap>p:not(:nth-of-type(3)){display:none!important}
 .site-footer{border-top:0;padding:12px 0 0;color:#000}
 .grid-wrap{overflow:visible}

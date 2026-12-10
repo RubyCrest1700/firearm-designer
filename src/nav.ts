@@ -35,6 +35,18 @@ export const MAIN_ID = 'main';
 export const SKIP_LINK_TEXT = 'Skip to Main Content';
 
 /**
+ * The words on what opens a build, or a part, in the builder: the Community and starter cards, Compare, and each part
+ * on the guide and platform pages (owner decision 2026-12-10: the Community cards' existing wording).
+ */
+export const OPEN_IN_BUILDER = 'Open in Builder';
+
+/**
+ * The address parameter naming the part an Open in Builder link on a guide or platform page opens, beside the page's
+ * own builder link: `/?b=ar15~&part=<id>`. The builder opens that part's picker with it listed first (store.ts, linkedPart).
+ */
+export const PART_PARAM = 'part';
+
+/**
  * The app's skip link: moves focus to the main landmark, which scrolls it into view. The app's pages are picked by the
  * address's hash, so the link never sets #main: that would open the home page. The landmark is made focusable from code
  * (tabindex -1) only here, as focusHeading does for a heading: a main that is always focusable would take focus from

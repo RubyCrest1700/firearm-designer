@@ -3753,9 +3753,10 @@ test('the picker lists the part in the build first, with its retailers open, in 
   assert.deepEqual(list.map((x) => x.part.id), ['cheap', 'pick', 'mine', 'clash', 'mid']);
   const src = readFileSync('src/Picker.tsx', 'utf8');
   assert.ok(src.includes('open={c.part.id === focusId || c.part.id === selectedId}'));
-  // "Hide conflicts" never hides the part in the build (on a phone the picker is where its I Own This button is), and the box counts only what it hides.
-  assert.ok(src.includes('sortCandidates(all.filter((c) => !hideConflicts || c.sev !== \'error\' || c.part.id === selectedId), sort, focusId, selectedId)'));
-  assert.ok(src.includes('  const conflicts = all.filter((c) => c.sev === \'error\' && c.part.id !== selectedId).length;'));
+  // "Hide conflicts" never hides the part in the build (on a phone the picker is where its I Own This button is), nor
+  // the part the picker was opened on, and the box counts only what it hides.
+  assert.ok(src.includes('sortCandidates(all.filter((c) => !hideConflicts || c.sev !== \'error\' || c.part.id === selectedId || c.part.id === focusId), sort, focusId, selectedId)'));
+  assert.ok(src.includes('  const conflicts = all.filter((c) => c.sev === \'error\' && c.part.id !== selectedId && c.part.id !== focusId).length;'));
 });
 
 test('the picker remembers its sort and hide-conflicts choice while the tab stays open, and stores nothing on the device', () => {

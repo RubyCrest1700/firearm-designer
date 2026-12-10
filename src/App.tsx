@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PLATFORMS, PRICES_READ_AT } from './data';
 import { ownsAny, partIds, baseSelection, selectionTokens, withoutOwned, type Selection } from './engine';
 import { ComparePage, loadCompare, storeCompare, type CompareItem } from './Compare';
-import { droppedBuilds, linkNamesNoParts, loadSavedBuilds, priceChanges, newId, readSharedLink, savedPrices, selectionFromParts, shareUrl, unlistedNote, checkShareLinks, storeSavedBuilds, SAVED_KEY, type SavedBuild } from './store';
+import { droppedBuilds, linkNamesNoParts, linkedPart, loadSavedBuilds, priceChanges, newId, readSharedLink, savedPrices, selectionFromParts, shareUrl, unlistedNote, checkShareLinks, storeSavedBuilds, SAVED_KEY, type SavedBuild } from './store';
 import { TAB_DRAFT_KEY, draftEntry, keptDraft, keptOpen, openDraft, openedText, replaceDraft, switchPlatform, undoAfter, type Draft, type KeptOpen } from './draft';
 import { recordBuyClick, shareBuild, type CommunityBuild } from './community';
 import { ALERTS_KEY, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, checkAlertSignup, loadAlertSignup, loadAlertsUnsent, signUpForAlerts, stopAlerts, storeAlertSignup, syncAlertBuilds, type AlertSignup } from './alerts';
@@ -59,6 +59,9 @@ const routeFromHash = (): Route => {
 
 const DROPS_SEEN_KEY = 'firearm-designer:drops-seen:v1';
 
+/** useLayoutEffect in the browser; the home page is also drawn ahead of time without one (scripts/prerender-home.tsx). */
+const useBeforePaint = typeof document === 'undefined' ? useEffect : useLayoutEffect;
+
 /**
  * What a `storage` event (a change made in another tab) means here: which of My Builds, the alert signup and the
  * failed-send record (the note about changes not reaching price alerts) to read again. A null key is all of storage cleared.
@@ -114,8 +117,11 @@ export default function App() {
   /** The Undo on offer: its toast, the draft its replace left, and what puts the earlier build back (see undoAfter). */
   const offered = useRef<{ toast: Toast; after: Draft; undo: (now: Draft) => Draft } | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
-  /** The part a home page price drop opens in the builder: its slot's picker starts open on it. Used once. */
-  const [startPart, setStartPart] = useState<Part | null>(null);
+  /**
+   * The part a home page price drop, or an Open in Builder link on a guide or platform page (linkedPart), opens in the
+   * builder: its slot's picker starts open on it, listed first. Used once. It never changes the build.
+   */
+  const [startPart, setStartPart] = useState<Part | null>(() => (shared ? linkedPart(shared.platform) : null));
   useEffect(() => { if (route === 'build') setStartPart(null); }, [route]);
   /** The two builds on the Compare page, kept for this tab like the build in progress. */
   const [compare, setCompare] = useState<(CompareItem | null)[]>(loadCompare);
@@ -128,9 +134,11 @@ export default function App() {
   useEffect(() => {
     const onHash = () => { setRoute(routeFromHash()); window.scrollTo(0, 0); };
     window.addEventListener('hashchange', onHash);
-    if (shared) history.replaceState(null, '', location.pathname + (location.hash || '#build'));
     return () => window.removeEventListener('hashchange', onHash);
   }, [shared]);
+  // The link's address goes as the page opens. Before paint, so it comes before a picker the link opened makes its own
+  // Back entry (the picker's effects run before this component's): Back from that picker then stays on the builder.
+  useBeforePaint(() => { if (shared) history.replaceState(null, '', location.pathname + (location.hash || '#build')); }, [shared]);
   useEffect(() => {
     try { sessionStorage.setItem(STORE_KEY, JSON.stringify(draftEntry(draft))); } catch { /* not persisted */ }
   }, [platformId, selections, openSavedId, communityOpen]);

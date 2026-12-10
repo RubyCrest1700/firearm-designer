@@ -5,6 +5,7 @@ import { firstLiveDay, worthShowing } from './data/history';
 import ESTIMATE_ERA_PARTS from '../data/estimate-era-parts.json';
 import type { Build, Part, Platform, Tier } from './types';
 import { nameWithArticle } from './text';
+import { PART_PARAM } from './nav';
 
 /* ---------------------------------------------------------------- saved builds */
 
@@ -284,6 +285,20 @@ export function linkNamesNoParts(): boolean {
     return !!raw && !(raw.split('~')[1] ?? '').split('.').some(Boolean);
   } catch {
     return false;
+  }
+}
+
+/**
+ * The part an Open in Builder link on a guide or platform page names (PART_PARAM, beside its `?b=` builder link): the
+ * builder opens that part's picker with it listed first, as for a home page price drop. Only a part this builder
+ * lists counts; an unknown id, another builder's part or anything else is ignored. It never goes into the build.
+ */
+export function linkedPart(platformId: string): Part | null {
+  try {
+    const id = new URLSearchParams(location.search).get(PART_PARAM);
+    return (id && PLATFORMS.find((p) => p.id === platformId)?.parts.find((p) => p.id === id)) || null;
+  } catch {
+    return null;
   }
 }
 
