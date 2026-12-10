@@ -71,6 +71,8 @@ import { CLEARED_TEXT, draftEntry, keptOpen, openDraft, openedFactoryText, opene
 import { loadKeptOpen } from '../src/App';
 import { TIER_LABEL as STARTER_NAMES, linkNamesNoParts } from '../src/store';
 import { TOAST_UNDO_TEXT_ID, UNDO_LABEL, UNDO_TOAST_MS, UndoToastBody, noteDue } from '../src/ui';
+import { focusById, focusFree, nextFocus, titleId } from '../src/ui';
+import * as SavedView from '../src/SavedPage';
 import { recordHistory } from './price-history.mjs';
 import { cardTotalWords } from './og-index';
 import { retailersFrom } from './sources.mjs';
@@ -4500,9 +4502,9 @@ test('a phone part row is two lines with a chevron: the name is cut at two lines
   // A chosen part's brand and name sit in their own piece, which is what a phone cuts at two lines; the FFL tag is outside it.
   const named = rows.filter((r) => r.includes('class="part-name picked"'));
   assert.ok(named.length > 0);
-  for (const row of named) assert.match(row, /<span class="part-name picked"><span class="part-text"><span class="brand-dim">[^<]*<\/span> [^<]*<\/span>(<span class="ffl"[^>]*>FFL<\/span>)?<span class="sr">\. Change<\/span><\/span>/, row);
+  for (const row of named) assert.match(row, /<span class="part-name picked"><span class="part-text" id="row-title-[a-z0-9-]+"><span class="brand-dim">[^<]*<\/span> [^<]*<\/span>(<span class="ffl"[^>]*>FFL<\/span>)?<span class="sr">\. Change<\/span><\/span>/, row);
   const lowerList = html(lower.platform, lower.build, lower.owned);
-  assert.match(lowerList, /<span class="part-text"><span class="brand-dim">Acme<\/span> Test lower<\/span><span class="ffl" title="Serialized: ships to an FFL">FFL<\/span><span class="sr">/);
+  assert.match(lowerList, /<span class="part-text" id="row-title-lower"><span class="brand-dim">Acme<\/span> Test lower<\/span><span class="ffl" title="Serialized: ships to an FFL">FFL<\/span><span class="sr">/);
   // The row's own I Own This button is still in the page for wider screens.
   assert.ok(list.includes('>I Own This</button>'));
   const css = readFileSync('src/styles.css', 'utf8').replace(/\r\n/g, '\n');
@@ -4515,7 +4517,7 @@ test('a phone part row is two lines with a chevron: the name is cut at two lines
   // On a phone the row's I Own This is hidden; the picker lists the part in the build first with the same button.
   assert.ok(phone.includes('  .part-price .own-btn { display: none; }'));
   const picker = readFileSync('src/Picker.tsx', 'utf8');
-  assert.ok(picker.includes(`<button className={'own-btn' + (owned ? ' on' : '')} aria-pressed={owned} onClick={() => onChoose(true)}>{owned ? '✓ Owned' : 'I Own This'}</button>`));
+  assert.ok(picker.includes(`<button className={'own-btn' + (owned ? ' on' : '')} aria-pressed={owned} aria-describedby={tid} onClick={() => onChoose(true)}>{owned ? '✓ Owned' : 'I Own This'}</button>`));
   assert.ok(picker.includes('onChoose={(own) => (c.part.id === selectedId ? onToggleOwn() : onChoose(c.part.id, own))}'));
   assert.doesNotMatch(css, /\.cand-buy \.own-btn \{[^}]*display: none/);
   // Nothing else in a filled row is hidden on a phone: fit tag, FFL tag, price label and store link all draw.
@@ -8715,7 +8717,7 @@ test('the Community page opens on what it remembered: the filter, the sort and t
     // The starter builds follow the remembered filter too.
     const starters = back.slice(back.indexOf('<h2 class="section-title">Starter Builds</h2>'));
     assert.ok(starters.length > 0 && FEATURED.some((fb) => fb.platform.id === 'glock9') && FEATURED.some((fb) => fb.platform.id !== 'glock9'));
-    for (const fb of FEATURED) assert.equal(starters.includes(`<h3>${fb.name}</h3>`), fb.platform.id === 'glock9', fb.id);
+    for (const fb of FEATURED) assert.equal(starters.includes(`<h3 id="${titleId('starter', fb.id)}">${fb.name}</h3>`), fb.platform.id === 'glock9', fb.id);
     // A list remembered as empty is the empty state, not Loading.
     rememberCommunity({ builds: [] });
     assert.ok(communityHtml().includes('No Shared Builds Here Yet'));
@@ -9367,4 +9369,299 @@ test('every new-tab store link under src/ carries the screen-reader words; Compa
     assert.equal(n, f.replace(/\\/g, '/') === 'data/retailers.ts' ? 1 : 0, f);
   }
   assert.ok(readFileSync('src/App.tsx', 'utf8').includes('/** A header link to one of the app\'s pages: a real link, so it opens in a new tab like any other.'));
+});
+
+/* ------------------------------------------------------------------ named actions: repeated buttons point at their card's or part's title */
+
+/** Each build card on a drawn page: the id naming it, its title's id and whether code can focus it, and its action buttons. */
+const drawnCards = (html: string) => [...html.matchAll(/<article class="build-card card[^"]*"([^>]*)>(.*?)<\/article>/g)].map(([, attrs, body]) => {
+  const h3 = body.match(/<h3([^>]*)>/)![1];
+  const foot = body.slice(body.indexOf('<div class="build-card-actions">'));
+  return {
+    labelledby: attrs.match(/ aria-labelledby="([^"]*)"/)?.[1],
+    titleId: h3.match(/ id="([^"]*)"/)?.[1],
+    focusable: / tabindex="-1"/.test(h3),
+    actions: [...foot.matchAll(/<button([^>]*)>(.*?)<\/button>/g)].map(([, a, text]) => ({
+      text: text.replace(/<[^>]+>/g, ''), describedby: a.match(/ aria-describedby="([^"]*)"/)?.[1], id: a.match(/ id="([^"]*)"/)?.[1],
+    })),
+  };
+});
+/** Every title id is written once on the page, is a plain id, and no two are the same. */
+function titleIdsUnique(html: string, idsOf: (string | undefined)[]) {
+  const titleIds = idsOf.map((id) => { assert.ok(id, 'has a title id'); return id!; });
+  assert.equal(new Set(titleIds).size, titleIds.length, 'unique');
+  for (const id of titleIds) {
+    assert.match(id, /^[A-Za-z][A-Za-z0-9_-]*$/, id);
+    assert.equal(html.split(` id="${id}"`).length - 1, 1, `${id} written once`);
+  }
+}
+/** A button's words, as React was handed them. */
+const buttonText = (e: ReactElement) => [e.props.children].flat().join('');
+const buttonsIn = (tree: ReactElement[], label: string) => tree.filter((e) => e.type === 'button' && buttonText(e) === label);
+const onlyOne = <T,>(list: T[], what = '') => { assert.equal(list.length, 1, what); return list[0]; };
+
+test('a title id is the list\'s name and the item\'s id, kept to letters, digits, _ and -', () => {
+  assert.equal(titleId('saved', 'k3x9a1b2'), 'saved-title-k3x9a1b2');
+  assert.equal(titleId('shared', 'a b"c<d'), 'shared-title-a_b_c_d');
+  assert.notEqual(titleId('featured', 'x'), titleId('shared', 'x'));
+});
+
+test('after a card is removed, focus goes to the next card, the one before it when it was last, or nowhere (the heading) when none are left', () => {
+  assert.equal(nextFocus(['a', 'b', 'c'], 'b'), 'c', 'middle: the next');
+  assert.equal(nextFocus(['a', 'b', 'c'], 'a'), 'b', 'first: the next');
+  assert.equal(nextFocus(['a', 'b', 'c'], 'c'), 'b', 'last: the one before');
+  assert.equal(nextFocus(['a'], 'a'), null, 'only: none');
+  assert.equal(nextFocus([], 'a'), null);
+  assert.equal(nextFocus(['a', 'b'], 'zz'), null, 'not in the list');
+  // Moving focus to an id later: the first of the ids whose element is on the page is focused; nothing when none is.
+  const focused: string[] = [];
+  const doc = { getElementById: (id: string) => (id.startsWith('there') ? { focus: () => focused.push(id) } : null) };
+  focusById(doc as never, ['there']);
+  focusById(doc as never, ['gone']);
+  focusById(doc as never, ['gone', 'there-heading']);
+  focusById(doc as never, ['there-title', 'there-heading']);
+  focusById(doc as never, []);
+  assert.deepEqual(focused, ['there', 'there-heading', 'there-title']);
+  // After a slow answer, focus moves only if it is on nothing or still inside the card.
+  const body = { tag: 'body' };
+  const inCard = { tag: 'cancel' };
+  const elsewhere = { tag: 'header link' };
+  const card = { contains: (el: unknown) => el === inCard };
+  const page = (activeElement: unknown, titled = true) => ({ activeElement, body, getElementById: (id: string) => (titled && id === 'shared-title-a' ? { closest: (sel: string) => (sel === 'article' ? card : null) } : null) });
+  assert.equal(focusFree(page(body) as never, 'shared-title-a'), true, 'on nothing');
+  assert.equal(focusFree(page(null) as never, 'shared-title-a'), true, 'on nothing at all');
+  assert.equal(focusFree(page(inCard) as never, 'shared-title-a'), true, 'still in the card');
+  assert.equal(focusFree(page(elsewhere) as never, 'shared-title-a'), false, 'moved on');
+  assert.equal(focusFree(page(inCard, false) as never, 'shared-title-a'), false, 'the card is gone and focus is somewhere');
+  const ui = readFileSync('src/ui.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(ui.includes('  useEffect(() => { if (target === null) return; focusById(document, target); setTarget(null); }, [target]);\n'));
+});
+
+const savedProps = (saved: SavedBuild[], over: Partial<Parameters<typeof SavedPage>[0]> = {}) => ({
+  saved, alerts: null, onOpen: noop, onRename: noop, onDuplicate: noop, onDelete: noop, onCopyLink: noop, onCompare: noop, onCompareAll: noop, onStart: noop, onBrowse: noop, ...over,
+});
+
+test('each saved build card is named by its title, and all six of its buttons point at that title', () => {
+  const saved = [tabBuild('a1', 'First'), tabBuild('b2', 'Second'), tabBuild('odd id/3', 'Third')];
+  const html = strip(renderToStaticMarkup(createElement(SavedPage, savedProps(saved))));
+  const cards = drawnCards(html);
+  assert.equal(cards.length, 3);
+  cards.forEach((c, n) => {
+    assert.equal(c.titleId, titleId('saved', saved[n].id));
+    assert.equal(c.labelledby, c.titleId, 'the card is named by its title');
+    assert.ok(c.focusable, 'code can focus the title (after a delete)');
+    assert.deepEqual(c.actions.map((a) => a.text), ['Open', 'Copy Link', 'Rename', 'Compare', 'Duplicate', 'Delete']);
+    for (const a of c.actions) assert.equal(a.describedby, c.titleId, a.text);
+    // Rename has an id of its own, so focus can come back to it.
+    assert.equal(c.actions[2].id, `${c.titleId}-rename`);
+    // So does Delete, for when Keep is pressed.
+    assert.equal(c.actions[5].id, `${c.titleId}-delete`);
+  });
+  titleIdsUnique(html, cards.map((c) => c.titleId));
+  assert.ok(html.includes(`<h3 id="${titleId('saved', 'a1')}" tabindex="-1">First</h3>`));
+  // The list's heading takes focus from code when the last card goes.
+  assert.ok(html.includes(`<h1 id="${SavedView.SAVED_HEADING_ID}" tabindex="-1">Your Saved Builds</h1>`));
+  assert.equal(SavedView.SAVED_HEADING_ID, 'saved-heading');
+  // No words were added: the same buttons say the same things, and no aria-label was written.
+  assert.doesNotMatch(readFileSync('src/SavedPage.tsx', 'utf8'), /aria-label=/);
+});
+
+test('Delete asks with the focus on Keep, both buttons pointing at the build\'s title; Delete then sends focus to the next card, and Rename back to its button', () => {
+  const saved = [tabBuild('a1', 'First'), tabBuild('b2', 'Second'), tabBuild('c3', 'Third')];
+  const deleted: string[] = [];
+  const props = savedProps(saved, { onDelete: (id: string) => deleted.push(id) });
+  const cardsOf = (tree: ReactElement[]) => tree.filter((e) => e.type === BuildCard);
+  const press = (n: number, label: string) => (tree: ReactElement[]) => onlyOne(buttonsIn(elementsIn(cardsOf(tree)[n].props.actions), label), label).props.onClick();
+  const tree = treeAfter(SavedPage, props, [press(1, 'Delete')]);
+  const cards = cardsOf(tree);
+  cards.forEach((c, n) => assert.equal(c.props.titleId, titleId('saved', saved[n].id)));
+  const asking = elementsIn(cards[1].props.actions).filter((e) => e.type === 'button');
+  assert.deepEqual(asking.map(buttonText), ['Delete', 'Keep']);
+  const [del, keep] = asking;
+  assert.equal(keep.props.autoFocus, true, 'the safe choice has the focus');
+  assert.ok(!del.props.autoFocus);
+  for (const b of asking) assert.equal(b.props['aria-describedby'], titleId('saved', 'b2'));
+  // The other cards are as they were.
+  assert.deepEqual(elementsIn(cards[0].props.actions).filter((e) => e.type === 'button').map(buttonText), ['Open', 'Copy Link', 'Rename', 'Compare', 'Duplicate', 'Delete']);
+  // Deleting still deletes.
+  treeAfter(SavedPage, props, [press(1, 'Delete'), press(1, 'Delete')]);
+  assert.deepEqual(deleted, ['b2']);
+  // Where focus goes runs in an effect, so it is read from the source: the next card's title (nextFocus), or the heading.
+  const src = readFileSync('src/SavedPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes('const next = nextFocus(saved.map((x) => x.id), s.id);'));
+  assert.ok(src.includes('focusLater(next === null ? [SAVED_HEADING_ID] : [titleId(\'saved\', next), SAVED_HEADING_ID]);'));
+  // Keep hands focus back to the card's Delete button (its title if that has gone).
+  assert.ok(src.includes('autoFocus onClick={() => { setConfirmDelete(null); focusLater([deleteId(s.id), tid]); }}>Keep</button>'));
+  assert.equal(src.match(/setConfirmDelete\(null\)/g)?.length, 2);
+  // Rename, saved or left empty (which keeps the old name), hands focus back to the card's Rename button, or its title.
+  assert.ok(src.includes('setRenaming(null); focusLater([renameId(s.id), tid]); }}>'));
+  assert.equal(src.match(/setRenaming\(null\)/g)?.length, 1);
+});
+
+test('community and starter cards are named by their titles, and their buttons point at them; a build in both lists gets two ids', () => {
+  const both = sharedBuild('aaaaaaaaaa', 'ar15', 'In Both');
+  const featuredOnly = sharedBuild('bbbbbbbbbb', 'glock9', 'Featured Only');
+  const sharedOnly = sharedBuild('cccccccccc', 'ar15', 'Shared Only');
+  try {
+    CommunityView.rememberCommunity({ builds: [both, sharedOnly], featured: [both, featuredOnly] });
+    const html = communityHtml();
+    const cards = drawnCards(html);
+    const community = ['▲ Vote', 'Open in Builder', 'Save', 'Copy Link', 'Compare', 'Report'];
+    const expected = [
+      ['featured', both], ['featured', featuredOnly], ['shared', both], ['shared', sharedOnly],
+    ] as const;
+    assert.equal(cards.length, expected.length + FEATURED.length);
+    expected.forEach(([list, b], n) => {
+      const c = cards[n];
+      assert.equal(c.titleId, titleId(list, b.id), `${list} ${b.name}`);
+      assert.equal(c.labelledby, c.titleId);
+      assert.ok(c.focusable, 'code can focus it (after a report)');
+      assert.deepEqual(c.actions.map((a) => a.text), community);
+      for (const a of c.actions) assert.equal(a.describedby, c.titleId, a.text);
+      assert.equal(c.actions[5].id, `${c.titleId}-report`, 'Report has an id, for when the report is cancelled or fails');
+    });
+    cards.slice(expected.length).forEach((c, n) => {
+      const fb = FEATURED[n];
+      assert.equal(c.titleId, titleId('starter', fb.id), fb.id);
+      assert.equal(c.labelledby, c.titleId);
+      assert.ok(!c.focusable, 'a starter card is never removed, so its title is no focus target');
+      assert.deepEqual(c.actions.map((a) => a.text), ['Open in Builder', 'Save', 'Compare']);
+      for (const a of c.actions) assert.equal(a.describedby, c.titleId, a.text);
+    });
+    titleIdsUnique(html, cards.map((c) => c.titleId));
+    assert.ok(html.includes(`<h2 class="section-title" id="${CommunityView.SHARED_HEADING_ID}" tabindex="-1">All Shared Builds</h2>`));
+    assert.equal(CommunityView.SHARED_HEADING_ID, 'shared-heading');
+    assert.doesNotMatch(readFileSync('src/CommunityPage.tsx', 'utf8'), /aria-label=\{/);
+  } finally {
+    forgetPlace();
+  }
+});
+
+test('Report asks with the focus on Cancel, on the card pressed only; a report sends focus to the next card in that list, or the list heading', () => {
+  const both = sharedBuild('aaaaaaaaaa', 'ar15', 'In Both');
+  const featuredOnly = sharedBuild('bbbbbbbbbb', 'glock9', 'Featured Only');
+  const sharedOnly = sharedBuild('cccccccccc', 'ar15', 'Shared Only');
+  try {
+    CommunityView.rememberCommunity({ builds: [both, sharedOnly], featured: [both, featuredOnly] });
+    const cardsOf = (tree: ReactElement[]) => tree.filter((e) => e.type === BuildCard);
+    const labels = (card: ReactElement) => elementsIn(card.props.actions).filter((e) => e.type === 'button').map(buttonText);
+    const press = (n: number, label: string) => (tree: ReactElement[]) => onlyOne(buttonsIn(elementsIn(cardsOf(tree)[n].props.actions), label), label).props.onClick();
+    // Report on the featured copy of a build that is in both lists asks there only, so the focus has one place to go.
+    for (const n of [0, 2]) {
+      const cards = cardsOf(treeAfter(CommunityView.CommunityPage, communityProps, [press(n, 'Report')]));
+      cards.slice(0, 4).forEach((c, k) => assert.deepEqual(labels(c), k === n ? ['Report', 'Cancel'] : ['▲ Vote', 'Open in Builder', 'Save', 'Copy Link', 'Compare', 'Report'], `pressed ${n}, card ${k}`));
+      const [report, cancel] = elementsIn(cards[n].props.actions).filter((e) => e.type === 'button');
+      assert.equal(cancel.props.autoFocus, true, 'the safe choice has the focus');
+      assert.ok(!report.props.autoFocus);
+      for (const b of [report, cancel]) assert.equal(b.props['aria-describedby'], cards[n].props.titleId);
+    }
+    // Where focus goes after the report runs after the service answers, so it is read from the source.
+    const src = readFileSync('src/CommunityPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+    assert.ok(src.includes('const next = nextFocus((list === \'featured\' ? featured : builds ?? []).map((x) => x.id), b.id);'));
+    assert.ok(src.includes('      const move = focusFree(document, tid);\n'));
+    assert.ok(src.includes('      if (move) focusLater(next === null ? [SHARED_HEADING_ID] : [titleId(list, next), SHARED_HEADING_ID]);\n'));
+    // A failed report, or Cancel, hands focus back to the card's Report button (a failure only if focus hasn't moved on).
+    assert.ok(src.includes('      if (focusFree(document, tid)) focusLater([reportId(list, b.id), tid]);\n'));
+    assert.ok(src.includes('autoFocus onClick={() => { setConfirmReport(null); focusLater([reportId(list, b.id), tid]); }}>Cancel</button>'));
+    assert.equal(src.match(/focusLater\(/g)?.length, 3);
+    assert.ok(src.includes('{featured.map((b, i) => card(b, \'featured\', i))}'));
+    assert.ok(src.includes('{builds.map((b) => card(b, \'shared\'))}'));
+  } finally {
+    forgetPlace();
+  }
+});
+
+test('each picker option\'s buttons point at the part\'s name, and every option\'s id differs', () => {
+  for (const slot of ['handguard', 'barrel']) {
+    const parts = listedParts(ar15, slot);
+    assert.ok(parts.length > 1, slot);
+    const ids: string[] = [];
+    for (const p of parts) for (const selected of [false, true]) {
+      const html = strip(renderToStaticMarkup(createElement(Candidate, { part: p, open: true, issues: [], sev: 'ok', selected, owned: false, onChoose: noop, onBuyClick: noop })));
+      const id = titleId('option', p.id);
+      assert.ok(html.includes(`<h3 class="cand-name" id="${id}">`), p.id);
+      const btns = [...html.matchAll(/<button([^>]*)>(.*?)<\/button>/g)];
+      // Add to Build (not on the part already in the build), I Own This, and the retailer list's button.
+      assert.equal(btns.length, (selected ? 1 : 2) + (p.offers.length > 0 ? 1 : 0), p.id);
+      for (const [, a] of btns) assert.ok(a.includes(` aria-describedby="${id}"`), `${p.id}: ${a}`);
+      if (!selected) ids.push(id);
+    }
+    assert.equal(new Set(ids).size, ids.length);
+  }
+});
+
+test('each builder row\'s I Own This points at the part\'s name in that row', () => {
+  const { issues, states } = statesFor(ar15, toBuild(ar15, baseSelection(ar15)));
+  const html = strip(renderToStaticMarkup(createElement(PartsList, { platform: ar15, build: toBuild(ar15, baseSelection(ar15)), issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf({}), onToggleOwn: noop, onBuyClick: noop })));
+  const rows = [...html.matchAll(/<li class="part-row[^"]*"[^>]*>(.*?)<\/li>/g)].map((m) => m[1]);
+  const ids: string[] = [];
+  let owns = 0;
+  for (const row of rows) {
+    const id = row.match(/<span class="part-text" id="([^"]+)">/)?.[1];
+    const own = row.match(/<button class="own-btn[^"]*"([^>]*)>/);
+    assert.equal(!!id, !!own, row);
+    if (!id || !own) continue;
+    owns++;
+    ids.push(id);
+    assert.match(id, /^row-title-[a-z0-9-]+$/);
+    // The part's name first, then the hidden copy of the button's tooltip (the next test).
+    assert.ok(own[1].includes(` aria-describedby="${id} ${id}-hint"`), row);
+  }
+  assert.ok(owns > 5);
+  titleIdsUnique(html, ids);
+});
+
+test('a builder row\'s I Own This keeps its tooltip for a screen reader: a hidden copy, word for word, after the part\'s name', () => {
+  const sel: Selection = { ...baseSelection(ar15), '+barrel': 'own' };
+  const build = toBuild(ar15, sel);
+  const { issues, states } = statesFor(ar15, build);
+  const html = strip(renderToStaticMarkup(createElement(PartsList, { platform: ar15, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf(sel), onToggleOwn: noop, onBuyClick: noop })));
+  const rows = [...html.matchAll(/<li class="part-row[^"]*"[^>]*>(.*?)<\/li>/g)].map((m) => m[1]);
+  const hints: string[] = [];
+  const seen = new Set<boolean>();
+  for (const row of rows) {
+    const own = row.match(/<button class="own-btn([^"]*)" aria-pressed="(true|false)" aria-describedby="([^"]*)" title="([^"]*)">/);
+    if (!own) { assert.doesNotMatch(row, /own-btn/); continue; }
+    const [, on, pressed, describedby, title] = own;
+    const slot = row.match(/<span class="part-text" id="row-title-([a-z0-9-]+)">/)![1];
+    const hintId = `row-title-${slot}-hint`;
+    assert.equal(describedby, `row-title-${slot} ${hintId}`, slot);
+    const hidden = row.match(new RegExp(`<span class="sr" id="${hintId}" aria-hidden="true">([^<]*)</span>`))?.[1];
+    assert.equal(hidden, title, `${slot}: the hidden words are the tooltip's`);
+    assert.equal(title, reactEsc(Builder.ownHint(pressed === 'true')), slot);
+    assert.equal(on === ' on', pressed === 'true');
+    seen.add(pressed === 'true');
+    hints.push(hintId);
+  }
+  assert.deepEqual([...seen].sort(), [false, true], 'both tooltips');
+  titleIdsUnique(html, hints);
+  // The tooltip's words are written once, in ownHint.
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.equal(src.split('Already have this part? It stays in the fit checks but leaves the total.').length - 1, 1);
+  assert.equal(src.split("Count this part's price in the total again").length - 1, 1);
+  assert.equal(src.match(/ownHint\(own\)/g)?.length, 2);
+});
+
+test('the focus ring on the blueprint strip and the navy toast is the header\'s orange, at least 3:1 on both in either theme', () => {
+  const css = readFileSync('src/styles.css', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(css.includes('\n.bp-strip :focus-visible, .toast button:focus-visible { outline-color: var(--cta-on-navy); }\n'));
+  // Only the header and footer, and these two, use it.
+  assert.equal(css.match(/outline-color: var\(--cta-on-navy\)/g)?.length, 2);
+  const block = (start: string) => { const at = css.indexOf(start); assert.ok(at >= 0, start); return css.slice(at, css.indexOf('}', at)); };
+  const vars = (text: string) => Object.fromEntries([...text.matchAll(/--([a-z0-9-]+):\s*(#[0-9a-f]{6})\b/g)].map((m) => [m[1], m[2]]));
+  const light = vars(block(':root {'));
+  const dark = { ...light, ...vars(block(':root[data-theme=\'dark\'] {')) };
+  const lum = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a: string, b: string) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  for (const [theme, v] of [['light', light], ['dark', dark]] as const) {
+    for (const surface of ['bp-bg', 'bp-bg-2', 'navy']) {
+      assert.ok(v['cta-on-navy'] && v[surface], `${theme} ${surface}`);
+      assert.ok(ratio(v['cta-on-navy'], v[surface]) >= 3, `${theme}: ${v['cta-on-navy']} on ${surface} ${v[surface]} is ${ratio(v['cta-on-navy'], v[surface]).toFixed(2)}:1`);
+    }
+  }
+  // The plain ring is what fell short there in the light theme.
+  assert.ok(ratio(light.cta, light['bp-bg']) < 3 && ratio(light.cta, light.navy) < 3);
 });

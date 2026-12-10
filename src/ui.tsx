@@ -387,8 +387,58 @@ export function useDrawer(onClose: () => void, focusRef: RefObject<HTMLElement>)
   }, []);
 }
 
-export function BuildCard({ platformId, selection, badge, title, meta, body, actions, className }: {
-  platformId: string; selection: Selection; badge?: ReactNode; title: ReactNode; meta: ReactNode; body?: ReactNode; actions: ReactNode; className?: string;
+/**
+ * The id of a card's or option's title, which names the card and describes its buttons to a screen reader (each
+ * button's own word, then whose it is). The list's name keeps a build shown in two lists apart; anything in the
+ * item's id but letters, digits, _ and - becomes _.
+ */
+export const titleId = (list: string, id: string) => `${list}-title-${id.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+
+/**
+ * Which item to focus once one leaves a list: the one after it, the one before it when it was last, or null when
+ * none are left (or it wasn't in the list), for the list's heading.
+ */
+export function nextFocus(ids: readonly string[], removed: string): string | null {
+  const at = ids.indexOf(removed);
+  if (at < 0) return null;
+  return ids[at + 1] ?? ids[at - 1] ?? null;
+}
+
+/** Focuses the first of these ids whose element is on the page (later ones are fallbacks), or nothing when none are. */
+export function focusById(doc: Pick<Document, 'getElementById'>, ids: readonly string[]) {
+  for (const id of ids) {
+    const el = doc.getElementById(id);
+    if (el) { el.focus(); return; }
+  }
+}
+
+/**
+ * Whether code may still move the focus for a card, after an answer that took a while: the focus is on nothing (the
+ * page's body), or still inside that card (found by its title's id). Anywhere else, the visitor has moved on.
+ */
+export function focusFree(doc: Pick<Document, 'activeElement' | 'body' | 'getElementById'>, cardTitleId: string) {
+  const at = doc.activeElement;
+  if (!at || at === doc.body) return true;
+  const card = doc.getElementById(cardTitleId)?.closest('article');
+  return !!card && card.contains(at);
+}
+
+/**
+ * Returns a function that focuses an element, by its id, once the page has drawn the change that goes with it. Given
+ * several ids, the first one on the page is focused.
+ */
+export function useFocusLater() {
+  const [target, setTarget] = useState<readonly string[] | null>(null);
+  useEffect(() => { if (target === null) return; focusById(document, target); setTarget(null); }, [target]);
+  return (ids: readonly string[]) => setTarget(ids);
+}
+
+/**
+ * A build card. `titleId` (titleId above) goes on the title, which names the card; the buttons in `actions` point
+ * at it themselves. `focusTitle` lets code focus the title, for a list a card can leave.
+ */
+export function BuildCard({ platformId, selection, badge, title, titleId: tid, focusTitle, meta, body, actions, className }: {
+  platformId: string; selection: Selection; badge?: ReactNode; title: ReactNode; titleId?: string; focusTitle?: boolean; meta: ReactNode; body?: ReactNode; actions: ReactNode; className?: string;
 }) {
   const { platform, build, place } = buildOf(platformId, selection);
   const { issues, states } = statesFor(platform, build, place);
@@ -398,13 +448,13 @@ export function BuildCard({ platformId, selection, badge, title, meta, body, act
   const noPrice = noPriceNote(unpricedOf(platform, build, owned.owned));
   const estimates = estimateNote(estimatedOf(platform, build, owned.owned));
   return (
-    <article className={'build-card card' + (className ? ' ' + className : '')}>
+    <article className={'build-card card' + (className ? ' ' + className : '')} aria-labelledby={tid}>
       <div className="thumb">
         <Blueprint platform={platform} build={build} place={place} states={states} compact />
         {badge}
       </div>
       <div className="build-card-body">
-        <h3>{title}</h3>
+        <h3 id={tid} tabIndex={focusTitle ? -1 : undefined}>{title}</h3>
         <p className="meta">{meta}</p>
         {body}
         <LegalNotice issues={issues} compact />
