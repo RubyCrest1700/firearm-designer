@@ -84,6 +84,7 @@ import sources from '../data/sources.json';
 import type { Issue, Offer, Part, Platform } from '../src/types';
 import { INLINE_OFFERS, productKey } from '../src/data/helpers';
 import { missingWeightProblem, sameProductProblems } from './same-product-guard.mjs';
+import { starterPriceProblems } from './starter-price-guard.mjs';
 import LIST_PRICES_JSON from '../data/list-prices.json';
 import WEIGHTS_JSON from '../data/weights.json';
 import APPROVALS_JSON from '../data/price-approvals.json';
@@ -2158,6 +2159,57 @@ test('starter build cards and the platform page note parts with no price; totals
       const k = unpricedCount(Object.values(presetSelection(v, tier)).map((id) => v.parts.find((x) => x.id === id)));
       if (k) assert.ok(platformPage(v).includes(noPriceNote(k)), `${v.pageId}/${tier}`);
     }
+});
+
+/** check-data's starter-price guard (scripts/starter-price-guard.mjs) on the real catalog and tonight's price files. */
+const starterPrices = (builds: { name: string; parts: Part[] }[]) =>
+  starterPriceProblems(builds, { retailers: Object.keys(RETAILERS), paused: PAUSED, inline: INLINE_OFFERS, listPrices: LIST_PRICES_JSON, prices: PRICES_JSON });
+
+test('every part of every starter build has a price; the AR-15 starters hold the priced picks the owner chose', () => {
+  // Owner's choice (2026-12-10): the budget build's handguard is the slot's Budget Pick, the PSA rail, in place of the
+  // MI 9.25" rail, and the Best Value build's optic is the Value Pick, the Vortex Strike Eagle, in place of the SLx
+  // 1-6x. The MI rail and the SLx were priced at Primary Arms alone, a paused store, so neither had a price.
+  assert.deepEqual(ar15.presets.budget, ['ar-lower-anderson', 'ar-lpk-cmmg', 'ar-trig-alg', 'ar-buf-vltor', 'ar-stock-b5', 'ar-grip-moe', 'ar-upper-anderson', 'ar-bbl-psa16', 'ar-gb-aero750', 'ar-gt-carbine', 'ar-hg-psa', 'ar-bcg-aero', 'ar-ch-aero', 'ar-mz-a2', 'ar-irons-mbus']);
+  assert.deepEqual(ar15.presets.value, ['ar-lower-aero', 'ar-lpk-aero', 'ar-trig-alg', 'ar-buf-vltor', 'ar-stock-moesl', 'ar-grip-bcm', 'ar-upper-aero', 'ar-bbl-ba16', 'ar-gb-aero750', 'ar-gt-mid', 'ar-hg-mi', 'ar-bcg-aero', 'ar-ch-geissele', 'ar-mz-a2', 'ar-opt-vortex']);
+  const psa = part(ar15, 'ar-hg-psa');
+  const vortex = part(ar15, 'ar-opt-vortex');
+  assert.equal(psa.pick?.tier, 'budget');
+  assert.equal(vortex.pick?.tier, 'value');
+  assert.equal(vortex.attrs.kind, part(ar15, 'ar-opt-slx16').attrs.kind, 'an LPVO, as the SLx was, so the card keeps its optic tag');
+  // Each at an estimate written in src/data, at a store the price bot never reads, so no nightly run moves it.
+  const best = (x: Part) => { const o = bestOffer(x)!; return [o.retailer, o.price, o.inStock, isEstimate(o)]; };
+  assert.deepEqual(best(psa), ['PSA', 49.99, true, true]);
+  assert.deepEqual(best(vortex), ['OP', 309.99, true, true]);
+  // Both builds still fit: no conflict, warning or note of any kind.
+  for (const tier of ['budget', 'value'] as const) assert.deepEqual(issuesFor(ar15, toBuild(ar15, presetSelection(ar15, tier))), [], tier);
+  // The guard check-data runs passes on every starter build of every builder and model.
+  const builds = PLATFORMS.flatMap((p) => [{ name: p.name, presets: p.presets }, ...(p.models ?? [])].flatMap((m) =>
+    (['budget', 'value', 'premium'] as const).map((tier) => ({ name: `${p.id}/${m.name}/${tier}`, parts: m.presets[tier].map((id) => part(p, id)) }))));
+  assert.ok(builds.length >= 30);
+  assert.deepEqual(starterPrices(builds).problems, []);
+  // And the site agrees: no starter build on any page has a part with no price, and the AR-15 page notes none.
+  for (const v of PAGE_VIEWS)
+    for (const tier of ['budget', 'value', 'premium'] as const)
+      assert.equal(unpricedCount(Object.values(presetSelection(v, tier)).map((id) => v.parts.find((x) => x.id === id))), 0, `${v.pageId}/${tier}`);
+  assert.doesNotMatch(platformPage(PAGE_VIEWS.find((v) => v.pageId === 'ar15')!), /\d+ parts? ha(s|ve) no price/);
+});
+
+test('the starter-price guard calls a real part priced exactly when the site shows it a price', () => {
+  // Part by part across the whole catalog, as priced tonight: the guard reads src/data and the price files itself,
+  // the site goes through parts() (src/data/helpers.ts), and the two must agree.
+  let priced = 0;
+  for (const p of PLATFORMS)
+    for (const x of p.parts) {
+      const { problems } = starterPrices([{ name: p.id, parts: [x] }]);
+      assert.equal(problems.length === 0, bestOffer(x) !== undefined, `${p.id}/${x.id}`);
+      if (!problems.length) priced++;
+    }
+  assert.ok(priced > 0);
+  // The two parts the AR-15 starters used to hold have no price, and the guard says so.
+  assert.deepEqual(starterPrices([{ name: 'ar15', parts: [part(ar15, 'ar-hg-mi9'), part(ar15, 'ar-opt-slx16')] }]).problems, [
+    'ar15: ar-hg-mi9 has no price (no estimate, list price or live price at a store the site shows)',
+    'ar15: ar-opt-slx16 has no price (no estimate, list price or live price at a store the site shows)',
+  ]);
 });
 
 test('the home page counts every part (once) and only retailers that show a real price, and notes a starter build with no-price parts', () => {
