@@ -84,7 +84,7 @@ import sources from '../data/sources.json';
 import type { Issue, Offer, Part, Platform } from '../src/types';
 import { INLINE_OFFERS, productKey } from '../src/data/helpers';
 import { missingWeightProblem, sameProductProblems } from './same-product-guard.mjs';
-import { starterPriceProblems } from './starter-price-guard.mjs';
+import { LIVE_ONLY_STARTERS, catalogPriced, starterPriceProblems } from './starter-price-guard.mjs';
 import LIST_PRICES_JSON from '../data/list-prices.json';
 import WEIGHTS_JSON from '../data/weights.json';
 import APPROVALS_JSON from '../data/price-approvals.json';
@@ -2161,11 +2161,36 @@ test('starter build cards and the platform page note parts with no price; totals
     }
 });
 
-/** check-data's starter-price guard (scripts/starter-price-guard.mjs) on the real catalog and tonight's price files. */
-const starterPrices = (builds: { name: string; parts: Part[] }[]) =>
-  starterPriceProblems(builds, { retailers: Object.keys(RETAILERS), paused: PAUSED, inline: INLINE_OFFERS, listPrices: LIST_PRICES_JSON, prices: PRICES_JSON });
+/** What check-data's starter-price guard (scripts/starter-price-guard.mjs) reads that only src/data changes: never the
+ * nightly price file, so nothing here fails because a nightly run dropped a live price. */
+const CATALOG_PRICES = { retailers: Object.keys(RETAILERS), paused: PAUSED, inline: INLINE_OFFERS, listPrices: LIST_PRICES_JSON, allowed: LIVE_ONLY_STARTERS };
+/** Every starter build of every builder and model, as check-data names them. */
+const STARTER_BUILDS = PLATFORMS.flatMap((p) => [{ name: p.name, presets: p.presets }, ...(p.models ?? [])].flatMap((m) =>
+  (['budget', 'value', 'premium'] as const).map((tier) => ({ name: `${p.id}/${m.name}/${tier}`, parts: m.presets[tier].map((id) => part(p, id)) }))));
+/**
+ * The starter builds on these pages against the rule check-data enforces. Every part with a price written in src/data
+ * shows a price; every other part is on the live-only list; whatever has no price tonight is on that list; and each
+ * card (and the lede, for the budget build) notes exactly that many. Throws on the first failure.
+ */
+const checkStarterPages = (views: typeof PAGE_VIEWS) => {
+  for (const v of views) {
+    const html = platformPage(v);
+    for (const tier of ['budget', 'value', 'premium'] as const) {
+      const parts = Object.values(presetSelection(v, tier)).map((id) => v.parts.find((x) => x.id === id)!);
+      for (const x of parts)
+        if (catalogPriced(x, CATALOG_PRICES)) assert.ok(bestOffer(x), `${v.pageId}/${tier}: ${x.id} has a price in src/data, so it shows one`);
+        else assert.ok(LIVE_ONLY_STARTERS.includes(x.id), `${v.pageId}/${tier}: ${x.id} has no price in src/data and isn't on the live-only list`);
+      const tonight = parts.filter((x) => !bestOffer(x));
+      for (const x of tonight) assert.ok(LIVE_ONLY_STARTERS.includes(x.id), `${v.pageId}/${tier}: ${x.id} has no price tonight`);
+      const total = parts.reduce((sum, x) => sum + (bestOffer(x)?.price ?? 0), 0);
+      const note = noPriceNote(tonight.length);
+      assert.ok(html.includes(`${parts.length} parts, ${money(total)} at the lowest prices we list${note ? ` · ${note}` : ''}</span>`), `${v.pageId}/${tier} card`);
+      if (tier === 'budget') assert.ok(html.includes(`every part already fits, from ${money(total)}${note ? ` (${note})` : ''}.`), `${v.pageId} lede`);
+    }
+  }
+};
 
-test('every part of every starter build has a price; the AR-15 starters hold the priced picks the owner chose', () => {
+test('every part of every starter build has a price in src/data or is on the live-only list; the AR-15 starters hold the priced picks the owner chose', () => {
   // Owner's choice (2026-12-10): the budget build's handguard is the slot's Budget Pick, the PSA rail, in place of the
   // MI 9.25" rail, and the Best Value build's optic is the Value Pick, the Vortex Strike Eagle, in place of the SLx
   // 1-6x. The MI rail and the SLx were priced at Primary Arms alone, a paused store, so neither had a price.
@@ -2177,39 +2202,78 @@ test('every part of every starter build has a price; the AR-15 starters hold the
   assert.equal(vortex.pick?.tier, 'value');
   assert.equal(vortex.attrs.kind, part(ar15, 'ar-opt-slx16').attrs.kind, 'an LPVO, as the SLx was, so the card keeps its optic tag');
   // Each at an estimate written in src/data, at a store the price bot never reads, so no nightly run moves it.
+  assert.ok(catalogPriced(psa, CATALOG_PRICES) && catalogPriced(vortex, CATALOG_PRICES));
+  assert.ok(!LIVE_ONLY_STARTERS.includes(psa.id) && !LIVE_ONLY_STARTERS.includes(vortex.id));
+  assert.deepEqual(Object.keys(RAW_LINKS['ar-hg-psa'] ?? {}).filter((r) => !PAUSED.has(r)), []);
+  assert.deepEqual(Object.keys(RAW_LINKS['ar-opt-vortex'] ?? {}).filter((r) => !PAUSED.has(r)), []);
   const best = (x: Part) => { const o = bestOffer(x)!; return [o.retailer, o.price, o.inStock, isEstimate(o)]; };
   assert.deepEqual(best(psa), ['PSA', 49.99, true, true]);
   assert.deepEqual(best(vortex), ['OP', 309.99, true, true]);
   // Both builds still fit: no conflict, warning or note of any kind.
   for (const tier of ['budget', 'value'] as const) assert.deepEqual(issuesFor(ar15, toBuild(ar15, presetSelection(ar15, tier))), [], tier);
-  // The guard check-data runs passes on every starter build of every builder and model.
-  const builds = PLATFORMS.flatMap((p) => [{ name: p.name, presets: p.presets }, ...(p.models ?? [])].flatMap((m) =>
-    (['budget', 'value', 'premium'] as const).map((tier) => ({ name: `${p.id}/${m.name}/${tier}`, parts: m.presets[tier].map((id) => part(p, id)) }))));
-  assert.ok(builds.length >= 30);
-  assert.deepEqual(starterPrices(builds).problems, []);
-  // And the site agrees: no starter build on any page has a part with no price, and the AR-15 page notes none.
-  for (const v of PAGE_VIEWS)
-    for (const tier of ['budget', 'value', 'premium'] as const)
-      assert.equal(unpricedCount(Object.values(presetSelection(v, tier)).map((id) => v.parts.find((x) => x.id === id))), 0, `${v.pageId}/${tier}`);
-  assert.doesNotMatch(platformPage(PAGE_VIEWS.find((v) => v.pageId === 'ar15')!), /\d+ parts? ha(s|ve) no price/);
+  // The guard check-data runs passes on every starter build of every builder and model, from src/data alone.
+  assert.ok(STARTER_BUILDS.length >= 30);
+  assert.deepEqual(starterPriceProblems(STARTER_BUILDS, CATALOG_PRICES).problems, []);
+  assert.deepEqual(starterPriceProblems(STARTER_BUILDS, { ...CATALOG_PRICES, prices: PRICES_JSON, sources }).problems, []);
+  // Every list entry is in a starter build and has no price in src/data (the guard fails a stale entry).
+  for (const id of LIVE_ONLY_STARTERS) {
+    const x = STARTER_BUILDS.flatMap((b) => b.parts).find((y) => y.id === id);
+    assert.ok(x && !catalogPriced(x, CATALOG_PRICES), id);
+  }
+  // And the real pages: every starter card and lede notes exactly the listed parts with no price tonight.
+  checkStarterPages(PAGE_VIEWS);
 });
 
-test('the starter-price guard calls a real part priced exactly when the site shows it a price', () => {
-  // Part by part across the whole catalog, as priced tonight: the guard reads src/data and the price files itself,
-  // the site goes through parts() (src/data/helpers.ts), and the two must agree.
-  let priced = 0;
+test('a nightly run that drops every live price of the live-only starter parts fails nothing; a part with no price in src/data off the list does', () => {
+  // The price file with every live row of every listed part gone, under each part's main copy's id.
+  const keys = new Set(LIVE_ONLY_STARTERS.map((id) => productKey(STARTER_BUILDS.flatMap((b) => b.parts).find((x) => x.id === id)!)));
+  const offers = (PRICES_JSON as unknown as { offers: Record<string, unknown> }).offers;
+  const dropped = { ...PRICES_JSON, offers: Object.fromEntries(Object.entries(offers).filter(([k]) => !keys.has(k))) };
+  assert.ok(Object.keys(dropped.offers).length < Object.keys(offers).length);
+  const guard = starterPriceProblems(STARTER_BUILDS, { ...CATALOG_PRICES, prices: dropped, sources });
+  assert.deepEqual(guard.problems, []);
+  assert.deepEqual(guard.liveOnly, []);
+  assert.deepEqual(guard.noLiveTonight, [...LIVE_ONLY_STARTERS].sort());
+  assert.deepEqual(starterPriceProblems(STARTER_BUILDS, { ...CATALOG_PRICES, prices: { offers: {} }, sources }).problems, []);
+  // The pages as they would be built from it: each listed part with no offers at all (the site's own parts() keeps
+  // none, since every one of them has its estimates at paused stores only).
+  for (const id of LIVE_ONLY_STARTERS) {
+    const x = STARTER_BUILDS.flatMap((b) => b.parts).find((y) => y.id === id)!;
+    assert.ok((INLINE_OFFERS[id] ?? []).every(([r]) => PAUSED.has(r)) && !catalogPriced(x, CATALOG_PRICES), id);
+  }
+  const bare = PAGE_VIEWS.map((v) => ({ ...v, parts: v.parts.map((x) => (LIVE_ONLY_STARTERS.includes(x.id) ? { ...x, offers: [] } : x)) }));
+  checkStarterPages(bare);
+  // On that night the AR-15 budget card and lede say so: the B5 stock is on the list.
+  const ar = platformPage(bare.find((v) => v.pageId === 'ar15')!);
+  assert.match(ar, /every part already fits, from \$[\d,.]+ \(1 part has no price\)\./);
+  // A starter part with neither an estimate nor a list price, off the list: the guard and the page check both fail.
+  const held = STARTER_BUILDS.map((b) => (b.name === 'ar15/AR-15/budget' ? { ...b, parts: b.parts.map((x) => (x.slot === 'handguard' ? part(ar15, 'ar-hg-mi9') : x)) } : b));
+  assert.deepEqual(starterPriceProblems(held, CATALOG_PRICES).problems, ["ar15/AR-15/budget: ar-hg-mi9 has no price written in src/data (an estimate, or a list or factory price, at a store the site shows) and isn't on the live-only list"]);
+  const page = PAGE_VIEWS.find((v) => v.pageId === 'ar15')!;
+  const mi = { ...page, presets: { ...page.presets, budget: page.presets.budget.map((id) => (part(ar15, id).slot === 'handguard' ? 'ar-hg-mi9' : id)) } };
+  assert.throws(() => checkStarterPages([mi]), /ar15\/budget: ar-hg-mi9 has no price in src\/data and isn't on the live-only list/);
+  // Even with a made-up live price for it, the page check still fails it: a live price never stands in for the list.
+  const miLive = { ...mi, parts: mi.parts.map((x) => (x.id === 'ar-hg-mi9' ? { ...x, offers: [{ retailer: 'BRN', price: 99, inStock: true, checkedAt: '2026-12-10T00:00:00.000Z' }] } : x)) };
+  assert.throws(() => checkStarterPages([miLive]), /ar-hg-mi9 has no price in src\/data/);
+});
+
+test('the starter-price guard agrees with the site on every real part', () => {
+  // Part by part across the whole catalog. A price written in src/data always shows; and a part shows a price exactly
+  // when it has one in src/data or a live row the site keeps (a known, unpaused store). Both sides read the same
+  // committed price file, so a nightly run can't make them disagree; only a change to either rule can.
+  const live = PRICES_JSON as unknown as { offers: Record<string, Record<string, unknown>> };
+  let fromCatalog = 0;
   for (const p of PLATFORMS)
     for (const x of p.parts) {
-      const { problems } = starterPrices([{ name: p.id, parts: [x] }]);
-      assert.equal(problems.length === 0, bestOffer(x) !== undefined, `${p.id}/${x.id}`);
-      if (!problems.length) priced++;
+      const catalog = catalogPriced(x, CATALOG_PRICES);
+      const siteLive = Object.keys(live.offers[productKey(x)] ?? {}).some((r) => knownRetailer(r) && !PAUSED.has(r));
+      if (catalog) { assert.ok(bestOffer(x), `${p.id}/${x.id}`); fromCatalog++; }
+      assert.equal(catalog || siteLive, bestOffer(x) !== undefined, `${p.id}/${x.id}`);
     }
-  assert.ok(priced > 0);
+  assert.ok(fromCatalog > 0);
   // The two parts the AR-15 starters used to hold have no price, and the guard says so.
-  assert.deepEqual(starterPrices([{ name: 'ar15', parts: [part(ar15, 'ar-hg-mi9'), part(ar15, 'ar-opt-slx16')] }]).problems, [
-    'ar15: ar-hg-mi9 has no price (no estimate, list price or live price at a store the site shows)',
-    'ar15: ar-opt-slx16 has no price (no estimate, list price or live price at a store the site shows)',
-  ]);
+  const tail = " has no price written in src/data (an estimate, or a list or factory price, at a store the site shows) and isn't on the live-only list";
+  assert.deepEqual(starterPriceProblems([{ name: 'ar15', parts: [part(ar15, 'ar-hg-mi9'), part(ar15, 'ar-opt-slx16')] }], CATALOG_PRICES).problems, [`ar15: ar-hg-mi9${tail}`, `ar15: ar-opt-slx16${tail}`]);
 });
 
 test('the home page counts every part (once) and only retailers that show a real price, and notes a starter build with no-price parts', () => {
