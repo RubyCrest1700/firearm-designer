@@ -209,10 +209,15 @@ function inName(names: string[], q: string[], i: number): boolean {
 /**
  * Words that get no wider read at all: a query with one of them finds exactly the parts that carry every word as
  * typed, in their own text or slot name (the AR-9 slot is "Stock or brace"), as it always did. This is the owner's
- * decision: the search must not offer anything as a brace beyond that. Just the word and its plural, with any
- * punctuation against them; ask the owner before adding to the list or taking from it.
+ * decision: the search must not offer anything as a brace beyond that. That is any word that starts with "brac" (the
+ * word typed part way) or has "brace" anywhere in it (braces, or run into another word as in "stockorbrace"), with any
+ * punctuation against it; ask the owner before widening or narrowing this.
  */
-const NEVER_WIDER = ['brace', 'braces'];
+const neverWider = (w: string) => {
+  // The words keep a dot (5.56, .308), so the check reads letters and digits only: "brace." and ".braces" count too.
+  const bare = w.replace(/[^a-z0-9]/g, '');
+  return bare.startsWith('brac') || bare.includes('brace');
+};
 
 /**
  * The wider read, for a part that does not carry every word as typed. A word it lacks may be a short name (red dot,
@@ -271,7 +276,7 @@ export function findParts(query: string, platform: Platform): { here: Found[]; e
 
 /**
  * One reading of typed words. `typed` says the parts were found with every word as typed; `wider` is false for a query
- * that is never widened (see NEVER_WIDER).
+ * that is never widened (see neverWider).
  */
 function search(s: string, platform: Platform): { found: { here: Found[]; elsewhere: Found[] }; typed: boolean; wider: boolean } {
   // "19 in black" reads as a 19" length first. When nothing has that length, "in" is taken as the plain word it may be,
@@ -281,8 +286,7 @@ function search(s: string, platform: Platform): { found: { here: Found[]; elsewh
     const q = words(inches(s, form));
     if (!reads.some((r) => r.join(' ') === q.join(' '))) reads.push(q);
   }
-  // The words keep a dot (5.56, .308), so the check reads letters and digits only: "brace." and ".braces" count too.
-  const wider = !reads.some((q) => q.some((w) => NEVER_WIDER.includes(w.replace(/[^a-z0-9]/g, ''))));
+  const wider = !reads.some((q) => q.some(neverWider));
   // Every read is tried with the words as typed before any is tried with the wider read (plurals, short names, platform
   // names). A read that finds parts as typed lists them first, as it always has, and the wider read's parts after them.
   for (const q of reads) {

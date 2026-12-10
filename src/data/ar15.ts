@@ -65,7 +65,7 @@ const allParts = [
     { id: 'ar-buf-psa', brand: 'Palmetto State Armory', name: 'Carbine Buffer Kit', specs: ['Carbine tube', 'H buffer'], attrs: { tube: 'carbine' },
       offers: [['PSA', 34.99]], pick: pick('budget', 'Complete carbine kit with an H buffer, which suits most 16" builds.') },
     { id: 'ar-buf-aero', brand: 'Aero Precision', name: 'Carbine Buffer Kit, H Buffer', specs: ['Carbine tube', 'H buffer', 'Staked castle nut'], attrs: { tube: 'carbine' },
-      offers: [['AERO', 54.99], ['PA', 52.99], ['BRN', 59.99]], pick: pick('value', 'Arrives with the castle nut ready to stake. Fewer steps, same fit.') },
+      offers: [['PA', 52.99], ['BRN', 59.99]], pick: pick('value', 'Arrives with the castle nut ready to stake. Fewer steps, same fit.') },
     { id: 'ar-buf-vltor', brand: 'VLTOR', name: 'A5 Receiver Extension System', specs: ['A5 tube', 'A5H2 buffer'], attrs: { tube: 'a5' },
       offers: [['BRN', 109.99], ['MID', 114.99]], pick: pick('premium', 'Longer spring and buffer for a softer, more reliable cycle. Fits carbine stocks.') },
     { id: 'ar-buf-rifle', brand: 'Aero Precision', name: 'Rifle Buffer Kit (A2)', specs: ['Rifle tube', 'Rifle buffer'], attrs: { tube: 'rifle' },
