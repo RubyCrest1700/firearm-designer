@@ -24,6 +24,7 @@ import { unknownRetailerProblems } from './retailer-id-guard.mjs';
 import { advanceChecks, renderRetailerList, retailerListProblems } from './retailer-list.mjs';
 import { missingWeightProblem, sameProductLeftovers, sameProductProblems } from './same-product-guard.mjs';
 import { sameNameCounts, sameNameProblems } from './same-name-guard.mjs';
+import { starterPriceProblems } from './starter-price-guard.mjs';
 
 const SOURCES = sources as unknown as { parts?: Record<string, Record<string, string>>; paused?: Record<string, { since: string; reason: string }>; linksOnly?: Record<string, { since: string; reason: string }> };
 
@@ -334,6 +335,16 @@ for (const [id, e] of Object.entries((sources as unknown as { paused?: Record<st
 }
 // The owner's price approvals name real parts and links (scripts/first-read-guard.mjs).
 for (const problem of approvalProblems(APPROVALS, { partIds: new Set(PLATFORMS.flatMap((p) => p.parts.map((part) => part.id))), links: SOURCES.parts })) { console.log(problem); bad++; }
+// Every part of every starter build has a price the site shows, so no starter total leaves a part out
+// (scripts/starter-price-guard.mjs). A part with an estimate in src/data always counts; one priced by a live price
+// alone is only noted, since a night without that price would fail this check.
+{
+  const builds = PLATFORMS.flatMap((p) => [{ name: p.name, presets: p.presets }, ...(p.models ?? [])].flatMap((m) =>
+    (['budget', 'value', 'premium'] as const).map((tier) => ({ name: `${p.id}/${m.name}/${tier}`, parts: m.presets[tier].flatMap((id) => p.parts.filter((x) => x.id === id)) }))));
+  const { problems, liveOnly } = starterPriceProblems(builds, { retailers: Object.keys(RETAILERS), paused: PAUSED, inline: INLINE_OFFERS, listPrices: LIST_PRICES, prices: PRICES });
+  for (const problem of problems) { console.log(problem); bad++; }
+  console.log(`Starter builds checked for a price on every part: ${builds.length}.${liveOnly.length ? ` Note, not a failure: priced by a live price alone, ${liveOnly.join(', ')}.` : ''}`);
+}
 // A part marked sameAs (a copy of another part, sharing its links, prices and history) is the same product as its main
 // copy and keeps no price data of its own (scripts/same-product-guard.mjs). Rows the price bot left under a copy's id
 // are only noted: the site never reads them.
