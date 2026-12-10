@@ -71,7 +71,7 @@ import { CLEARED_TEXT, draftEntry, keptOpen, openDraft, openedFactoryText, opene
 import { loadKeptOpen } from '../src/App';
 import { TIER_LABEL as STARTER_NAMES, linkNamesNoParts } from '../src/store';
 import { TOAST_UNDO_TEXT_ID, UNDO_LABEL, UNDO_TOAST_MS, UndoToastBody, noteDue } from '../src/ui';
-import { focusById, nextFocus, titleId } from '../src/ui';
+import { focusById, focusFree, nextFocus, titleId } from '../src/ui';
 import * as SavedView from '../src/SavedPage';
 import { recordHistory } from './price-history.mjs';
 import { cardTotalWords } from './og-index';
@@ -9413,12 +9413,26 @@ test('after a card is removed, focus goes to the next card, the one before it wh
   assert.equal(nextFocus(['a'], 'a'), null, 'only: none');
   assert.equal(nextFocus([], 'a'), null);
   assert.equal(nextFocus(['a', 'b'], 'zz'), null, 'not in the list');
-  // Moving focus to an id later: the element is focused when it is on the page; nothing happens when it isn't.
+  // Moving focus to an id later: the first of the ids whose element is on the page is focused; nothing when none is.
   const focused: string[] = [];
-  const doc = { getElementById: (id: string) => (id === 'there' ? { focus: () => focused.push(id) } : null) };
-  focusById(doc as never, 'there');
-  focusById(doc as never, 'gone');
-  assert.deepEqual(focused, ['there']);
+  const doc = { getElementById: (id: string) => (id.startsWith('there') ? { focus: () => focused.push(id) } : null) };
+  focusById(doc as never, ['there']);
+  focusById(doc as never, ['gone']);
+  focusById(doc as never, ['gone', 'there-heading']);
+  focusById(doc as never, ['there-title', 'there-heading']);
+  focusById(doc as never, []);
+  assert.deepEqual(focused, ['there', 'there-heading', 'there-title']);
+  // After a slow answer, focus moves only if it is on nothing or still inside the card.
+  const body = { tag: 'body' };
+  const inCard = { tag: 'cancel' };
+  const elsewhere = { tag: 'header link' };
+  const card = { contains: (el: unknown) => el === inCard };
+  const page = (activeElement: unknown, titled = true) => ({ activeElement, body, getElementById: (id: string) => (titled && id === 'shared-title-a' ? { closest: (sel: string) => (sel === 'article' ? card : null) } : null) });
+  assert.equal(focusFree(page(body) as never, 'shared-title-a'), true, 'on nothing');
+  assert.equal(focusFree(page(null) as never, 'shared-title-a'), true, 'on nothing at all');
+  assert.equal(focusFree(page(inCard) as never, 'shared-title-a'), true, 'still in the card');
+  assert.equal(focusFree(page(elsewhere) as never, 'shared-title-a'), false, 'moved on');
+  assert.equal(focusFree(page(inCard, false) as never, 'shared-title-a'), false, 'the card is gone and focus is somewhere');
   const ui = readFileSync('src/ui.tsx', 'utf8').replace(/\r\n/g, '\n');
   assert.ok(ui.includes('  useEffect(() => { if (target === null) return; focusById(document, target); setTarget(null); }, [target]);\n'));
 });
@@ -9440,6 +9454,8 @@ test('each saved build card is named by its title, and all six of its buttons po
     for (const a of c.actions) assert.equal(a.describedby, c.titleId, a.text);
     // Rename has an id of its own, so focus can come back to it.
     assert.equal(c.actions[2].id, `${c.titleId}-rename`);
+    // So does Delete, for when Keep is pressed.
+    assert.equal(c.actions[5].id, `${c.titleId}-delete`);
   });
   titleIdsUnique(html, cards.map((c) => c.titleId));
   assert.ok(html.includes(`<h3 id="${titleId('saved', 'a1')}" tabindex="-1">First</h3>`));
@@ -9473,9 +9489,12 @@ test('Delete asks with the focus on Keep, both buttons pointing at the build\'s 
   // Where focus goes runs in an effect, so it is read from the source: the next card's title (nextFocus), or the heading.
   const src = readFileSync('src/SavedPage.tsx', 'utf8').replace(/\r\n/g, '\n');
   assert.ok(src.includes('const next = nextFocus(saved.map((x) => x.id), s.id);'));
-  assert.ok(src.includes('focusLater(next === null ? SAVED_HEADING_ID : titleId(\'saved\', next));'));
-  // Rename, saved or left empty (which keeps the old name), hands focus back to the card's Rename button.
-  assert.ok(src.includes('setRenaming(null); focusLater(renameId(s.id));'));
+  assert.ok(src.includes('focusLater(next === null ? [SAVED_HEADING_ID] : [titleId(\'saved\', next), SAVED_HEADING_ID]);'));
+  // Keep hands focus back to the card's Delete button (its title if that has gone).
+  assert.ok(src.includes('autoFocus onClick={() => { setConfirmDelete(null); focusLater([deleteId(s.id), tid]); }}>Keep</button>'));
+  assert.equal(src.match(/setConfirmDelete\(null\)/g)?.length, 2);
+  // Rename, saved or left empty (which keeps the old name), hands focus back to the card's Rename button, or its title.
+  assert.ok(src.includes('setRenaming(null); focusLater([renameId(s.id), tid]); }}>'));
   assert.equal(src.match(/setRenaming\(null\)/g)?.length, 1);
 });
 
@@ -9499,6 +9518,7 @@ test('community and starter cards are named by their titles, and their buttons p
       assert.ok(c.focusable, 'code can focus it (after a report)');
       assert.deepEqual(c.actions.map((a) => a.text), community);
       for (const a of c.actions) assert.equal(a.describedby, c.titleId, a.text);
+      assert.equal(c.actions[5].id, `${c.titleId}-report`, 'Report has an id, for when the report is cancelled or fails');
     });
     cards.slice(expected.length).forEach((c, n) => {
       const fb = FEATURED[n];
@@ -9538,7 +9558,12 @@ test('Report asks with the focus on Cancel, on the card pressed only; a report s
     // Where focus goes after the report runs after the service answers, so it is read from the source.
     const src = readFileSync('src/CommunityPage.tsx', 'utf8').replace(/\r\n/g, '\n');
     assert.ok(src.includes('const next = nextFocus((list === \'featured\' ? featured : builds ?? []).map((x) => x.id), b.id);'));
-    assert.ok(src.includes('focusLater(next === null ? SHARED_HEADING_ID : titleId(list, next));'));
+    assert.ok(src.includes('      const move = focusFree(document, tid);\n'));
+    assert.ok(src.includes('      if (move) focusLater(next === null ? [SHARED_HEADING_ID] : [titleId(list, next), SHARED_HEADING_ID]);\n'));
+    // A failed report, or Cancel, hands focus back to the card's Report button (a failure only if focus hasn't moved on).
+    assert.ok(src.includes('      if (focusFree(document, tid)) focusLater([reportId(list, b.id), tid]);\n'));
+    assert.ok(src.includes('autoFocus onClick={() => { setConfirmReport(null); focusLater([reportId(list, b.id), tid]); }}>Cancel</button>'));
+    assert.equal(src.match(/focusLater\(/g)?.length, 3);
     assert.ok(src.includes('{featured.map((b, i) => card(b, \'featured\', i))}'));
     assert.ok(src.includes('{builds.map((b) => card(b, \'shared\'))}'));
   } finally {
@@ -9579,10 +9604,42 @@ test('each builder row\'s I Own This points at the part\'s name in that row', ()
     owns++;
     ids.push(id);
     assert.match(id, /^row-title-[a-z0-9-]+$/);
-    assert.ok(own[1].includes(` aria-describedby="${id}"`), row);
+    // The part's name first, then the hidden copy of the button's tooltip (the next test).
+    assert.ok(own[1].includes(` aria-describedby="${id} ${id}-hint"`), row);
   }
   assert.ok(owns > 5);
   titleIdsUnique(html, ids);
+});
+
+test('a builder row\'s I Own This keeps its tooltip for a screen reader: a hidden copy, word for word, after the part\'s name', () => {
+  const sel: Selection = { ...baseSelection(ar15), '+barrel': 'own' };
+  const build = toBuild(ar15, sel);
+  const { issues, states } = statesFor(ar15, build);
+  const html = strip(renderToStaticMarkup(createElement(PartsList, { platform: ar15, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf(sel), onToggleOwn: noop, onBuyClick: noop })));
+  const rows = [...html.matchAll(/<li class="part-row[^"]*"[^>]*>(.*?)<\/li>/g)].map((m) => m[1]);
+  const hints: string[] = [];
+  const seen = new Set<boolean>();
+  for (const row of rows) {
+    const own = row.match(/<button class="own-btn([^"]*)" aria-pressed="(true|false)" aria-describedby="([^"]*)" title="([^"]*)">/);
+    if (!own) { assert.doesNotMatch(row, /own-btn/); continue; }
+    const [, on, pressed, describedby, title] = own;
+    const slot = row.match(/<span class="part-text" id="row-title-([a-z0-9-]+)">/)![1];
+    const hintId = `row-title-${slot}-hint`;
+    assert.equal(describedby, `row-title-${slot} ${hintId}`, slot);
+    const hidden = row.match(new RegExp(`<span class="sr" id="${hintId}" aria-hidden="true">([^<]*)</span>`))?.[1];
+    assert.equal(hidden, title, `${slot}: the hidden words are the tooltip's`);
+    assert.equal(title, reactEsc(Builder.ownHint(pressed === 'true')), slot);
+    assert.equal(on === ' on', pressed === 'true');
+    seen.add(pressed === 'true');
+    hints.push(hintId);
+  }
+  assert.deepEqual([...seen].sort(), [false, true], 'both tooltips');
+  titleIdsUnique(html, hints);
+  // The tooltip's words are written once, in ownHint.
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.equal(src.split('Already have this part? It stays in the fit checks but leaves the total.').length - 1, 1);
+  assert.equal(src.split("Count this part's price in the total again").length - 1, 1);
+  assert.equal(src.match(/ownHint\(own\)/g)?.length, 2);
 });
 
 test('the focus ring on the blueprint strip and the navy toast is the header\'s orange, at least 3:1 on both in either theme', () => {
