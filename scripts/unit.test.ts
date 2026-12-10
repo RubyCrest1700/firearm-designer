@@ -2271,9 +2271,9 @@ test('the starter-price guard agrees with the site on every real part', () => {
       assert.equal(catalog || siteLive, bestOffer(x) !== undefined, `${p.id}/${x.id}`);
     }
   assert.ok(fromCatalog > 0);
-  // The two parts the AR-15 starters used to hold have no price, and the guard says so.
+  // The two parts the AR-15 starters used to hold have no price, and the guard says so (on its own, so no list).
   const tail = " has no price written in src/data (an estimate, or a list or factory price, at a store the site shows) and isn't on the live-only list";
-  assert.deepEqual(starterPriceProblems([{ name: 'ar15', parts: [part(ar15, 'ar-hg-mi9'), part(ar15, 'ar-opt-slx16')] }], CATALOG_PRICES).problems, [`ar15: ar-hg-mi9${tail}`, `ar15: ar-opt-slx16${tail}`]);
+  assert.deepEqual(starterPriceProblems([{ name: 'ar15', parts: [part(ar15, 'ar-hg-mi9'), part(ar15, 'ar-opt-slx16')] }], { ...CATALOG_PRICES, allowed: [] }).problems, [`ar15: ar-hg-mi9${tail}`, `ar15: ar-opt-slx16${tail}`]);
 });
 
 test('the home page counts every part (once) and only retailers that show a real price, and notes a starter build with no-price parts', () => {
