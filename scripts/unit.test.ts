@@ -3,7 +3,7 @@
 import { mock, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { createElement, isValidElement } from 'react';
+import { Fragment, createElement, isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { awarenessFor } from '../src/awareness';
 import { PLATFORMS } from '../src/data/index';
@@ -106,6 +106,7 @@ import * as compareModule from '../src/Compare';
 import { myVotes } from '../src/community';
 import * as Drawing from '../src/Blueprint';
 import * as Drawings from '../src/drawings';
+import { SIG_MODULE_PHOTOS } from '../src/data/sigModulePhotos';
 
 /** The catalog's offers from stores missing from RETAILERS, as noted while it was built: taken before any test adds its own. */
 const CATALOG_UNKNOWN_AT_LOAD = [...UNKNOWN_RETAILER_OFFERS];
@@ -8763,4 +8764,139 @@ test('a card or page redrawn around a drawing leaves the drawing alone unless so
   for (const change of [{ active: 'stock' }, { active: null }, { onPick: () => {} }, { onHover: () => {} }, { onMove: () => {} }, { compact: true }, { bigCallouts: true }, { somethingNew: 1 }])
     assert.equal(same(full, { ...full, ...change }), false, JSON.stringify(Object.keys(change)));
   assert.equal(same({ ...full, somethingNew: 1 } as typeof full, full), false, 'a prop taken away');
+});
+
+/* ------------------------------------------------------------------ drawing size */
+
+/** One part put in its platform's factory build: its own slot's pieces as markup, and the builder's full drawing. */
+const drawnPart = (p: Platform, slot: string, id: string) => {
+  const sel = { ...baseSelection(p), [slot]: id };
+  const build = toBuild(p, sel);
+  const place = placementOf(sel);
+  const own = Drawing.drawScene(p, build, place).pieces.filter((pc) => pc.slot === slot).map((pc) => renderToStaticMarkup(createElement(Fragment, null, pc.el)));
+  const svg = renderToStaticMarkup(createElement(Drawing.Blueprint, { platform: p, build, place, states: statesFor(p, build, place).states, onPick: noop }));
+  return { own, svg };
+};
+/** The Sig grip modules traced with their photo's front face: the frame is cut back to that face, which takes many points. */
+const FRONT_MODULES = { wilson365: ['p365', 'p365-grip-wilson'], wilson: ['p320', 'p-grip-wilson'], axg: ['p320', 'p-grip-axg'], sub: ['p320', 'p-grip-sub'] } as const;
+/** Measured 2026-12-10 after the front modules' outlines were simplified: the biggest outline was the P320 X-Carry module's
+ *  (24.9 KB), the biggest drawing the AR-15 with the MOE SL stock (103 KB). A drawing that outgrows these draws slowly on a phone. */
+const OUTLINE_MAX = 40_000;
+const DRAWING_MAX = 120_000;
+
+test('every part draws within the size budget: its biggest path and the whole builder drawing', () => {
+  const over: string[] = [];
+  let parts = 0;
+  const seen = new Set<string>();
+  for (const p of PLATFORMS) for (const slot of p.slots) for (const pt of listedParts(p, slot.id)) {
+    const { own, svg } = drawnPart(p, slot.id, pt.id);
+    const outline = Math.max(0, ...own.flatMap((html) => [...html.matchAll(/ d="([^"]*)"/g)].map((m) => m[1].length)));
+    if (outline > OUTLINE_MAX) over.push(`${p.id} ${pt.id}: biggest path ${outline} B`);
+    if (svg.length > DRAWING_MAX) over.push(`${p.id} ${pt.id}: drawing ${svg.length} B`);
+    seen.add(`${p.id} ${pt.id}`);
+    parts += 1;
+  }
+  assert.deepEqual(over, []);
+  assert.ok(parts > 600, `${parts} parts drawn`);
+  for (const [pid, id] of Object.values(FRONT_MODULES)) assert.ok(seen.has(`${pid} ${id}`), `${id} is among them`);
+});
+
+/** Distance from (x, y) to the closed polyline q (x, y pairs). */
+const toRing = (x: number, y: number, q: number[]) => {
+  let best = Infinity;
+  for (let i = 0; i < q.length; i += 2) {
+    const ax = q[i], ay = q[i + 1], bx = q[(i + 2) % q.length], by = q[(i + 3) % q.length];
+    const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+    const t = L ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L)) : 0;
+    best = Math.min(best, Math.hypot(x - ax - t * dx, y - ay - t * dy));
+  }
+  return best;
+};
+/** The farthest any point of `pts` lies from the line through `kept` (closed or open). */
+const drift = (pts: number[], kept: number[], closed: boolean) => {
+  const line = closed ? kept : [...kept, ...kept.slice().reverse().flatMap((_, i, a) => (i % 2 ? [] : [a[i + 1], a[i]]))];
+  let w = 0;
+  for (let i = 0; i < pts.length; i += 2) w = Math.max(w, toRing(pts[i], pts[i + 1], line));
+  return w;
+};
+
+test('simplify keeps the end points, drops points in line and stays within its tolerance', () => {
+  const { simplify } = Drawing;
+  // Fewer than three points, or none: handed back as they are.
+  for (const tiny of [[], [1, 2], [1, 2, 3, 4]]) {
+    assert.deepEqual(simplify(tiny, 0.001), tiny);
+    assert.deepEqual(simplify(tiny, 0.001, false), tiny);
+  }
+  // Points in line go; an open line keeps both ends.
+  assert.deepEqual(simplify([0, 0, 1, 1, 2, 2, 3, 3], 0.001, false), [0, 0, 3, 3]);
+  assert.deepEqual(simplify([0, 0, 1, 0.0009, 2, 0], 0.001, false), [0, 0, 2, 0]);
+  // A point just past the tolerance stays.
+  assert.deepEqual(simplify([0, 0, 1, 0.0011, 2, 0], 0.001, false), [0, 0, 1, 0.0011, 2, 0]);
+  // A closed outline: the points along each side of a square go, the corners stay, in their order from the first point.
+  assert.deepEqual(simplify([0, 0, 1, 0, 2, 0, 2, 1, 2, 2, 1, 2, 0, 2, 0, 1], 0.001), [0, 0, 2, 0, 2, 2, 0, 2]);
+  // The closing side counts: (0, 1) lies on it when the outline is closed, but ends the line when it is open.
+  assert.deepEqual(simplify([0, 0, 2, 0, 2, 2, 0, 2, 0, 1], 0.001), [0, 0, 2, 0, 2, 2, 0, 2]);
+  assert.deepEqual(simplify([0, 0, 2, 0, 2, 2, 0, 2, 0, 1], 0.001, false), [0, 0, 2, 0, 2, 2, 0, 2, 0, 1]);
+  // A closed outline starting mid-side keeps its first point, and every corner.
+  const mid = simplify([1, 0, 1.5, 0, 2, 0, 2, 2, 0, 2, 0, 0, 0.5, 0], 0.001);
+  assert.deepEqual(mid, [1, 0, 2, 0, 2, 2, 0, 2, 0, 0]);
+  // A wavy closed outline at three tolerances: every point within the tolerance, fewer points as it grows, and the input untouched.
+  const wave = Array.from({ length: 400 }, (_, i) => { const a = (2 * Math.PI * i) / 400, r = 1 + 0.05 * Math.sin(7 * a); return [r * Math.cos(a), r * Math.sin(a)]; }).flat();
+  const copy = wave.slice();
+  let last = Infinity;
+  for (const tol of [0.0001, 0.001, 0.01, 0.1]) {
+    const s = simplify(wave, tol);
+    assert.ok(drift(wave, s, true) <= tol + 1e-12, `tolerance ${tol}`);
+    assert.ok(s.length < wave.length && s.length <= last && s.length >= 6, `${tol}: ${s.length / 2} points`);
+    // Every point kept is one of the outline's own, in order.
+    let at = -1;
+    for (let i = 0; i < s.length; i += 2) { const j = wave.findIndex((v, k) => !(k % 2) && k > at && v === s[i] && wave[k + 1] === s[i + 1]); assert.ok(j > at); at = j; }
+    last = s.length;
+  }
+  assert.deepEqual(wave, copy);
+  // The same, open: both ends kept.
+  const open = simplify(wave, 0.01, false);
+  assert.deepEqual([open[0], open[1], open[open.length - 2], open[open.length - 1]], [wave[0], wave[1], wave[wave.length - 2], wave[wave.length - 1]]);
+  assert.ok(drift(wave, open, false) <= 0.01 + 1e-12);
+  // Every point the same: nothing to keep but the first.
+  assert.deepEqual(simplify([1, 1, 1, 1, 1, 1, 1, 1], 0.001), [1, 1]);
+});
+
+test('the front-faced Sig grip modules draw a simplified outline no more than 0.001" off the smoothed one', () => {
+  assert.equal(Drawing.OUTLINE_TOL, 0.001);
+  for (const key of Object.keys(FRONT_MODULES) as (keyof typeof FRONT_MODULES)[]) {
+    const ph = SIG_MODULE_PHOTOS[key];
+    assert.ok(ph.front, key);
+    // As the drawing makes it: the frame's front moved with the face (by however much the slide's nose asks), cut back to the face.
+    for (const shift of [0, -0.05, 0.05]) {
+      const face = ph.front!.map((v, i) => (i % 2 ? v : v + shift));
+      const frame = ph.frame.map((v, i) => (i % 2 || v < ph.front![0] - 0.6 ? v : v + shift));
+      const smoothed = Drawing.smoothPoly(Drawing.clipToFace(frame, face));
+      const drawn = Drawing.simplify(smoothed, Drawing.OUTLINE_TOL);
+      const w = drift(smoothed, drawn, true);
+      assert.ok(w <= Drawing.OUTLINE_TOL + 1e-9, `${key} ${shift}: ${w}`);
+      assert.ok(drawn.length * 4 < smoothed.length, `${key}: ${smoothed.length / 2} -> ${drawn.length / 2} points`);
+    }
+    // And the drawing uses it: the module's outline in the builder is the simplified one's size, not the smoothed one's.
+    const [pid, id] = FRONT_MODULES[key];
+    const frameD = drawnPart(platform(pid), 'grip', id).own.join('').match(/ d="([^"]*)"/)![1];
+    assert.ok(frameD.length < OUTLINE_MAX, `${id}: ${frameD.length} B`);
+  }
+});
+
+test('outlines other than the front-faced modules draw exactly as before they were simplified', () => {
+  // Hashes of each part's own pieces, drawn in its factory build, taken from main (299c51a) before the change. A deliberate
+  // change to one of these drawings updates its hash here.
+  const PINNED: [string, string, string, string][] = [
+    ['glock9', 'frame', 'g19-frame-g3', '03acd1ab1fc95bc681a1e9e209f1630b77dd951d61beb9c12f54b59710444910'],
+    ['p320', 'grip', 'p-grip-xfull', '8ff523096a80b81c9876e4528522a5d2b8f40440d0c65f92b3f44531cd959b0e'],
+    ['p320', 'grip', 'p-grip-compact', 'f18cdcaa87cf4a9a40ea7464774287ee6bcc0b3b3349250d519c7a78e225c287'],
+    ['p365', 'grip', 'p365-grip-xl', '3992313060046e3135564c377fae61c7f97e507c5c7f8cff5ce77ef95ec5dc4c'],
+    ['ar15', 'stock', 'ar-stock-moesl', 'c104b486b855846080bc0330218e938a74b1b98e12249d8d325b7f23d49734fe'],
+  ];
+  for (const [pid, slot, id, hash] of PINNED) {
+    const { own } = drawnPart(platform(pid), slot, id);
+    assert.equal(own.length, 1, id);
+    assert.equal(createHash('sha256').update(own.join('\n')).digest('hex'), hash, id);
+  }
 });
