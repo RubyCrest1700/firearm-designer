@@ -6,6 +6,7 @@ import { FEATURED, TIER_LABEL, buildOf, selectionFromParts, type FeaturedBuild }
 import { communityLive, featuredBuilds, listBuilds, myVotes, reportBuild, setVote, type CommunityBuild, type CommunitySort } from './community';
 import type { Build, Part } from './types';
 import { BuildCard, focusFree, nextFocus, shortDate, titleId, useFocusLater } from './ui';
+import { useLinkLabel } from './sendLink';
 
 function topParts(build: Build) {
   return Object.values(build).filter((p): p is Part => !!p)
@@ -69,6 +70,7 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
   const [builds, setBuilds] = useState<CommunityBuild[] | null>(() => communityPlace().builds);
   const [featured, setFeatured] = useState<CommunityBuild[]>(() => communityPlace().featured);
   const [error, setError] = useState<string | null>(null);
+  const linkText = useLinkLabel();
   /** Bumped by Try Again to load the list again. */
   const [attempt, setAttempt] = useState(0);
   /** The filter and sort the list on the page was loaded for. While another choice's list is on its way, the list shown isn't that choice's. Empty after a failed load: the empty list left then is no choice's. */
@@ -166,7 +168,7 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
             </button>
             <button className="btn primary" aria-describedby={tid} onClick={() => { noteScroll(); onOpen(b); }}>Open in Builder</button>
             <button className="btn ghost" aria-describedby={tid} onClick={() => onSave(b.name, b.platform, sel)}>Save</button>
-            <button className="btn ghost" aria-describedby={tid} onClick={() => onCopyLink(b)}>Copy Link</button>
+            <button className="btn ghost" aria-describedby={tid} onClick={() => onCopyLink(b)}>{linkText}</button>
             <button className="btn ghost" aria-describedby={tid} onClick={() => { noteScroll(); onCompare({ kind: 'Community', name: b.name, platform: b.platform, selection: sel }); }}>Compare</button>
             <button className="btn ghost" id={reportId(list, b.id)} aria-describedby={tid} onClick={() => setConfirmReport(asking)}>Report</button>
           </>

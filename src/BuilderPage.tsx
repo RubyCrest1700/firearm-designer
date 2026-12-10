@@ -18,6 +18,7 @@ import type { Build, Issue, Part, Platform, Side, Slot, Tier } from './types';
 import { GuideLinks } from './GuideLinks';
 import { OwnedFinder } from './OwnedFinder';
 import { Picker } from './Picker';
+import { useLinkLabel } from './sendLink';
 import { ChangeChip, FitTag, LegalNotice, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
 
 export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts }: {
@@ -448,6 +449,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
   const [note, setNote] = useState('');
   const [shareError, setShareError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const linkText = useLinkLabel();
   // A part that isn't in our catalog can't go on the Community page, where every part has to be checkable.
   const canShare = status.complete && owned.other.size === 0;
   /** Why not, shown under the disabled Share button and as its tooltip. */
@@ -540,7 +542,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
           <div className="total-actions">
             <button className="btn primary" onClick={startSave}>{openSaved ? 'Save Changes' : 'Save Build'}</button>
             <button className="btn" onClick={() => void copyParts()} disabled={chosen.length === 0}>{COPY_PARTS_LABEL}</button>
-            <button className="btn" onClick={onCopyLink}>Copy Link</button>
+            <button className="btn" onClick={onCopyLink}>{linkText}</button>
             <button className="btn wide-row" onClick={startShare} disabled={!canShare} title={canShare ? 'Post this build to the Community page' : shareReason} aria-describedby={canShare ? undefined : SHARE_REASON_ID}>
               Share to Community
             </button>
