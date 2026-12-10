@@ -63,6 +63,7 @@ import { priceHtml } from '../src/guides/render';
 import { ERROR_MESSAGE, ErrorBoundary } from '../src/ui';
 import { COPY_LINK_LEAD, DRAWER_OPEN, TOAST_CLOSE, TOAST_LINK_ID, TOAST_MS, ToastView, toastAfterChange, toastHideMs } from '../src/ui';
 import type { ReactElement } from 'react';
+import * as SendLink from '../src/sendLink';
 import PRICES_JSON from '../data/prices.json';
 import { priceIndex } from './og-index';
 import { publishedIndex } from './og-index';
@@ -9829,4 +9830,143 @@ test('the focus ring on the blueprint strip and the navy toast is the header\'s 
   }
   // The plain ring is what fell short there in the light theme.
   assert.ok(ratio(light.cta, light['bp-bg']) < 3 && ratio(light.cta, light.navy) < 3);
+});
+
+// Send Link (owner-approved, 2026-12-10, option A): on a phone, the link button opens the phone's share sheet.
+/** A stand-in for the page: its navigator (with or without share) and a matchMedia that answers `phone` and notes what it was asked. */
+const linkWindow = (share: unknown, phone: boolean) => {
+  const asked: string[] = [];
+  return { asked, win: { navigator: share === undefined ? {} : { share }, matchMedia: (q: string) => { asked.push(q); return { matches: phone }; } } as never };
+};
+
+test('the link button says Send Link only on a phone that can share (coarse pointer, 979px or narrower); everywhere else Copy Link', () => {
+  assert.equal(SendLink.COPY_LINK, 'Copy Link');
+  assert.equal(SendLink.SEND_LINK, 'Send Link');
+  assert.match(readFileSync('src/sendLink.ts', 'utf8'), /\/\*\* Owner-approved wording \(2026-12-10\)\. \*\/\r?\nexport const SEND_LINK = 'Send Link';/);
+  assert.equal(SendLink.linkLabel(true), 'Send Link');
+  assert.equal(SendLink.linkLabel(false), 'Copy Link');
+  // A phone: it can share, its pointer is a finger, and its screen is no wider than the site's phone and tablet layouts.
+  assert.equal(SendLink.SEND_QUERY, '(pointer: coarse) and (max-width: 979px)');
+  const phone = linkWindow(async () => {}, true);
+  assert.equal(SendLink.sendsLink(phone.win), true);
+  assert.deepEqual(phone.asked, [SendLink.SEND_QUERY]);
+  // A desktop browser that can share (Edge on Windows, Safari on a Mac) doesn't match the query: it copies.
+  assert.equal(SendLink.sendsLink(linkWindow(async () => {}, false).win), false);
+  // A phone browser without share, or with something else under that name, copies.
+  assert.equal(SendLink.sendsLink(linkWindow(undefined, true).win), false);
+  assert.equal(SendLink.sendsLink(linkWindow('yes', true).win), false);
+  // No matchMedia, no navigator, no page at all (the pre-built home page, these tests): Copy Link.
+  assert.equal(SendLink.sendsLink({ navigator: { share: async () => {} } } as never), false);
+  assert.equal(SendLink.sendsLink({ matchMedia: () => ({ matches: true }) } as never), false);
+  assert.equal(SendLink.sendsLink({} as never), false);
+  assert.equal(SendLink.sendsLink(), false);
+});
+
+test('pressing the link button on a phone: a share that goes through or is cancelled ends there; a refused, failing or missing share copies', async () => {
+  const LINK = 'https://example.test/?b=example';
+  const sent: unknown[] = [];
+  // The share sheet gets the same link Copy Link copies, and nothing else: no title, no words.
+  assert.equal(await SendLink.linkSent(LINK, linkWindow(async (d: unknown) => { sent.push(d); }, true).win), true);
+  assert.deepEqual(sent, [{ url: LINK }]);
+  // The visitor closed the sheet (AbortError): nothing more, so no copy and no toast.
+  assert.equal(await SendLink.linkSent(LINK, linkWindow(async () => { throw new DOMException('Share canceled', 'AbortError'); }, true).win), true);
+  // Any other failure falls back to copying: refused, a bad argument, share throwing outright, or something odd thrown.
+  assert.equal(await SendLink.linkSent(LINK, linkWindow(async () => { throw new DOMException('no', 'NotAllowedError'); }, true).win), false);
+  assert.equal(await SendLink.linkSent(LINK, linkWindow(async () => { throw new TypeError('bad'); }, true).win), false);
+  assert.equal(await SendLink.linkSent(LINK, linkWindow(() => { throw new Error('boom'); }, true).win), false);
+  assert.equal(await SendLink.linkSent(LINK, linkWindow(async () => { throw 'odd'; }, true).win), false);
+  assert.equal(await SendLink.linkSent(LINK, linkWindow(async () => { throw null; }, true).win), false);
+  // No share: copy.
+  assert.equal(await SendLink.linkSent(LINK, linkWindow(undefined, true).win), false);
+  // A desktop that could share never opens the sheet: it copies, as before.
+  let called = 0;
+  assert.equal(await SendLink.linkSent(LINK, linkWindow(async () => { called++; }, false).win), false);
+  assert.equal(called, 0);
+  assert.equal(await SendLink.linkSent(LINK), false, 'no page: copy');
+  // The app asks first, and copies (with the same words as before) only when the share didn't handle it.
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(app.includes(`  const copyLink = async (pid: string, sel: Selection, communityId?: string) => {
+    const url = shareUrl(pid, sel, communityId);
+    if (await linkSent(url)) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      setToast('Link copied. Anyone who opens it sees this exact build.');
+    } catch {
+      setToast({ link: url });
+    }
+  };`));
+  // One place shares, and nothing is sent or stored anywhere else.
+  const files = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
+  assert.deepEqual(files.filter((f) => /\.share\(/.test(readFileSync(`src/${f}`, 'utf8'))), ['sendLink.ts']);
+  assert.equal(readFileSync('src/sendLink.ts', 'utf8').match(/\.share\(/g)?.length, 1);
+  assert.doesNotMatch(readFileSync('src/sendLink.ts', 'utf8'), /fetch|localStorage|sessionStorage|sendBeacon/);
+});
+
+test('every link button takes its label from the one hook; on a phone the first draw already says Send Link, and the buttons still point at their card titles', () => {
+  // The three buttons: the builder summary, My Builds and Community cards. None writes its own label.
+  const pages: [string, string][] = [
+    ['src/BuilderPage.tsx', '<button className="btn" onClick={onCopyLink}>{linkText}</button>'],
+    ['src/SavedPage.tsx', '<button className="btn" aria-describedby={tid} onClick={() => onCopyLink(s)}>{linkText}</button>'],
+    ['src/CommunityPage.tsx', '<button className="btn ghost" aria-describedby={tid} onClick={() => onCopyLink(b)}>{linkText}</button>'],
+  ];
+  for (const [f, button] of pages) {
+    const src = readFileSync(f, 'utf8');
+    assert.ok(src.includes(button), f);
+    assert.equal(src.match(/\{linkText\}/g)?.length, 1, f);
+    assert.equal(src.match(/const linkText = useLinkLabel\(\);/g)?.length, 1, f);
+  }
+  const files = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
+  for (const f of files) {
+    const src = readFileSync(`src/${f}`, 'utf8');
+    assert.doesNotMatch(src, />\s*(Copy|Send) Link\s*</, `${f} writes a link button's label itself`);
+    if (f !== 'sendLink.ts') assert.doesNotMatch(src, /'(Copy|Send) Link'|Send Link/, f);
+  }
+  // The hook reads the page as it first draws (no Copy Link flash on a phone), then follows it as it changes.
+  const hook = readFileSync('src/sendLink.ts', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(hook.includes(`export function useLinkLabel() {
+  const [send, setSend] = useState(() => sendsLink());
+  useEffect(() => {
+    const m = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(SEND_QUERY) : null;
+    if (!m) return;
+    const read = () => setSend(sendsLink());
+    read();
+    m.addEventListener('change', read);
+    return () => m.removeEventListener('change', read);
+  }, []);
+  return linkLabel(send);
+}`));
+  // The pre-built home page has no link button.
+  const home = renderToStaticMarkup(createElement(HomePage, { onPick: () => {}, onStart: () => {}, onBrowse: () => {} }));
+  assert.doesNotMatch(home, /(Copy|Send) Link/);
+
+  // Draw the three pages as a phone that can share, then as a desktop that can share. Drawing runs no effects, so
+  // this is each page's first draw.
+  const had = { navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator'), matchMedia: Object.getOwnPropertyDescriptor(globalThis, 'matchMedia') };
+  const pretend = (phone: boolean) => {
+    Object.defineProperty(globalThis, 'navigator', { value: { share: async () => {} }, configurable: true, writable: true });
+    Object.defineProperty(globalThis, 'matchMedia', { value: (q: string) => ({ matches: phone && q === SendLink.SEND_QUERY }), configurable: true, writable: true });
+  };
+  const sel = baseSelection(ar15);
+  const saved = [tabBuild('a1', 'First')];
+  const shared = sharedBuild('dddddddddd', 'ar15', 'Phone Share');
+  try {
+    CommunityView.rememberCommunity({ builds: [shared] });
+    for (const [phone, label] of [[true, 'Send Link'], [false, 'Copy Link']] as const) {
+      pretend(phone);
+      assert.ok(strip(summaryHtml(ar15, sel)).includes(`<button class="btn">${label}</button>`), `${label}: builder`);
+      const savedCard = drawnCards(strip(renderToStaticMarkup(createElement(SavedPage, savedProps(saved)))))[0];
+      assert.deepEqual(savedCard.actions.map((a) => a.text), ['Open', label, 'Rename', 'Compare', 'Duplicate', 'Delete']);
+      for (const a of savedCard.actions) assert.equal(a.describedby, savedCard.titleId, a.text);
+      const card = drawnCards(communityHtml()).find((c) => c.titleId === titleId('shared', shared.id))!;
+      assert.deepEqual(card.actions.map((a) => a.text), ['▲ Vote', 'Open in Builder', 'Save', label, 'Compare', 'Report']);
+      for (const a of card.actions) assert.equal(a.describedby, card.titleId, a.text);
+    }
+  } finally {
+    forgetPlace();
+    for (const [k, d] of Object.entries(had)) {
+      if (d) Object.defineProperty(globalThis, k, d);
+      else delete (globalThis as Record<string, unknown>)[k];
+    }
+  }
+  assert.equal(typeof (globalThis as { matchMedia?: unknown }).matchMedia, 'undefined');
 });
