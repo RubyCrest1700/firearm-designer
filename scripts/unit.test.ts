@@ -10299,7 +10299,8 @@ test("the builder's total card says once, right under the total line, that the t
 });
 
 test('every generated platform page says once, by its starter builds line, that the prices are parts only', () => {
-  assert.equal(PAGE_VIEWS.length, 17);
+  assert.equal(PAGE_VIEWS.length, PLATFORMS.reduce((n, p) => n + 1 + (p.models?.length ?? 0), 0));
+  assert.ok(PAGE_VIEWS.length > 0);
   for (const v of PAGE_VIEWS) {
     const html = platformPage(v);
     assert.equal(html.split(TOTAL_EXCLUDES_TEXT).length - 1, 1, v.pageId);
