@@ -1436,7 +1436,7 @@ function polyPath(pts: number[], map: Map2, close: boolean) {
 }
 /** Chaikin corner cutting on a closed polyline: a photo trace's straight runs and small kinks become one smooth curve, while
  *  real corners (turning more than `deg` degrees) stay sharp. An open line keeps its end points. */
-function smoothPoly(pts: number[], deg = 65, iters = 4, closed = true) {
+export function smoothPoly(pts: number[], deg = 65, iters = 4, closed = true) {
   let q = pts;
   const lim = Math.cos((deg * Math.PI) / 180);
   for (let it = 0; it < iters; it++) {
@@ -1452,6 +1452,46 @@ function smoothPoly(pts: number[], deg = 65, iters = 4, closed = true) {
     q = out;
   }
   return q;
+}
+/** How far (inches) a simplified outline may stray from the smoothed one: about a tenth of a pixel on the drawing. */
+export const OUTLINE_TOL = 0.001;
+/** Douglas-Peucker: drops the points of a polyline (x, y pairs) that lie within tol of the line kept around them, so a
+ *  finely smoothed outline draws with far fewer points and no visible change. Every point dropped lies within tol of the
+ *  line kept. An open line keeps its end points; a closed one keeps its first point and the point farthest from it, and
+ *  counts the side back to its first point. Fewer than three points come back as they are. */
+export function simplify(pts: number[], tol: number, closed = true) {
+  const n = pts.length / 2;
+  if (n < 3) return pts.slice();
+  const keep = new Uint8Array(n);
+  const runs: [number, number][] = [];
+  keep[0] = 1;
+  if (closed) {
+    let far = 0, w = 0;
+    for (let i = 1; i < n; i++) { const d = (pts[2 * i] - pts[0]) ** 2 + (pts[2 * i + 1] - pts[1]) ** 2; if (d > w) { w = d; far = i; } }
+    if (far) { keep[far] = 1; runs.push([0, far], [far, n]); }
+  } else {
+    keep[n - 1] = 1;
+    runs.push([0, n - 1]);
+  }
+  // Squared distances throughout; point n is the first point again (the closing side).
+  const tol2 = tol * tol;
+  while (runs.length) {
+    const [a, b] = runs.pop()!;
+    const ax = pts[2 * a], ay = pts[2 * a + 1], dx = pts[2 * (b % n)] - ax, dy = pts[2 * (b % n) + 1] - ay, L = dx * dx + dy * dy;
+    let at = -1, w = tol2;
+    for (let i = a + 1; i < b; i++) {
+      const px = pts[2 * i] - ax, py = pts[2 * i + 1] - ay;
+      const t = L ? Math.max(0, Math.min(1, (px * dx + py * dy) / L)) : 0;
+      const d = (px - t * dx) ** 2 + (py - t * dy) ** 2;
+      if (d > w) { w = d; at = i; }
+    }
+    if (at < 0) continue;
+    keep[at] = 1;
+    runs.push([a, at], [at, b]);
+  }
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) if (keep[i]) out.push(pts[2 * i], pts[2 * i + 1]);
+  return out;
 }
 /** Adds points so no segment is longer than step, so a closed polyline bends smoothly under a warp. */
 function densify(pts: number[], step: number) {
@@ -1762,7 +1802,7 @@ function roundCorners(q: number[], r: number) {
 
 /** A closed outline cut off at x = x1 (everything ahead of it dropped). */
 /** Cut a closed outline back to a front face given as x, y pairs from top to bottom: no point lies ahead of the face. */
-function clipToFace(pts: number[], face: number[]) {
+export function clipToFace(pts: number[], face: number[]) {
   const ys = face.filter((_, i) => i % 2), xs = face.filter((_, i) => !(i % 2));
   const at = (y: number) => {
     if (y <= ys[0]) return xs[0];
@@ -2391,7 +2431,9 @@ function profileGeometry(key: ProfileKey, spec: PistolSpec, o: { slim: boolean; 
     gF, dust, railY: mk.railBottom, fcuX0,
     heel, toe, yGB, yMB: photoTrig ? photoTrig.yMB + ext : yGB + ext + BASE, ext, plateD: photoTrig?.plate ?? (modPh?.lip ? polyPath(modPh.lip, same, true) : undefined), lipDet: modPh?.lip ? lipEdge(modPh.lip) : undefined, well: modPh?.well, magHeel: modPh?.plate ? heelF : undefined, magToe: modPh?.plate ? toeF : undefined,
     wellCut: glock && spec.photo && GLOCK_PHOTOS[spec.photo]?.cut ? polyPath(GLOCK_PHOTOS[spec.photo].cut!, same, true) : undefined,
-    frameD: (glock ? polyPath(smoothPoly(mapped), (x, y) => [x, y], true) : modOl ? polyPath(smoothPoly(modOl), same, true) : outlines.map((ol) => polyPath(ol, frameMap, true)).join(' ')) + ' ' + hole,
+    // A module cut back to its front face comes out of clipToFace finely divided, and smoothing multiplies that many times
+    // over: its outline is simplified to within OUTLINE_TOL, or it alone would take most of the drawing's size and time.
+    frameD: (glock ? polyPath(smoothPoly(mapped), (x, y) => [x, y], true) : modOl ? polyPath(face ? simplify(smoothPoly(modOl), OUTLINE_TOL) : smoothPoly(modOl), same, true) : outlines.map((ol) => polyPath(ol, frameMap, true)).join(' ')) + ' ' + hole,
     frameDetail, stipple,
     slideD: face && modPh?.nose ? photoSlide(face[0], modPh.nose[0]) : pr.slide.outline.map((ol) => polyPath(noNose ? swapXY(clipFront(swapXY(scS(ol)), mk.sh)) : scS(ol), slideMap, true)).join(' ') + slideNose,
     slideDetail, slideCuts, pocket, coverPlate,
