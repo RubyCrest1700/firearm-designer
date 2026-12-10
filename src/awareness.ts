@@ -194,7 +194,21 @@ function pistol(b: Build): Aware[] {
   return out;
 }
 
+/** Owner-approved wording (2026-12-10). */
+const RIFLE_MAG_MESSAGE = 'Some states restrict magazines over 10 rounds. Check current law where you live.';
+
+/**
+ * A rifle magazine over 10 rounds (AR-10, AR-9; the AR-15 has no magazine slot). Kept apart from rifle() because that
+ * one needs a known barrel caliber and the AR-9's 9mm isn't one. No magazine chosen shows nothing.
+ */
+function rifleMag(b: Build): Aware[] {
+  const rounds = magRounds(b.mag);
+  return rounds !== undefined && rounds > 10
+    ? [{ level: 'note', title: 'Check your state', basis: `${rounds}-round magazine`, message: RIFLE_MAG_MESSAGE }]
+    : [];
+}
+
 export function awarenessFor(platform: Platform, b: Build): Aware[] {
-  const list = platform.family === 'Rifle' ? rifle(platform, b) : pistol(b);
+  const list = platform.family === 'Rifle' ? [...rifle(platform, b), ...rifleMag(b)] : pistol(b);
   return list.sort((x, y) => (x.level === y.level ? 0 : x.level === 'caution' ? -1 : 1));
 }
