@@ -51,6 +51,7 @@ import { SavedPage } from '../src/SavedPage';
 import { GUIDES, type FitChart } from '../src/guides/content';
 import { RETAILERS } from '../src/data/retailers';
 import { buyUrl, knownRetailer, offerUrl, retailerName, tagged } from '../src/data/retailers';
+import * as Retailers from '../src/data/retailers';
 import * as BuyList from '../src/partsList';
 import * as Engine from '../src/engine';
 import { LegalNotice } from '../src/ui';
@@ -3534,12 +3535,15 @@ test('the builder rows, Compare cells and the owned finder label an estimate; sa
   };
   // A non-breaking space before the dot: it reads the same, and a wrapped row can't start with it.
   // Since 2026-11-27 the store name is a link (P3), so the label follows the link's closing tag.
-  assert.match(rows(allPriced([SAMPLE])), /<span class="src"><a [^>]*>Brownells ↗<\/a>\u00a0· Estimate<\/span>/);
-  assert.match(rows(allPriced([LIST])), /<span class="src"><a [^>]*>[^<]*<\/a>\u00a0· List Price<\/span>/);
-  assert.match(rows(allPriced([FACTORY_DATED])), /<span class="src"><a [^>]*>[^<]*<\/a>\u00a0· Factory Part<\/span>/);
-  assert.match(rows(allPriced([FACTORY_UNDATED])), /<span class="src"><a [^>]*>[^<]*<\/a>\u00a0· Factory Part, Estimate<\/span>/);
-  assert.doesNotMatch(rows(allPriced([LIVE])), /<span class="src">(?:<a [^>]*>[^<]*<\/a>)?[^<]*\s· /);
-  assert.doesNotMatch(rows(allPriced([SAMPLE])), /<span class="src">(?:<a [^>]*>[^<]*<\/a>)?[^<]* · /);
+  // Since 2026-12-10 (PR C) a link to the store's search (every one here: none has a product page) says so, and ends
+  // with the screen-reader-only new-tab words.
+  assert.match(rows(allPriced([SAMPLE])), /<span class="src"><a [^>]*>Search Brownells ↗<span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· Estimate<\/span>/);
+  assert.match(rows(allPriced([LIST])), /<span class="src"><a [^>]*>Search Faxon Firearms ↗<span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· List Price<\/span>/);
+  assert.match(rows(allPriced([FACTORY_DATED])), /<span class="src"><a [^>]*>Search Faxon Firearms ↗<span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· Factory Part<\/span>/);
+  assert.match(rows(allPriced([FACTORY_UNDATED])), /<span class="src"><a [^>]*>Search Faxon Firearms ↗<span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· Factory Part, Estimate<\/span>/);
+  // The link's own screen-reader words sit inside it, so the skipped link takes them too.
+  assert.doesNotMatch(rows(allPriced([LIVE])), /<span class="src">(?:<a [^>]*>[^<]*<span class="sr">[^<]*<\/span><\/a>)?[^<]*\s· /);
+  assert.doesNotMatch(rows(allPriced([SAMPLE])), /<span class="src">(?:<a [^>]*>[^<]*<span class="sr">[^<]*<\/span><\/a>)?[^<]* · /);
 
   const barrel = part(ar15, baseSelection(ar15).barrel);
   const found = (p: Part) => strip(renderToStaticMarkup(createElement(FoundRow, { f: { part: p, platform: ar15 } as never, build: {}, owned: ownedOf({}), onOwn: noop })));
@@ -4091,7 +4095,7 @@ test('store links keep their rel values, and an offer from an unknown retailer s
   assert.match(readFileSync('src/Picker.tsx', 'utf8'), /<a href=\{href\} target="_blank" rel="sponsored noopener" onClick=\{onBuyClick\}>/);
   // The guide and platform pages: sponsored nofollow noopener, and no noreferrer.
   const best = bestOffer(real)!;
-  assert.ok(priceHtml(real).includes(` at <a href="${buyUrl(best, `${real.brand} ${real.name}`)!.replace(/&/g, '&amp;')}" rel="sponsored nofollow noopener" target="_blank">${retailerName(best.retailer)}</a> `));
+  assert.ok(priceHtml(real).includes(` at <a href="${buyUrl(best, `${real.brand} ${real.name}`)!.replace(/&/g, '&amp;')}" rel="sponsored nofollow noopener" target="_blank">${best.url ? '' : 'Search '}${retailerName(best.retailer)}<span class="sr"> (opens in a new tab)</span></a> `));
   for (const f of ['src/Picker.tsx', 'src/guides/render.ts']) {
     const rels = [...readFileSync(f, 'utf8').matchAll(/rel="([^"]*)"/g)].map((m) => m[1]);
     assert.deepEqual(rels.filter((r) => r.includes('sponsored')), [f.endsWith('.tsx') ? 'sponsored noopener' : 'sponsored nofollow noopener'], f);
@@ -4153,13 +4157,13 @@ test('Where to Buy lists each part still to buy with its best price and a link t
   const card = html.match(/<section class="card where-to-buy">.*?<\/section>/)?.[0] ?? '';
   assert.ok(card.includes('<h2 class="card-title">Where to Buy</h2>'), card);
   const rows = [...card.matchAll(/<li>(.*?)<\/li>/g)].map((m) => m[1]);
-  const link = (o: Offer, x: Part, text: string) => `<a href="${amp(buyUrl(o, `${x.brand} ${x.name}`)!)}" target="_blank" rel="sponsored noopener">${text} ↗</a>`;
+  const link = (o: Offer, x: Part, text: string) => `<a href="${amp(buyUrl(o, `${x.brand} ${x.name}`)!)}" target="_blank" rel="sponsored noopener">${text} ↗<span class="sr"> (opens in a new tab)</span></a>`;
   // In build order, the owned stock left out. A product page links to that page, a price without one to the store's
   // search; an unknown store is plain text; a part with no price shows the dash the rows show.
   assert.deepEqual(rows, [
     `<span class="buy-slot">Trigger group:</span> <span class="amt">$100.00</span> at ${link(bestOffer(at('trigger'))!, at('trigger'), 'Faxon Firearms')}`,
     '<span class="buy-slot">Pistol grip:</span> <span class="amt">$20.00</span> at NOPE',
-    `<span class="buy-slot">Barrel:</span> <span class="amt">$90.00</span> at ${link(bestOffer(at('barrel'))!, at('barrel'), 'Brownells')}\u00a0· Estimate`,
+    `<span class="buy-slot">Barrel:</span> <span class="amt">$90.00</span> at ${link(bestOffer(at('barrel'))!, at('barrel'), 'Search Brownells')}\u00a0· Estimate`,
     '<span class="buy-slot">Handguard:</span> <span class="amt dim">—</span>',
   ]);
   assert.ok(card.includes(`href="https://faxonfirearms.com/p/test-trigger?v=2&amp;${amp(UTM_TAIL)}"`));
@@ -4180,7 +4184,7 @@ test('Where to Buy lists each part still to buy with its best price and a link t
   assert.deepEqual(realRows.map((r: { slot: { id: string } }) => r.slot.id), ar15.slots.filter((s) => real[s.id]).map((s) => s.id));
   for (const r of realRows) assert.equal(r.offer, bestOffer(r.part), r.part.id);
   const realCard = strip(summaryHtml(ar15, real)).match(/<section class="card where-to-buy">.*?<\/section>/)![0];
-  for (const r of realRows) if (r.offer) assert.ok(realCard.includes(link(r.offer, r.part, retailerName(r.offer.retailer))), r.part.id);
+  for (const r of realRows) if (r.offer) assert.ok(realCard.includes(link(r.offer, r.part, `${r.offer.url ? '' : 'Search '}${retailerName(r.offer.retailer)}`)), r.part.id);
   assert.equal([...realCard.matchAll(/<a /g)].length, realRows.filter((r: { offer?: Offer }) => r.offer).length);
 
   // A serialized part carries the FFL tag the parts-list row gives it, by its slot name; no other row has one.
@@ -4212,9 +4216,9 @@ test('each parts-list row links its store name the same way, and an owned or unk
   const build = toBuild(platform, sel);
   const { issues, states } = statesFor(platform, build);
   const list = strip(renderToStaticMarkup(createElement(PartsList, { platform, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf(sel), onToggleOwn: noop, onBuyClick: noop })));
-  const link = (slot: string, text: string) => `<a href="${amp(buyUrl(bestOffer(at(slot))!, `${at(slot).brand} ${at(slot).name}`)!)}" target="_blank" rel="sponsored noopener">${text} ↗</a>`;
+  const link = (slot: string, text: string) => `<a href="${amp(buyUrl(bestOffer(at(slot))!, `${at(slot).brand} ${at(slot).name}`)!)}" target="_blank" rel="sponsored noopener">${text} ↗<span class="sr"> (opens in a new tab)</span></a>`;
   assert.ok(list.includes(`<span class="amt">$100.00</span><span class="src">${link('trigger', 'Faxon Firearms')}</span>`), list);
-  assert.ok(list.includes(`<span class="amt">$90.00</span><span class="src">${link('barrel', 'Brownells')}\u00a0· Estimate</span>`));
+  assert.ok(list.includes(`<span class="amt">$90.00</span><span class="src">${link('barrel', 'Search Brownells')}\u00a0· Estimate</span>`));
   assert.ok(list.includes('<span class="amt">$20.00</span><span class="src">NOPE</span>'));
   assert.equal([...list.matchAll(/<a /g)].length, 2);
   // The link is never inside the row's own button.
@@ -4292,13 +4296,14 @@ test('a live out-of-stock best price says Out of Stock in the parts list, Where 
   const { grip, row, buy, cell, line } = stockSurfaces(o);
   assert.equal(bestOffer(grip), o);
   const href = amp(buyUrl(o, 'Acme Test grip')!);
-  const link = `<a href="${href}" target="_blank" rel="sponsored noopener">Faxon Firearms ↗</a>`;
+  // LIVE has no product page, so its link is the store's search and says so (PR C, 2026-12-10).
+  const link = `<a href="${href}" target="_blank" rel="sponsored noopener">Search Faxon Firearms ↗<span class="sr"> (opens in a new tab)</span></a>`;
   // The words themselves, not a colour alone, so a screen reader reads them; in the picker's red (.oos).
   assert.ok(row.includes(`<span class="amt">$100.00</span><span class="src">${link} · <span class="oos">Out of Stock</span></span>`), row);
   assert.equal(buy, `<span class="buy-slot">Pistol grip:</span> <span class="amt">$100.00</span> at ${link} · <span class="oos">Out of Stock</span>`);
   assert.equal(cell, `<span class="cmp-cell"><span><span class="brand-dim">${part(ar15, grip.id).brand}</span> ${part(ar15, grip.id).name}</span><span class="cmp-price"><span>$100.00 <small class="to-buy oos">Out of Stock</small></span></span></span>`);
   // The platform pages use their own date format ("Oct 30, 2026"), as the checked date beside it already does.
-  assert.equal(line, `<p class="price"><b>$100.00</b> at <a href="${href}" rel="sponsored nofollow noopener" target="_blank">Faxon Firearms</a> <span class="muted">(out of stock, checked Oct 30, 2026)</span></p>`);
+  assert.equal(line, `<p class="price"><b>$100.00</b> at <a href="${href}" rel="sponsored nofollow noopener" target="_blank">Search Faxon Firearms<span class="sr"> (opens in a new tab)</span></a> <span class="muted">(out of stock, checked Oct 30, 2026)</span></p>`);
   // Each surface draws the one constant; the builder's two through one tag.
   const builder = readFileSync('src/BuilderPage.tsx', 'utf8');
   assert.equal(builder.match(/<OutOfStockTag offer=\{offer\} \/>/g)?.length, 2);
@@ -4379,9 +4384,9 @@ test('a live in-stock price, an Estimate, a List Price or a Factory Part out of 
     const label = priceLabel(o);
     if (label) assert.ok(buy.includes(` · ${label}`), name);
   }
-  // The live in-stock row exactly as before.
+  // The live in-stock row exactly: no tag (its link the store's search, as PR C draws it).
   const { buy, line } = stockSurfaces(LIVE);
-  assert.equal(buy, `<span class="buy-slot">Pistol grip:</span> <span class="amt">$100.00</span> at <a href="${amp(buyUrl(LIVE, 'Acme Test grip')!)}" target="_blank" rel="sponsored noopener">Faxon Firearms ↗</a>`);
+  assert.equal(buy, `<span class="buy-slot">Pistol grip:</span> <span class="amt">$100.00</span> at <a href="${amp(buyUrl(LIVE, 'Acme Test grip')!)}" target="_blank" rel="sponsored noopener">Search Faxon Firearms ↗<span class="sr"> (opens in a new tab)</span></a>`);
   assert.ok(line.endsWith(' <span class="muted">(checked Oct 30, 2026)</span></p>'), line);
 });
 
@@ -4595,7 +4600,7 @@ test('each one-store cart opens to the parts that store carries, with links, and
   assert.equal(BuyList.NOT_LISTED_PREFIX, 'Not listed here:');
 
   const detail = strip(renderToStaticMarkup(createElement(Builder.CartParts, { platform, cart: brn, onBuyClick: noop })));
-  const link = (slot: string) => `<a href="${amp(buyUrl({ retailer: 'BRN' }, `Acme Test ${slot}`)!)}" target="_blank" rel="sponsored noopener">Acme Test ${slot} ↗</a>`;
+  const link = (slot: string) => `<a href="${amp(buyUrl({ retailer: 'BRN' }, `Acme Test ${slot}`)!)}" target="_blank" rel="sponsored noopener">Acme Test ${slot} ↗<span class="sr"> (opens in a new tab)</span></a>`;
   assert.deepEqual([...detail.matchAll(/<li>(.*?)<\/li>/g)].map((m) => m[1]), [
     `<span class="buy-slot">Trigger group:</span> ${link('trigger')} <span class="amt">$130.00</span>\u00a0· Estimate`,
     `<span class="buy-slot">Barrel:</span> ${link('barrel')} <span class="amt">$90.00</span>\u00a0· Estimate`,
@@ -8428,7 +8433,8 @@ test('with no live prices at all the catalog still builds and every page still r
       const list = strip(renderToStaticMarkup(createElement(PartsList, { platform: p, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf(sel), onToggleOwn: noop })));
       neverPrints(list, where);
       // The store name is a link since 2026-11-27 (P3); the label is the row's words with the link's tags taken off.
-      const labels = [...list.matchAll(/<span class="src">((?:<a [^>]*>[^<]*<\/a>)?[^<]*)<\/span>/g)].map((m) => m[1].replace(/<[^>]*>/g, ''));
+      // Since 2026-12-10 (PR C) the link ends with its screen-reader-only words, taken off with it.
+      const labels = [...list.matchAll(/<span class="src">((?:<a [^>]*>[^<]*<span class="sr">[^<]*<\/span><\/a>)?[^<]*)<\/span>/g)].map((m) => m[1].replace(/<span class="sr">[^<]*<\/span>/, '').replace(/<[^>]*>/g, ''));
       assert.equal(labels.length, chosen.length - none, where);
       for (const label of labels) assert.ok(NOT_LIVE_LABELS.some((l) => label.endsWith(`\u00a0· ${l}`)), `${where}: ${label}`);
     }
@@ -8982,4 +8988,156 @@ test('a card or page redrawn around a drawing leaves the drawing alone unless so
   for (const change of [{ active: 'stock' }, { active: null }, { onPick: () => {} }, { onHover: () => {} }, { onMove: () => {} }, { compact: true }, { bigCallouts: true }, { somethingNew: 1 }])
     assert.equal(same(full, { ...full, ...change }), false, JSON.stringify(Object.keys(change)));
   assert.equal(same({ ...full, somethingNew: 1 } as typeof full, full), false, 'a prop taken away');
+});
+
+/* ------------------------------------------------------------------ store link names (PR C, 2026-12-10) */
+
+/** The screen-reader-only words at the end of every store link, exactly as drawn (the app's and the pages' .sr class). */
+const NEW_TAB_SR = '<span class="sr"> (opens in a new tab)</span>';
+
+test('a store link goes to the store search when its offer has no product page; one helper decides, and the wording is owner-approved', () => {
+  const isSearch = Retailers.isSearchLink;
+  assert.equal(typeof isSearch, 'function');
+  assert.equal(isSearch({ retailer: 'BRN' }), true, 'a known store, no product page');
+  assert.equal(isSearch({ retailer: 'BRN', url: 'https://www.brownells.com/p/test' }), false, 'a product page');
+  assert.equal(isSearch({ retailer: 'NOPE' }), false, 'an unknown store has no link at all');
+  assert.equal(isSearch({ retailer: 'NOPE', url: 'https://example.com/p/test' }), false, 'an unknown store with a page still has no link');
+  // On every real offer it says exactly whether buyUrl goes to the store's search for the part.
+  let search = 0, product = 0;
+  for (const p of Object.values(PLATFORMS)) for (const x of p.parts) for (const o of x.offers) {
+    const name = `${x.brand} ${x.name}`;
+    const href = buyUrl(o, name);
+    assert.equal(isSearch(o), href !== undefined && href === tagged(offerUrl(o.retailer, name)!), `${x.id} ${o.retailer}`);
+    if (href) isSearch(o) ? search++ : product++;
+  }
+  assert.ok(search > 0 && product > 0, `${search} search, ${product} product`);
+  // The words: owner-approved constants (2026-12-10), the picker's existing "Search" among them.
+  assert.equal(Retailers.SEARCH_WORD, 'Search');
+  assert.equal(Retailers.NEW_TAB_NOTE, '(opens in a new tab)');
+  const src = readFileSync('src/data/retailers.ts', 'utf8');
+  assert.match(src, /\/\*\* Owner-approved wording \(2026-12-10\)\. \*\/\r?\nexport const SEARCH_WORD = 'Search';/);
+  assert.match(src, /\/\*\* Owner-approved wording \(2026-12-10\)\. \*\/\r?\nexport const NEW_TAB_NOTE = '\(opens in a new tab\)';/);
+  // A link's visible store name: "Search <store>" for a search, the name alone for a product page or a store with no link.
+  const text = Retailers.storeLinkText;
+  assert.equal(text({ retailer: 'BRN' }, 'Brownells'), 'Search Brownells');
+  assert.equal(text({ retailer: 'KYG' }, 'KYGunCo'), 'Search KYGunCo');
+  assert.equal(text({ retailer: 'BRN', url: 'https://www.brownells.com/p/test' }, 'Brownells'), 'Brownells');
+  assert.equal(text({ retailer: 'NOPE' }, 'NOPE'), 'NOPE');
+});
+
+test('the builder rows, Where to Buy and the carts say Search <store> for a search link, and every store link says it opens a new tab', () => {
+  const { platform, sel, at } = whereToBuyFixture();
+  const build = toBuild(platform, sel);
+  const { issues, states } = statesFor(platform, build);
+  const list = strip(renderToStaticMarkup(createElement(PartsList, { platform, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf(sel), onToggleOwn: noop, onBuyClick: noop })));
+  const card = strip(summaryHtml(platform, sel)).match(/<section class="card where-to-buy">.*?<\/section>/)![0];
+  const href = (slot: string) => amp(buyUrl(bestOffer(at(slot))!, `${at(slot).brand} ${at(slot).name}`)!);
+  // The trigger has its own product page: the store name as before, then the screen-reader words.
+  const product = `<a href="${href('trigger')}" target="_blank" rel="sponsored noopener">Faxon Firearms ↗${NEW_TAB_SR}</a>`;
+  // The barrel's link is Brownells' search for it.
+  const search = `<a href="${href('barrel')}" target="_blank" rel="sponsored noopener">Search Brownells ↗${NEW_TAB_SR}</a>`;
+  for (const [name, html] of [['parts list', list], ['Where to Buy', card]]) {
+    assert.ok(html.includes(product), `${name}: ${html}`);
+    assert.ok(html.includes(search), `${name}: ${html}`);
+    // Every link there ends with the words, once.
+    assert.equal(html.split('<a ').length - 1, html.split(`${NEW_TAB_SR}</a>`).length - 1, name);
+    assert.equal(html.split(NEW_TAB_SR).length, html.split('<a ').length, name);
+  }
+  // An opened one-store cart names the part, not the store, and keeps doing so; its links say they open a new tab.
+  const carts = singleRetailerCarts(BuyList.buyRows(platform, build, ownedOf(sel)).map((r: { part: Part }) => r.part));
+  for (const c of carts) {
+    const detail = strip(renderToStaticMarkup(createElement(Builder.CartParts, { platform, cart: c, onBuyClick: noop })));
+    const links = [...detail.matchAll(/<a [^>]*>(.*?)<\/a>/g)].map((m) => m[1]);
+    assert.deepEqual(links, knownRetailer(c.retailer) ? c.items.map((i) => `${i.part.brand} ${i.part.name} ↗${NEW_TAB_SR}`) : [], c.retailer);
+  }
+  assert.ok(carts.some((c) => c.retailer === 'BRN' && c.items.length === 2));
+  // The copied parts list has no links and stays as it was.
+  const copied = BuyList.partsListText(platform, build, ownedOf(sel), issues);
+  assert.ok(copied.includes('Barrel: Acme Test barrel, $90.00 at Brownells (Estimate)'), copied);
+  assert.doesNotMatch(copied, /Search|opens in a new tab/);
+  // One StoreLink draws all three, from the shared helper and the one screen-reader piece.
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.ok(src.includes('  const text = children ?? storeLinkText(offer, retailerName(offer.retailer));'));
+  assert.ok(src.includes('  return href ? <a href={href} target="_blank" rel="sponsored noopener" onClick={onBuyClick}>{text} ↗<NewTabNote /></a> : <>{text}</>;'));
+  assert.ok(readFileSync('src/ui.tsx', 'utf8').includes('  return <span className="sr">{` ${NEW_TAB_NOTE}`}</span>;'));
+});
+
+test('a real build: every store link in the parts list and summary says Search <store> exactly when it goes to a search', () => {
+  const sel = baseSelection(ar15);
+  const build = toBuild(ar15, sel);
+  const { issues, states } = statesFor(ar15, build);
+  const list = strip(renderToStaticMarkup(createElement(PartsList, { platform: ar15, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf(sel), onToggleOwn: noop, onBuyClick: noop })));
+  const card = strip(summaryHtml(ar15, sel)).match(/<section class="card where-to-buy">.*?<\/section>/)![0];
+  const rows = BuyList.buyRows(ar15, build, ownedOf(sel)).filter((r: { offer?: Offer }) => r.offer);
+  assert.ok(rows.length > 0);
+  for (const r of rows as { part: Part; offer: Offer }[]) {
+    const want = `<a href="${amp(buyUrl(r.offer, `${r.part.brand} ${r.part.name}`)!)}" target="_blank" rel="sponsored noopener">${r.offer.url ? '' : 'Search '}${retailerName(r.offer.retailer)} ↗${NEW_TAB_SR}</a>`;
+    assert.ok(list.includes(want), r.part.id);
+    assert.ok(card.includes(want), r.part.id);
+  }
+  for (const html of [list, card]) assert.equal(html.split('<a ').length, html.split(`${NEW_TAB_SR}</a>`).length);
+});
+
+test("the picker's table keeps View and Search, and its store links say they open a new tab", () => {
+  const real = part(ar15, 'ar-mz-vg6');
+  const at = '2026-10-30T08:00:00Z';
+  const two: Part = { ...real, offers: [{ retailer: 'FAX', price: 100, inStock: true, checkedAt: at, url: 'https://faxonfirearms.com/p/test-brake' }, { retailer: 'BRN', price: 110, inStock: true }, { retailer: 'NOPE', price: 120, inStock: true }] };
+  const html = renderToStaticMarkup(createElement(Candidate, { part: two, open: true, issues: [], sev: 'ok', selected: false, owned: false, onChoose: () => {}, onBuyClick: () => {} }));
+  const cells = [...html.matchAll(/<td class="num">(<a [^>]*>.*?<\/a>)?<\/td>/g)].map((m) => m[1] ?? '');
+  assert.deepEqual(cells, [
+    `<a href="${amp(buyUrl(two.offers[0], `${two.brand} ${two.name}`)!)}" target="_blank" rel="sponsored noopener">View ↗${NEW_TAB_SR}</a>`,
+    `<a href="${amp(buyUrl(two.offers[1], `${two.brand} ${two.name}`)!)}" target="_blank" rel="sponsored noopener">Search ↗${NEW_TAB_SR}</a>`,
+    '',
+  ]);
+  // The same helper and word as the builder's links, and the one screen-reader piece.
+  const src = readFileSync('src/Picker.tsx', 'utf8');
+  assert.ok(src.includes('<a href={href} target="_blank" rel="sponsored noopener" onClick={onBuyClick}>{isSearchLink(o) ? `${SEARCH_WORD} ↗` : \'View ↗\'}<NewTabNote /></a>'));
+  assert.doesNotMatch(src, /o\.url \?/);
+});
+
+test('the platform pages say Search <store> for a search link, every store link there says it opens a new tab, and the pages carry .sr', () => {
+  // A made-up part on each kind of link, exactly.
+  const real = part(ar15, 'ar-mz-vg6');
+  const searchPart: Part = { ...real, offers: [{ retailer: 'BRN', price: 90, inStock: true }] };
+  const productPart: Part = { ...real, offers: [{ retailer: 'FAX', price: 100, inStock: true, checkedAt: '2026-10-30T08:00:00Z', url: 'https://faxonfirearms.com/p/test-brake' }] };
+  const href = (x: Part) => amp(buyUrl(x.offers[0], `${x.brand} ${x.name}`)!);
+  assert.equal(priceHtml(searchPart), `<p class="price"><b>$90.00</b> at <a href="${href(searchPart)}" rel="sponsored nofollow noopener" target="_blank">Search Brownells${NEW_TAB_SR}</a> <span class="muted">(estimate)</span></p>`);
+  assert.equal(priceHtml(productPart), `<p class="price"><b>$100.00</b> at <a href="${href(productPart)}" rel="sponsored nofollow noopener" target="_blank">Faxon Firearms${NEW_TAB_SR}</a> <span class="muted">(checked Oct 30, 2026)</span></p>`);
+  // Every real priced part on every platform page.
+  for (const v of PAGE_VIEWS) for (const x of v.parts) {
+    const o = bestOffer(x);
+    if (!o) continue;
+    // The pages escape the name (Smith &amp; Wesson).
+    assert.ok(priceHtml(x).includes(`>${o.url ? '' : 'Search '}${amp(retailerName(o.retailer))}${NEW_TAB_SR}</a> `), x.id);
+  }
+  // Every store link on the real pages ends with the words, and the pages' own CSS hides them the way the app's .sr does.
+  const appSr = readFileSync('src/styles.css', 'utf8').match(/^\.sr \{ (.*) \}$/m)![1].replace(/: /g, ':').replace(/; /g, ';').replace(/;$/, '');
+  for (const v of PAGE_VIEWS) {
+    const page = platformPage(v);
+    const links = [...page.matchAll(/<a [^>]*rel="sponsored nofollow noopener"[^>]*>(.*?)<\/a>/g)].map((m) => m[1]);
+    assert.ok(links.length > 0, v.pageId);
+    for (const l of links) assert.ok(l.endsWith(NEW_TAB_SR), `${v.pageId}: ${l}`);
+    assert.ok(page.includes(`\n.sr{${appSr}}\n`), v.pageId);
+  }
+  assert.ok(readFileSync('src/guides/render.ts', 'utf8').includes('const at = href ? `<a href="${esc(href)}" rel="sponsored nofollow noopener" target="_blank">${esc(storeLinkText(o, store))}<span class="sr"> ${NEW_TAB_NOTE}</span></a>` : esc(store);'));
+});
+
+test('every new-tab store link under src/ carries the screen-reader words; Compare has no store links', () => {
+  for (const f of ['src/BuilderPage.tsx', 'src/Picker.tsx']) {
+    const s = readFileSync(f, 'utf8');
+    const store = [...s.matchAll(/<a [^>]*rel="sponsored[^"]*"[^>]*>.*?<\/a>/g)].map((m) => m[0]);
+    assert.equal(store.length, 1, f);
+    for (const a of store) assert.ok(a.includes('<NewTabNote />'), `${f}: ${a}`);
+  }
+  const render = readFileSync('src/guides/render.ts', 'utf8');
+  const pageLinks = [...render.matchAll(/<a [^>]*rel="sponsored[^"]*"[^>]*>.*?<\/a>/g)].map((m) => m[0]);
+  assert.equal(pageLinks.length, 1);
+  assert.ok(pageLinks[0].includes('<span class="sr"> ${NEW_TAB_NOTE}</span>'));
+  assert.doesNotMatch(readFileSync('src/Compare.tsx', 'utf8'), /target="_blank"|rel="sponsored/);
+  // The words are written once, in the constant (App.tsx has the phrase only in a comment about header links).
+  for (const f of readdirSync('src', { recursive: true }).map(String).filter((n) => /\.(tsx?|css)$/.test(n))) {
+    const n = (readFileSync(`src/${f}`, 'utf8').match(/\(opens in a new tab\)/gi) ?? []).length;
+    assert.equal(n, f.replace(/\\/g, '/') === 'data/retailers.ts' ? 1 : 0, f);
+  }
+  assert.ok(readFileSync('src/App.tsx', 'utf8').includes('/** A header link to one of the app\'s pages: a real link, so it opens in a new tab like any other.'));
 });

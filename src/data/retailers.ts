@@ -104,3 +104,19 @@ export const buyUrl = (o: { retailer: string; url?: string }, partName: string):
   const url = knownRetailer(o.retailer) ? o.url ?? offerUrl(o.retailer, partName) : undefined;
   return url === undefined ? undefined : tagged(url);
 };
+
+/**
+ * Whether this offer's link (buyUrl) goes to the store's search for the part rather than a product page: a store in
+ * RETAILERS with no product page of its own. An unknown store has no link at all, so it is neither. The picker's
+ * View/Search and the builder's and platform pages' "Search <store>" all go by this.
+ */
+export const isSearchLink = (o: { retailer: string; url?: string }) => knownRetailer(o.retailer) && o.url === undefined;
+
+/** Owner-approved wording (2026-12-10). */
+export const SEARCH_WORD = 'Search';
+
+/** Owner-approved wording (2026-12-10). */
+export const NEW_TAB_NOTE = '(opens in a new tab)';
+
+/** A store link's visible name: "Search <store>" when it goes to the store's search (isSearchLink), else the name alone. */
+export const storeLinkText = (o: { retailer: string; url?: string }, store: string) => (isSearchLink(o) ? `${SEARCH_WORD} ${store}` : store);
