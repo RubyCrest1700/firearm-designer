@@ -323,6 +323,11 @@ function groupSlots(slots: Slot[]): [string, Slot[]][] {
   return [...m.entries()];
 }
 
+/** A row's I Own This tooltip: what pressing it does now. */
+export const ownHint = (own: boolean) => (own ? "Count this part's price in the total again" : 'Already have this part? It stays in the fit checks but leaves the total.');
+/** The id of the row's hidden copy of that tooltip, which describes the button with the part's name. */
+export const ownHintId = (slotId: string) => `${titleId('row', slotId)}-hint`;
+
 export function PartsList({ platform, build, issues, states, hover, onHover, onOpen, onRemove, mounts, onMount, owned, onToggleOwn, onBuyClick }: {
   platform: Platform; build: Build; issues: Issue[]; states: Record<string, RegionState>; hover: string | null;
   onHover: (s: string | null) => void; onOpen: (s: string) => void; onRemove: (s: string) => void;
@@ -365,12 +370,14 @@ export function PartsList({ platform, build, issues, states, hover, onHover, onO
                     {other ? <span className="src owned-note">You Own It</span>
                       : own && offer ? <><s className="amt dim">{money(offer.price)}</s><span className="src owned-note">You Own It</span></>
                       : offer ? <><span className="amt">{money(offer.price)}</span><span className="src">{part && <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />}{label ? `\u00a0· ${label}` : ''}<OutOfStockTag offer={offer} /></span>{part && <ChangeChip part={part} />}</> : <span className="amt dim">—</span>}
-                    {part && (
-                      <button className={'own-btn' + (own ? ' on' : '')} aria-pressed={own} aria-describedby={titleId('row', slot.id)} onClick={() => onToggleOwn(slot.id)}
-                        title={own ? "Count this part's price in the total again" : 'Already have this part? It stays in the fit checks but leaves the total.'}>
+                    {part && (<>
+                      <button className={'own-btn' + (own ? ' on' : '')} aria-pressed={own} aria-describedby={`${titleId('row', slot.id)} ${ownHintId(slot.id)}`} onClick={() => onToggleOwn(slot.id)}
+                        title={ownHint(own)}>
                         {own ? '✓ Owned' : 'I Own This'}
                       </button>
-                    )}
+                      {/* The same words as the button's tooltip, for a screen reader (a description replaces the tooltip there). Read only through the button. */}
+                      <span className="sr" id={ownHintId(slot.id)} aria-hidden="true">{ownHint(own)}</span>
+                    </>)}
                   </span>
                   <span className="part-fit">
                     {other ? <span className="fit-tag empty">Not Checked</span> : <FitTag state={states[slot.id]} legal={legalOnly(rowIssues)} />}

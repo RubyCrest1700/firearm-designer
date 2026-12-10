@@ -65,6 +65,8 @@ export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, on
 export const SAVED_HEADING_ID = 'saved-heading';
 /** The id of a saved build's Rename button, which takes the focus back when the rename is done. */
 const renameId = (id: string) => `${titleId('saved', id)}-rename`;
+/** The id of a saved build's Delete button, which takes the focus back when Keep is pressed. */
+const deleteId = (id: string) => `${titleId('saved', id)}-delete`;
 
 /** What the build's parts cost now against when it was saved: the net change and the biggest movers. */
 function PriceSinceSaved({ s }: { s: SavedBuild }) {
@@ -130,7 +132,7 @@ export function SavedPage({ saved, alerts, onOpen, onRename, onDuplicate, onDele
                 titleId={tid}
                 focusTitle
                 title={renaming === s.id ? (
-                  <form className="rename" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onRename(s.id, draft.trim()); setRenaming(null); focusLater(renameId(s.id)); }}>
+                  <form className="rename" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onRename(s.id, draft.trim()); setRenaming(null); focusLater([renameId(s.id), tid]); }}>
                     <label className="sr" htmlFor={`rename-${s.id}`}>Build Name</label>
                     <input id={`rename-${s.id}`} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus maxLength={60} />
                     <button className="btn primary" type="submit">Save</button>
@@ -144,9 +146,9 @@ export function SavedPage({ saved, alerts, onOpen, onRename, onDuplicate, onDele
                     <button className="btn danger" aria-describedby={tid} onClick={() => {
                       const next = nextFocus(saved.map((x) => x.id), s.id);
                       onDelete(s.id); setConfirmDelete(null);
-                      focusLater(next === null ? SAVED_HEADING_ID : titleId('saved', next));
+                      focusLater(next === null ? [SAVED_HEADING_ID] : [titleId('saved', next), SAVED_HEADING_ID]);
                     }}>Delete</button>
-                    <button className="btn ghost" aria-describedby={tid} autoFocus onClick={() => setConfirmDelete(null)}>Keep</button>
+                    <button className="btn ghost" aria-describedby={tid} autoFocus onClick={() => { setConfirmDelete(null); focusLater([deleteId(s.id), tid]); }}>Keep</button>
                   </>
                 ) : (
                   <>
@@ -155,7 +157,7 @@ export function SavedPage({ saved, alerts, onOpen, onRename, onDuplicate, onDele
                     <button className="btn ghost" id={renameId(s.id)} aria-describedby={tid} onClick={() => { setRenaming(s.id); setDraft(s.name); }}>Rename</button>
                     <button className="btn ghost" aria-describedby={tid} onClick={() => onCompare(s)}>Compare</button>
                     <button className="btn ghost" aria-describedby={tid} onClick={() => onDuplicate(s)}>Duplicate</button>
-                    <button className="btn ghost" aria-describedby={tid} onClick={() => setConfirmDelete(s.id)}>Delete</button>
+                    <button className="btn ghost" id={deleteId(s.id)} aria-describedby={tid} onClick={() => setConfirmDelete(s.id)}>Delete</button>
                   </>
                 )}
               />

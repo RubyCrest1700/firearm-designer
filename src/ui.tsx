@@ -404,16 +404,33 @@ export function nextFocus(ids: readonly string[], removed: string): string | nul
   return ids[at + 1] ?? ids[at - 1] ?? null;
 }
 
-/** Focuses the element with this id, if it is on the page. */
-export function focusById(doc: Pick<Document, 'getElementById'>, id: string) {
-  doc.getElementById(id)?.focus();
+/** Focuses the first of these ids whose element is on the page (later ones are fallbacks), or nothing when none are. */
+export function focusById(doc: Pick<Document, 'getElementById'>, ids: readonly string[]) {
+  for (const id of ids) {
+    const el = doc.getElementById(id);
+    if (el) { el.focus(); return; }
+  }
 }
 
-/** Returns a function that focuses the element with an id once the page has drawn the change that goes with it. */
+/**
+ * Whether code may still move the focus for a card, after an answer that took a while: the focus is on nothing (the
+ * page's body), or still inside that card (found by its title's id). Anywhere else, the visitor has moved on.
+ */
+export function focusFree(doc: Pick<Document, 'activeElement' | 'body' | 'getElementById'>, cardTitleId: string) {
+  const at = doc.activeElement;
+  if (!at || at === doc.body) return true;
+  const card = doc.getElementById(cardTitleId)?.closest('article');
+  return !!card && card.contains(at);
+}
+
+/**
+ * Returns a function that focuses an element, by its id, once the page has drawn the change that goes with it. Given
+ * several ids, the first one on the page is focused.
+ */
 export function useFocusLater() {
-  const [target, setTarget] = useState<string | null>(null);
+  const [target, setTarget] = useState<readonly string[] | null>(null);
   useEffect(() => { if (target === null) return; focusById(document, target); setTarget(null); }, [target]);
-  return setTarget;
+  return (ids: readonly string[]) => setTarget(ids);
 }
 
 /**

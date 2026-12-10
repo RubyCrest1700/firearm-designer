@@ -5,7 +5,7 @@ import { type CompareItem } from './Compare';
 import { FEATURED, TIER_LABEL, buildOf, selectionFromParts, type FeaturedBuild } from './store';
 import { communityLive, featuredBuilds, listBuilds, myVotes, reportBuild, setVote, type CommunityBuild, type CommunitySort } from './community';
 import type { Build, Part } from './types';
-import { BuildCard, nextFocus, shortDate, titleId, useFocusLater } from './ui';
+import { BuildCard, focusFree, nextFocus, shortDate, titleId, useFocusLater } from './ui';
 
 function topParts(build: Build) {
   return Object.values(build).filter((p): p is Part => !!p)
@@ -16,6 +16,8 @@ function topParts(build: Build) {
 export const SHARED_HEADING_ID = 'shared-heading';
 /** The page's two lists of shared builds. A build can be in both, so each card's title id names its list. */
 type SharedList = 'featured' | 'shared';
+/** The id of a card's Report button, which takes the focus back when the report is cancelled or fails. */
+const reportId = (list: SharedList, id: string) => `${titleId(list, id)}-report`;
 
 const SORT_LABEL: [CommunitySort, string][] = [['top', 'Top Voted'], ['new', 'Newest'], ['bought', 'Most Bought']];
 /** The platform filter's choices, each with its chip's label: everything, a family, or one platform. */
@@ -108,15 +110,22 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
     try { replace(await setVote(b.id, on)); setVotes(myVotes()); } catch (e) { onToast((e as Error).message); }
   };
   const report = async (b: CommunityBuild, list: SharedList) => {
+    const tid = titleId(list, b.id);
     try {
       await reportBuild(b.id);
-      // The reported card's place goes to the next card in its list, or the one before it, or the list heading.
+      // The reported card's place goes to the next card in its list, or the one before it, or the list heading; but
+      // only if the focus hasn't moved on while the service answered.
       const next = nextFocus((list === 'featured' ? featured : builds ?? []).map((x) => x.id), b.id);
+      const move = focusFree(document, tid);
       setBuilds((all) => all?.filter((x) => x.id !== b.id) ?? null);
       setFeatured((all) => all.filter((x) => x.id !== b.id));
-      focusLater(next === null ? SHARED_HEADING_ID : titleId(list, next));
+      if (move) focusLater(next === null ? [SHARED_HEADING_ID] : [titleId(list, next), SHARED_HEADING_ID]);
       onToast('Thanks. Builds reported by several people are hidden.');
-    } catch (e) { onToast((e as Error).message); }
+    } catch (e) {
+      // The card stays: the focus goes back to its Report button.
+      if (focusFree(document, tid)) focusLater([reportId(list, b.id), tid]);
+      onToast((e as Error).message);
+    }
     setConfirmReport(null);
   };
 
@@ -148,7 +157,7 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
           <>
             <span className="confirm">Report this build?</span>
             <button className="btn danger" aria-describedby={tid} onClick={() => void report(b, list)}>Report</button>
-            <button className="btn ghost" aria-describedby={tid} autoFocus onClick={() => setConfirmReport(null)}>Cancel</button>
+            <button className="btn ghost" aria-describedby={tid} autoFocus onClick={() => { setConfirmReport(null); focusLater([reportId(list, b.id), tid]); }}>Cancel</button>
           </>
         ) : (
           <>
@@ -159,7 +168,7 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
             <button className="btn ghost" aria-describedby={tid} onClick={() => onSave(b.name, b.platform, sel)}>Save</button>
             <button className="btn ghost" aria-describedby={tid} onClick={() => onCopyLink(b)}>Copy Link</button>
             <button className="btn ghost" aria-describedby={tid} onClick={() => { noteScroll(); onCompare({ kind: 'Community', name: b.name, platform: b.platform, selection: sel }); }}>Compare</button>
-            <button className="btn ghost" aria-describedby={tid} onClick={() => setConfirmReport(asking)}>Report</button>
+            <button className="btn ghost" id={reportId(list, b.id)} aria-describedby={tid} onClick={() => setConfirmReport(asking)}>Report</button>
           </>
         )}
       />
