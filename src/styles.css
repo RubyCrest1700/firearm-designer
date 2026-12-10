@@ -899,15 +899,28 @@ a.link { text-decoration: none; }
   body { background: #fff; color: #000; }
   a { color: #000; }
   .skip-link, .site-header, .dock, .toast, .drawer-wrap, .scrim, .pmenu, .model-row, .bp-toolbar, .bp-zoom, .bp-legend, .wb-center .hint,
-  .total-actions, .save-form, .parts-text, .segments, .btn, .own-btn, .part-fit .x, .mount-ctl { display: none !important; }
+  .total-actions, .save-form, .parts-text, .segments, .btn, .own-btn, .part-fit .x, .mount-ctl, .chev,
+  a[target="_blank"] > span[aria-hidden="true"] { display: none !important; }
   /* Of the footer, only its last line prints: the note that FFL parts ship to a licensed dealer. */
   .site-footer .footer-row > div:first-child, .site-footer .footer-row > div:last-child > p:not(:last-child) { display: none !important; }
   .site-footer { background: none; color: #000; padding: 12px 0 0; }
   .site-main { padding-bottom: 0; }
-  /* The summary scrolls on its own beside the parts on wide screens; on paper it runs in full. */
-  .workbench > .summary { position: static; max-height: none; overflow: visible; }
+  /* One column on paper: the drawing, then the parts, then the summary. The parts list and the summary scroll on their
+     own on wide screens, and the drawing has a height cap and a zoomed scroll; on paper each runs in full. */
+  .workbench { grid-template-columns: minmax(0, 1fr) !important; grid-template-areas: 'center' 'parts' 'summary' !important; }
+  .workbench > .parts, .workbench > .summary { position: static; max-height: none; overflow: visible; }
+  .bp-canvas.zoomed { overflow: visible; }
+  .bp-canvas.zoomed .bp { width: 100% !important; }
+  .bp-canvas .bp { max-height: none; }
   .blueprint { background: none; box-shadow: none; border: 1px solid #999; }
   .title-block, .title-block > div { border-color: #999 !important; }
+  /* The drawing's own near-white lines, written into its rules rather than its colour variables, drawn dark. */
+  .bp-strip { border-bottom-color: #999; }
+  .bp-center { stroke: #999; }
+  .bp-part path { fill: none; }
+  .bp-part.empty path { stroke: #999; }
+  .bp-part.warn path { stroke: #000; stroke-width: 2.2; }
+  .bp-callout path { stroke: #000; }
   .tb-ok, .tb-warn, .tb-error { color: #000; }
   .issue-tag { border: 1px solid #000; }
   .part-row, .buy-rows li, .issues li, .legal-notice, .total-card, .blueprint, .carts tr { break-inside: avoid; }

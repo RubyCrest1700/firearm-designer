@@ -10572,6 +10572,9 @@ const PRINT_SCROLL_EXEMPT: Record<string, string> = {
   '.site-nav': 'inside the site header, which print hides',
   '.parts-text textarea': 'the copy-by-hand box, which print hides',
   '.drawer': 'inside .drawer-wrap, which print hides',
+  '.drawer-head': 'inside .drawer-wrap, which print hides',
+  '.offers-wrap': "the picker's store table, inside .drawer-wrap, which print hides",
+  '.filters': 'the Community and Compare filter chips, not part of a build sheet',
   '.cmp-options.scroll': 'the Compare page chooser, not part of a build sheet',
   '.bp-canvas.zoomed .bp': 'already max-height: none',
 };
@@ -10616,6 +10619,8 @@ test("the drawing's own light colours are all turned dark in print", () => {
       for (const sel of r.selectors) {
         if (hidden.some((h) => sel === h || sel.startsWith(`${h} `) || sel.startsWith(`${h}.`) || sel.startsWith(`${h}:`))) continue;
         if (/:hover|:focus/.test(sel)) continue;
+        // The drawing and its title block only: the card thumbnails (.thumb, .tier-badge) are on other pages.
+        if (!/^(:root|\.blueprint|\.bp|\.title-block|\.tb-)/.test(sel)) continue;
         found.push(`${sel} ${prop}`);
         // The same selector, or a shorter one it starts with that wins with !important, sets that property dark.
         const covers = print.filter((p) => p.selectors.some((ps) => ps === sel || (/!important/.test(p.body) && (sel.startsWith(`${ps} `) || sel.startsWith(`${ps}:`)))));

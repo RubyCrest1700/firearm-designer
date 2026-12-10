@@ -813,12 +813,13 @@ section{margin:0}
 .form-error{color:var(--err);margin:4px 0 0;font-size:15px}
 .small-print{margin:4px 0 0;font-size:13px}
 @media (max-width:560px){.feedback-form .cta{justify-self:stretch;text-align:center}}
-@media print{:root{--bg:#fff;--surface:#fff;--surface-2:#fff;--ink:#000;--muted:#000;--line:#999;--blue:#000;--cta:#000;--ok:#000;--warn:#000;--note:#000;--err:#000;--ok-soft:transparent;--warn-soft:transparent;--note-soft:transparent;--err-soft:transparent;--shadow:none;color-scheme:light}
+@media print{:root{--bg:#fff;--surface:#fff;--surface-2:#fff;--ink:#000;--muted:#000;--line:#999;--blue:#000;--cta:#000;--cta-ink:#000;--ok:#000;--warn:#000;--note:#000;--err:#000;--ok-soft:transparent;--warn-soft:transparent;--note-soft:transparent;--err-soft:transparent;--shadow:none;color-scheme:light}
 body{background:#fff;color:#000}
 .skip-link,.site-header,.crumbs{display:none!important}
 .site-footer .wrap>p:not(:nth-of-type(3)){display:none!important}
 .site-footer{border-top:0;padding:12px 0 0;color:#000}
 .grid-wrap{overflow:visible}
+.cta{background:none;border:1px solid #000}
 .fit-row,.card,.starter,.parts tr,.legal-notice,.faq details{break-inside:avoid}}
 `;
 
