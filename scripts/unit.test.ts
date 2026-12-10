@@ -4551,6 +4551,86 @@ test('the Next button is a phone\'s: from 600px up neither the summary nor the b
   assert.equal(css.match(/\.dock \{ display: none; \}/g)?.length, 1);
 });
 
+test('the phone part picker fits the visible screen and keeps its last button clear of the home bar', () => {
+  const css = readFileSync('src/styles.css', 'utf8').replace(/\r\n/g, '\n');
+  const phone = css.match(/\n@media \(max-width: 639px\) \{\n  \.drawer \{([^}]*)\}\n\}\n/)?.[1];
+  assert.ok(phone, 'the phone drawer rule');
+  // The height follows the screen actually showing (dvh: smaller while the browser bar is up), so the close button at
+  // the top stays on screen; browsers without dvh keep the vh line before it, as the platform menu does.
+  assert.match(phone, / height: 88vh; height: 88dvh;/);
+  assert.doesNotMatch(phone.replace(' height: 88vh; height: 88dvh;', ''), /height:/);
+  // The bottom padding is at least the old 20px, plus the home bar's inset on phones that have one (the page uses
+  // viewport-fit=cover, and the bottom bar already adds the same inset).
+  // Browsers without env() drop that line and keep the plain 20px one before it.
+  assert.match(phone, / padding: 0 14px 20px; padding: 0 14px calc\(20px \+ env\(safe-area-inset-bottom\)\);/);
+  assert.equal(phone.match(/padding:/g)?.length, 2);
+  assert.match(readFileSync('index.html', 'utf8'), /viewport-fit=cover/);
+  // The wider screens' side drawer is as it was.
+  assert.ok(css.includes('\n  overflow-y: auto; padding: 0 20px 24px; box-shadow: -10px 0 30px rgba(0,0,0,.2); animation: slide .2s ease-out; }\n'));
+});
+
+test('on a phone the toast sits 12px above the bottom bar as drawn, or at its own small offset over the home bar where there is none', () => {
+  const css = readFileSync('src/styles.css', 'utf8').replace(/\r\n/g, '\n');
+  // Desktop: unchanged.
+  assert.match(css, /\n\.toast \{ position: fixed; left: 50%; bottom: 24px;/);
+  // Up to 979px: the larger of 24px over the home bar inset (no bar on the page) and the bar's measured height plus 12px.
+  // The measured height already holds the bar's own inset padding, so that term adds no inset of its own. Browsers
+  // without env() or max() keep the old fixed 84px line before it.
+  assert.equal(Builder.DOCK_HEIGHT_VAR, '--dock-h');
+  assert.ok(css.includes('\n@media (max-width: 979px) { .toast { bottom: 84px; bottom: max(calc(24px + env(safe-area-inset-bottom)), calc(var(--dock-h, 0px) + 12px)); } }\n'));
+  assert.equal(css.match(/var\(--dock-h/g)?.length, 1);
+  // That is the only toast offset below 980px: no fixed guess at the bar's rows.
+  assert.deepEqual(css.split('\n').filter((l) => /\.toast \{[^}]*bottom:/.test(l)).length, 2);
+});
+
+test('the bottom bar keeps its drawn height on the page root while it is up, and takes it away when it goes', () => {
+  const set: Record<string, string> = {};
+  const root = { style: { setProperty: (k: string, v: string) => { set[k] = v; }, removeProperty: (k: string) => { delete set[k]; return ''; } } };
+  let height = 96.2;
+  const el = { getBoundingClientRect: () => ({ height }) } as unknown as Element;
+  // With ResizeObserver: measured at once (rounded up), again whenever the bar's size changes, and gone on cleanup.
+  const observers: { cb: () => void; on: Element[]; off: boolean }[] = [];
+  class FakeObserver {
+    o: { cb: () => void; on: Element[]; off: boolean };
+    constructor(cb: () => void) { this.o = { cb, on: [], off: false }; observers.push(this.o); }
+    observe(e: Element) { this.o.on.push(e); }
+    disconnect() { this.o.off = true; }
+  }
+  const listeners: string[] = [];
+  const win = { ResizeObserver: FakeObserver, addEventListener: (t: string) => { listeners.push('+' + t); }, removeEventListener: (t: string) => { listeners.push('-' + t); } };
+  const stop = Builder.trackDockHeight(el, root, win);
+  assert.deepEqual(set, { '--dock-h': '97px' });
+  assert.equal(observers.length, 1);
+  assert.deepEqual(observers[0].on, [el]);
+  height = 141; // the Next row appears, or the total wraps
+  observers[0].cb();
+  assert.deepEqual(set, { '--dock-h': '141px' });
+  stop();
+  assert.deepEqual(set, {});
+  assert.equal(observers[0].off, true);
+  assert.deepEqual(listeners, []);
+  // Without ResizeObserver: the window's resize does the same, and its listener goes on cleanup.
+  const fns: Record<string, () => void> = {};
+  const oldListeners: string[] = [];
+  const old = { addEventListener: (t: string, f: () => void) => { fns[t] = f; oldListeners.push('+' + t); }, removeEventListener: (t: string, f: () => void) => { assert.equal(fns[t], f); oldListeners.push('-' + t); } };
+  height = 64;
+  const stopOld = Builder.trackDockHeight(el, root, old);
+  assert.deepEqual(set, { '--dock-h': '64px' });
+  height = 120;
+  fns.resize();
+  assert.deepEqual(set, { '--dock-h': '120px' });
+  stopOld();
+  assert.deepEqual(set, {});
+  assert.deepEqual(oldListeners, ['+resize', '-resize']);
+  // The bar itself starts it on its own element when it's drawn, and stops it when it goes (effects don't run here).
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.ok(src.includes('  useEffect(() => (bar.current ? trackDockHeight(bar.current) : undefined), []);'));
+  assert.ok(src.includes('<div className="dock" ref={bar} role="region" aria-label="Build total">'));
+  assert.equal(src.match(/trackDockHeight\(/g)?.length, 2, 'its definition and the one call');
+  // It still draws as before.
+  assert.match(renderToStaticMarkup(createElement(Dock, { total: 100, status: { cls: 'ok', text: 'x' }, toBuy: false, noPrice: '', legal: false })), /^<div class="dock" role="region" aria-label="Build total">/);
+});
+
 test('the drawing\'s callout numbers are drawn at a readable size on a phone and left alone everywhere else', () => {
   const { calloutScale, CALLOUT_PX } = Callouts;
   assert.equal(CALLOUT_PX, 12);

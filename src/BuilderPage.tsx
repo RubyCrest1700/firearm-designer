@@ -635,6 +635,39 @@ export function toLegalNotice(doc: Pick<Document, 'getElementById'> = document) 
   el.focus({ preventScroll: true });
 }
 
+/** The CSS variable holding the phone bottom bar's drawn height, so the toast can sit just above it (styles.css `.toast`). */
+export const DOCK_HEIGHT_VAR = '--dock-h';
+
+type DockWindow = {
+  ResizeObserver?: new (onResize: () => void) => { observe(target: Element): void; disconnect(): void };
+  addEventListener(type: 'resize', listener: () => void): void;
+  removeEventListener(type: 'resize', listener: () => void): void;
+};
+
+/**
+ * Keeps DOCK_HEIGHT_VAR on the page root at the bar's drawn height (its home-bar padding included), following it as its
+ * rows wrap or appear (the window's resize where ResizeObserver is missing). The returned cleanup stops that and removes
+ * the variable, so a page without the bar gives the toast no offset for it.
+ */
+export function trackDockHeight(
+  el: Element,
+  root: { style: Pick<CSSStyleDeclaration, 'setProperty' | 'removeProperty'> } = document.documentElement,
+  win: DockWindow = window,
+) {
+  const measure = () => root.style.setProperty(DOCK_HEIGHT_VAR, Math.ceil(el.getBoundingClientRect().height) + 'px');
+  measure();
+  let stop: () => void;
+  if (win.ResizeObserver) {
+    const watch = new win.ResizeObserver(measure);
+    watch.observe(el);
+    stop = () => watch.disconnect();
+  } else {
+    win.addEventListener('resize', measure);
+    stop = () => win.removeEventListener('resize', measure);
+  }
+  return () => { stop(); root.style.removeProperty(DOCK_HEIGHT_VAR); };
+}
+
 /**
  * The phone's bottom bar. `legal`: the build has a Legal notice, so a small badge leads to it in the summary.
  * `next`: the next required part still missing, if any; its button (on a row of its own) opens that part's picker.
@@ -644,8 +677,10 @@ export function Dock({ total, status, toBuy, noPrice, estimates = '', legal, nex
   next?: Slot | null; onNext?: (slotId: string) => void;
 }) {
   const toSummary = () => document.getElementById('summary')?.scrollIntoView({ behavior: 'smooth' });
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => (bar.current ? trackDockHeight(bar.current) : undefined), []);
   return (
-    <div className="dock" role="region" aria-label="Build total">
+    <div className="dock" ref={bar} role="region" aria-label="Build total">
       <div>
         <div className="dock-total"><span className="dock-lead">{money(total)}{toBuy && <small> to buy</small>}{(estimates || noPrice) && <small> ·</small>}</span>{estimates && <> <small className="dock-note">{estimates}{noPrice && ' ·'}</small></>}{noPrice && <> <small className="dock-note">{noPrice}</small></>}</div>
         <p className={'status ' + status.cls}>{status.text}{legal && <> <button className="dock-legal" aria-label="Legal notice: see the summary" aria-controls={SUMMARY_LEGAL_ID} onClick={() => toLegalNotice()}>Legal</button></>}</p>
