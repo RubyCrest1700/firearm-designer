@@ -10,7 +10,7 @@ export const SEND_LINK = 'Send Link';
 
 /**
  * A phone: the pointer is a finger and the screen is no wider than the site's phone and tablet layouts (979px).
- * Desktop browsers that can share (Edge on Windows, Safari on a Mac) don't match, so they keep copying.
+ * Desktop browsers that can share, such as Edge on Windows or Safari on a Mac, don't match, so they keep copying.
  */
 export const SEND_QUERY = '(pointer: coarse) and (max-width: 979px)';
 
@@ -29,8 +29,10 @@ export const linkLabel = (send: boolean) => (send ? SEND_LINK : COPY_LINK);
 
 /**
  * On a phone that can share, opens the share sheet with the link. True when that dealt with it: the link was
- * sent, or the visitor closed the sheet (AbortError), and nothing more happens. False when the link should be
- * copied instead: not a phone that can share, or the share was refused or failed.
+ * sent, the visitor closed the sheet (AbortError), or a second tap came while the sheet was still open
+ * (InvalidStateError), and nothing more happens. False when the link should be copied instead: not a phone that
+ * can share, or the share was refused or failed. Share is called before anything is awaited, so it stays inside
+ * the tap that asked for it.
  */
 export async function linkSent(url: string, win: LinkWindow = globalThis as LinkWindow): Promise<boolean> {
   if (!sendsLink(win)) return false;
@@ -38,7 +40,8 @@ export async function linkSent(url: string, win: LinkWindow = globalThis as Link
     await (win.navigator as { share: (data: { url: string }) => Promise<void> }).share({ url });
     return true;
   } catch (e) {
-    return (e as { name?: unknown } | null)?.name === 'AbortError';
+    const name = (e as { name?: unknown } | null)?.name;
+    return name === 'AbortError' || name === 'InvalidStateError';
   }
 }
 
