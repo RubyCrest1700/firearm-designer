@@ -4269,17 +4269,69 @@ test('a live out-of-stock best price says Out of Stock in the parts list, Where 
   // The words themselves, not a colour alone, so a screen reader reads them; in the picker's red (.oos).
   assert.ok(row.includes(`<span class="amt">$100.00</span><span class="src">${link} · <span class="oos">Out of Stock</span></span>`), row);
   assert.equal(buy, `<span class="buy-slot">Pistol grip:</span> <span class="amt">$100.00</span> at ${link} · <span class="oos">Out of Stock</span>`);
-  assert.equal(cell, `<span class="cmp-cell"><span><span class="brand-dim">${part(ar15, grip.id).brand}</span> ${part(ar15, grip.id).name}</span><span class="cmp-price"><span>$100.00<small class="oos"> Out of Stock</small></span></span></span>`);
+  assert.equal(cell, `<span class="cmp-cell"><span><span class="brand-dim">${part(ar15, grip.id).brand}</span> ${part(ar15, grip.id).name}</span><span class="cmp-price"><span>$100.00<small class="to-buy oos"> Out of Stock</small></span></span></span>`);
   // The platform pages use their own date format ("Oct 30, 2026"), as the checked date beside it already does.
   assert.equal(line, `<p class="price"><b>$100.00</b> at <a href="${href}" rel="sponsored nofollow noopener" target="_blank">Faxon Firearms</a> <span class="muted">(out of stock, checked Oct 30, 2026)</span></p>`);
   // Each surface draws the one constant; the builder's two through one tag.
   const builder = readFileSync('src/BuilderPage.tsx', 'utf8');
   assert.equal(builder.match(/<OutOfStockTag offer=\{offer\} \/>/g)?.length, 2);
   assert.ok(builder.includes("  return isLiveOutOfStock(offer) ? <>{'\\u00a0· '}<span className=\"oos\">{OUT_OF_STOCK_LABEL}</span></> : null;"));
-  assert.ok(readFileSync('src/Compare.tsx', 'utf8').includes('{isLiveOutOfStock(best) && <small className="oos"> {OUT_OF_STOCK_LABEL}</small>}'));
+  // Compare: the Estimate tag's look (.to-buy, 500 12px) beside it, in the red .oos colour. The whole line.
+  assert.ok(readFileSync('src/Compare.tsx', 'utf8').includes(`        {f.owned.owned.has(slot.id) ? <span className="owned-note">You Own It</span> : best ? <span>{money(best.price)}{isEstimate(best) && <small className="to-buy"> {ESTIMATE_LABEL}</small>}{isLiveOutOfStock(best) && <small className="to-buy oos"> {OUT_OF_STOCK_LABEL}</small>}</span> : '—'}`));
   assert.ok(readFileSync('src/guides/render.ts', 'utf8').includes("const when = o.checkedAt ? `${isLiveOutOfStock(o) ? `${OUT_OF_STOCK_LABEL.toLowerCase()}, ` : ''}checked ${shortDate(o.checkedAt)}` : o.asOf ? `${label}, checked ${shortDate(o.asOf)}` : o.basis === 'factory' ? 'factory part, estimated' : 'estimate';"));
-  for (const f of ['src/BuilderPage.tsx', 'src/Compare.tsx', 'src/guides/render.ts'])
-    assert.doesNotMatch(readFileSync(f, 'utf8'), /['"`>] ?[Oo]ut of [Ss]tock/, `${f} spells the words out instead of using the constant`);
+  // The tag never breaks inside "Out of Stock" in the narrow phone price cells (.part-price, .src), and Compare's red
+  // beats .to-buy's grey: the combined selector outranks .to-buy wherever it sits.
+  const css = readFileSync('src/styles.css', 'utf8').split(/\r?\n/);
+  assert.equal(css.filter((l) => /\.oos\b/.test(l)).join('\n'), '.oos { color: var(--err); white-space: nowrap; }\n.to-buy.oos { color: var(--err); }');
+});
+
+/**
+ * Every hand-written "out of stock" under src/, in any case, with spaces or hyphens: only these lines may have one.
+ * Anything else shown to a reader uses OUT_OF_STOCK_LABEL. Keyed by file and the whole trimmed line.
+ */
+const OUT_OF_STOCK_ALLOWED: [string, string][] = [
+  // The constant itself.
+  ['src/engine.ts', "export const OUT_OF_STOCK_LABEL = 'Out of Stock';"],
+  // The one-store cart's owner-approved note (2026-10-31).
+  ['src/BuilderPage.tsx', "<p className=\"card-note\">Fewer shipments can beat a lower parts total. Leaves out parts the store doesn't list or that are marked out of stock. Estimates are included and marked.</p>"],
+  // Two catalog comments, never shown.
+  ['src/data/ar15.ts', '// RTB: read from the Right To Bear product page by hand on 2026-10-26 ($194.75, out of stock).'],
+  ['src/data/glock.ts', '/** A Black Rifle Depot estimate, out of stock as last read, for the one model it has a link for. */'],
+];
+/** Each line under these files that says "out of stock" by hand, as [file, trimmed line]. */
+function outOfStockLines(files: Record<string, string>): [string, string][] {
+  const found: [string, string][] = [];
+  for (const [f, text] of Object.entries(files))
+    for (const line of text.split(/\r?\n/))
+      for (let n = line.match(/out[\s-]+of[\s-]+stock/gi)?.length ?? 0; n > 0; n--) found.push([f, line.trim()]);
+  return found;
+}
+const srcFiles = () => {
+  const out: Record<string, string> = {};
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (e.isDirectory()) walk(p);
+      else out[p] = readFileSync(p, 'utf8');
+    }
+  };
+  walk('src');
+  return out;
+};
+
+test('no file under src/ spells out "out of stock" by hand, outside the constant, the approved cart note and two catalog comments', () => {
+  const files = srcFiles();
+  assert.ok(Object.keys(files).length > 40 && 'src/guides/render.ts' in files && 'src/styles.css' in files);
+  // Each allowed line exactly once, and nothing else.
+  assert.deepEqual(outOfStockLines(files), [...OUT_OF_STOCK_ALLOWED].sort((a, b) => Object.keys(files).indexOf(a[0]) - Object.keys(files).indexOf(b[0])));
+  // The check itself: a planted copy in any case, hyphenated, in brackets, or a second copy of an allowed line, is found.
+  for (const planted of ['Out of Stock', 'OUT OF STOCK', 'out-of-stock', '(out of stock', 'Out of stock', "export const OUT_OF_STOCK_LABEL = 'Out of Stock';"]) {
+    const extra = outOfStockLines({ 'src/Compare.tsx': `const x = '${planted}';` });
+    assert.equal(extra.length, 1, planted);
+    assert.notDeepEqual(outOfStockLines({ ...files, 'src/Compare.tsx': `${files['src/Compare.tsx']}\n${planted}` }), outOfStockLines(files), planted);
+  }
+  // Names in code are not words a reader sees.
+  assert.deepEqual(outOfStockLines({ x: 'isLiveOutOfStock OutOfStockTag OUT_OF_STOCK_LABEL' }), []);
 });
 
 test('a live in-stock price, an Estimate, a List Price or a Factory Part out of stock never says Out of Stock anywhere', () => {
