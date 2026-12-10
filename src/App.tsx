@@ -10,6 +10,7 @@ import type { Part } from './types';
 import { BuilderPage } from './BuilderPage';
 import { CommunityPage, rememberCommunity } from './CommunityPage';
 import { PARTS_COPIED, copyText } from './partsList';
+import { linkSent } from './sendLink';
 import { HomePage } from './HomePage';
 import { focusHeading, plainClick } from './nav';
 import { AlertsPanel, SavedPage } from './SavedPage';
@@ -287,6 +288,7 @@ export default function App() {
   };
   const copyLink = async (pid: string, sel: Selection, communityId?: string) => {
     const url = shareUrl(pid, sel, communityId);
+    if (await linkSent(url)) return;
     try {
       await navigator.clipboard.writeText(url);
       setToast('Link copied. Anyone who opens it sees this exact build.');

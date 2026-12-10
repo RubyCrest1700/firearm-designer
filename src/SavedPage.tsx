@@ -6,6 +6,7 @@ import { totalSeries } from './data/history';
 import { PriceChart } from './PriceChart';
 import { ALERTS_BEHIND, type AlertSignup } from './alerts';
 import { BuildCard, nextFocus, shortDate, titleId, useFocusLater } from './ui';
+import { useLinkLabel } from './sendLink';
 
 /** Email alerts for every saved build in this browser: sign up, waiting to confirm, or on. */
 export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, onStop }: {
@@ -100,6 +101,7 @@ export function SavedPage({ saved, alerts, onOpen, onRename, onDuplicate, onDele
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const linkText = useLinkLabel();
   const focusLater = useFocusLater();
   return (
     <div className="wrap page">
@@ -153,7 +155,7 @@ export function SavedPage({ saved, alerts, onOpen, onRename, onDuplicate, onDele
                 ) : (
                   <>
                     <button className="btn primary" aria-describedby={tid} onClick={() => onOpen(s)}>Open</button>
-                    <button className="btn" aria-describedby={tid} onClick={() => onCopyLink(s)}>Copy Link</button>
+                    <button className="btn" aria-describedby={tid} onClick={() => onCopyLink(s)}>{linkText}</button>
                     <button className="btn ghost" id={renameId(s.id)} aria-describedby={tid} onClick={() => { setRenaming(s.id); setDraft(s.name); }}>Rename</button>
                     <button className="btn ghost" aria-describedby={tid} onClick={() => onCompare(s)}>Compare</button>
                     <button className="btn ghost" aria-describedby={tid} onClick={() => onDuplicate(s)}>Duplicate</button>
