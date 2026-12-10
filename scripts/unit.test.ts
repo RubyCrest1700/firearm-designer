@@ -10132,7 +10132,7 @@ test('every app page starts with a Skip to Main Content link to the main landmar
 test("the app's skip link moves focus to the main landmark without changing the address", () => {
   const calls: string[] = [];
   const asked: string[] = [];
-  const main = { setAttribute: (k: string, v: string) => calls.push(`${k} ${v}`), focus: () => calls.push('focus') };
+  const main = { setAttribute: (k: string, v: string) => calls.push(`${k} ${v}`), focus: () => calls.push('focus'), addEventListener: () => {} };
   const click = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, preventDefault: () => calls.push('prevent') };
   Nav.skipToMain(click, { getElementById: (id: string) => (asked.push(id), main as unknown as HTMLElement) });
   assert.deepEqual(asked, ['main']);
@@ -10242,12 +10242,22 @@ test("the app's main landmark is focusable only once the skip link is used, and 
   assert.doesNotMatch(readFileSync('src/App.tsx', 'utf8'), /<main [^>]*tabIndex/);
   // A plain click: no address change, the landmark made focusable from code, then focused (which scrolls to it).
   const calls: string[] = [];
-  const main = { setAttribute: (k: string, v: string) => calls.push(`${k} ${v}`), focus: (o?: unknown) => calls.push(`focus ${JSON.stringify(o ?? null)}`) };
+  const left: { type: string; run: () => void; once?: boolean }[] = [];
+  const main = {
+    setAttribute: (k: string, v: string) => calls.push(`${k} ${v}`), removeAttribute: (k: string) => calls.push(`remove ${k}`),
+    focus: (o?: unknown) => calls.push(`focus ${JSON.stringify(o ?? null)}`),
+    addEventListener: (type: string, run: () => void, o?: { once?: boolean }) => left.push({ type, run, once: o?.once }),
+  };
   const doc = { getElementById: (id: string) => (id === 'main' ? main as unknown as HTMLElement : null) };
   const click = (keys: Partial<{ button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }>) =>
     ({ button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...keys, preventDefault: () => calls.push('prevent') });
   Nav.skipToMain(click({}), doc);
   assert.deepEqual(calls, ['prevent', 'tabindex -1', 'focus null']);
+  // When focus leaves it, it stops being focusable again (once).
+  assert.deepEqual(left.map((l) => [l.type, l.once]), [['blur', true]]);
+  left[0].run();
+  assert.deepEqual(calls.slice(3), ['remove tabindex']);
+  left.length = 0;
   // Ctrl, Cmd, Shift or Alt held, or another button: nothing is cancelled and focus stays where it is.
   for (const keys of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
     calls.length = 0;

@@ -338,7 +338,7 @@ export default function App() {
         </div>
       </header>
 
-      <main id={MAIN_ID} className="site-main" tabIndex={-1}>
+      <main id={MAIN_ID} className="site-main">
         {route === 'home' && (
           <HomePage
             onPick={(id, part) => { showPlatform(id); setStartPart(part ?? null); go('build'); }}
