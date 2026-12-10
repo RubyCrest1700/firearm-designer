@@ -333,7 +333,7 @@ test('the phone layout is asked for at 599px and below, and the page follows the
 `));
   // The style sheet's phone blocks use the same figure, and nothing else in it is keyed to a nearby width.
   const css = readFileSync('src/styles.css', 'utf8');
-  assert.equal(css.match(/@media \(max-width: 599px\) \{/g)?.length, 2, 'the toolbar block and the parts list block');
+  assert.equal(css.match(/@media \(max-width: 599px\) \{/g)?.length, 3, 'the toolbar block, the parts list block and the toast\'s lift over the bottom bar\'s second row');
   assert.equal(css.match(/@media \(min-width: 600px\)/g)?.length, 2, 'the tablet column widths, and the Next button\'s hide');
   assert.deepEqual([...new Set(css.match(/\b(59\d|60\d)px\)/g))].sort(), ['599px)', '600px)']);
 });
