@@ -2227,9 +2227,19 @@ test('every part of every starter build has a price in src/data or is on the liv
 test('a nightly run that drops every live price of the live-only starter parts fails nothing; a part with no price in src/data off the list does', () => {
   // The price file with every live row of every listed part gone, under each part's main copy's id.
   const keys = new Set(LIVE_ONLY_STARTERS.map((id) => productKey(STARTER_BUILDS.flatMap((b) => b.parts).find((x) => x.id === id)!)));
-  const offers = (PRICES_JSON as unknown as { offers: Record<string, unknown> }).offers;
-  const dropped = { ...PRICES_JSON, offers: Object.fromEntries(Object.entries(offers).filter(([k]) => !keys.has(k))) };
-  assert.ok(Object.keys(dropped.offers).length < Object.keys(offers).length);
+  // Built from a fixture that always holds a live row for each of them (at a store it has a link at, shown and not
+  // links only), on top of tonight's file, so the drop below is real whatever tonight's file holds.
+  const linksOnly = (sources as unknown as { linksOnly: Record<string, unknown> }).linksOnly;
+  const fixture: Record<string, unknown> = { ...(PRICES_JSON as unknown as { offers: Record<string, unknown> }).offers };
+  for (const key of keys) {
+    const store = Object.keys(RAW_LINKS[key] ?? {}).find((r) => knownRetailer(r) && !PAUSED.has(r) && !(r in linksOnly));
+    assert.ok(store, `${key} has a link at a store the price bot reads`);
+    fixture[key] = { [store]: { price: 10, inStock: true, checkedAt: '2026-12-10T00:00:00.000Z' } };
+  }
+  const full = starterPriceProblems(STARTER_BUILDS, { ...CATALOG_PRICES, prices: { ...PRICES_JSON, offers: fixture }, sources });
+  assert.deepEqual(full, { problems: [], liveOnly: [...LIVE_ONLY_STARTERS].sort(), noLiveTonight: [] });
+  const dropped = { ...PRICES_JSON, offers: Object.fromEntries(Object.entries(fixture).filter(([k]) => !keys.has(k))) };
+  assert.equal(Object.keys(dropped.offers).length, Object.keys(fixture).length - keys.size);
   const guard = starterPriceProblems(STARTER_BUILDS, { ...CATALOG_PRICES, prices: dropped, sources });
   assert.deepEqual(guard.problems, []);
   assert.deepEqual(guard.liveOnly, []);
@@ -2325,10 +2335,18 @@ test('the home page counts every part (once) and only retailers that show a real
   try {
     const held = toBuild(ar15, presetSelection(ar15, 'budget'));
     assert.equal(held.handguard?.id, 'ar-hg-mi9');
-    assert.equal(unpricedOf(ar15, held), 1);
+    // The MI handguard is always one of its parts with no price; any other is a live-only starter part with no live
+    // price that night, so the note counts them all, in words spelled out here.
+    const unpriced = Object.values(held).filter((x): x is Part => !!x && !bestOffer(x)).map((x) => x.id);
+    assert.ok(unpriced.includes('ar-hg-mi9'), 'the MI handguard has no price');
+    for (const id of unpriced) if (id !== 'ar-hg-mi9') assert.ok(LIVE_ONLY_STARTERS.includes(id), id);
+    const k = unpricedOf(ar15, held);
+    assert.equal(k, unpriced.length);
+    const note = k === 1 ? '1 part has no price' : `${k} parts have no price`;
+    assert.equal(noPriceNote(k), note);
     const estimates = estimateNote(estimatedOf(ar15, held));
     const tile = `<span class="tile-name">${ar15.name}</span>`;
-    const from = `Starter builds from <b>${money(totalOf(ar15, held))}</b>${estimates ? ` · ${estimates}` : ''} · 1 part has no price</span>`;
+    const from = `Starter builds from <b>${money(totalOf(ar15, held))}</b>${estimates ? ` · ${estimates}` : ''} · ${note}</span>`;
     const home = renderToStaticMarkup(createElement(HomePage, { onPick: () => {}, onStart: () => {}, onBrowse: () => {} })).replace(/<!-- -->/g, '');
     const at = home.indexOf(tile);
     assert.ok(at >= 0, 'AR-15 tile');
