@@ -6719,7 +6719,7 @@ test('Compare says community builds could not load, with Try Again, and not that
   assert.equal(source.split('No community builds to show yet.').length - 1, 1);
   // The Community page already says so when its list can't load: the error comes before "none yet".
   const page = readFileSync('src/CommunityPage.tsx', 'utf8');
-  assert.ok(page.includes('.catch((e: Error) => { if (live) { setBuilds([]); setError(e.message); } });'));
+  assert.ok(page.includes(".catch((e: Error) => { if (live) { listFor.current = ''; setBuilds([]); setError(e.message); } });"));
   assert.ok(page.indexOf('{error ? (') > 0 && page.indexOf('{error ? (') < page.indexOf('No Shared Builds Here Yet'));
 });
 
