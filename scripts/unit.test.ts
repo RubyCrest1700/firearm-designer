@@ -10870,3 +10870,56 @@ test('the app opens the linked part\'s picker with the part first, as a home pag
   assert.ok(picker.includes('open={c.part.id === focusId || c.part.id === selectedId}'));
   assert.ok(picker.includes('useState(!!focusId && !!model?.parts && !model.parts(platform.parts.find((p) => p.id === focusId)!))'));
 });
+
+test('Back from a picker an Open in Builder link opened stays on the builder: the address is cleaned in a layout effect, the drawer\'s entry is made in a passive one', () => {
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  // A layout effect in the browser (it runs before every passive effect, the picker's included); a plain effect when
+  // the home page is drawn ahead of time.
+  assert.ok(app.includes("\nconst useBeforePaint = typeof document === 'undefined' ? useEffect : useLayoutEffect;\n"));
+  assert.equal(app.match(/useLayoutEffect/g)?.length, 2, 'the import and the one definition');
+  assert.equal(app.match(/useBeforePaint/g)?.length, 2, 'the definition and the one use');
+  assert.equal(app.match(/useBeforePaint\(\(\) => \{ if \(shared\) history\.replaceState/g)?.length, 1);
+  // useDrawer gives the drawer its history entry in a passive effect, so App's layout effect has already cleaned the
+  // address by then. A layout effect there would run first (children before parents) and the clean-up would replace it.
+  const ui = readFileSync('src/ui.tsx', 'utf8').replace(/\r\n/g, '\n');
+  const start = ui.indexOf('export function useDrawer(');
+  const body = ui.slice(start, ui.indexOf('\n}\n', start));
+  assert.ok(start > 0);
+  assert.ok(body.includes('\n  // A passive effect on purpose: App cleans an opened link\'s address in a layout effect, which must come before\n  // this drawer\'s history entry (holdDrawer), or Back from a picker the link opened would leave the builder.\n  useEffect(() => {\n'));
+  assert.ok(!/useLayoutEffect|useBeforePaint/.test(body));
+  assert.ok(body.indexOf('holdDrawer(') > body.indexOf('useEffect(() => {'));
+});
+
+test('the Open in Builder links write their & as &amp; in the page', () => {
+  const html = platformPage(PAGE_VIEWS.find((p) => p.pageId === 'ar15')!);
+  const first = ar15.parts[0];
+  assert.ok(html.includes(`href="/?b=ar15~&amp;part=`));
+  assert.ok(!/href="\/\?b=[^"]*&part=/.test(html), 'a bare & in an href');
+  assert.ok(html.includes(`href="/?b=ar15~&amp;part=${first.id}"`), first.id);
+  const guide = guidePage(GUIDES[0]);
+  assert.ok(guide.includes(`~&amp;part=`));
+  assert.ok(!/href="\/\?b=[^"]*&part=/.test(guide));
+});
+
+test('the part is honoured only on the bare builder links the site writes, never on a link that carries a build', () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const at = (search: string) => Object.defineProperty(globalThis, 'location', { value: { search, origin: 'https://example.test', pathname: '/' }, configurable: true });
+  const linkedPart = (Store as Record<string, unknown>).linkedPart as (platform: string) => Part | null;
+  try {
+    const base = baseSelection(ar15);
+    const barrel = ar15.parts.find((p) => p.slot === 'barrel' && p.id !== base.barrel)!;
+    at(`?b=ar15~&part=${barrel.id}`);
+    assert.equal(linkedPart('ar15'), barrel);
+    // A link naming parts (it replaces the build, with Undo): no picker over that toast.
+    for (const b of [`ar15~${base.barrel}`, `ar15~${Object.values(base).join('.')}`, `ar15~${barrel.id}`, 'ar15~made-up-part']) {
+      at(`?b=${encodeURIComponent(b)}&part=${barrel.id}`);
+      assert.equal(linkedPart('ar15'), null, b);
+    }
+    // No builder link at all.
+    at(`?part=${barrel.id}`);
+    assert.equal(linkedPart('ar15'), null);
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'location', had);
+    else delete (globalThis as { location?: unknown }).location;
+  }
+});
