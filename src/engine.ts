@@ -127,6 +127,9 @@ export function priceLabel(o: Offer): string {
 /** How many of these parts have no price (sold only by a paused retailer), which every total leaves out. */
 export const unpricedCount = (parts: (Part | undefined)[]) => parts.filter((p) => p && !bestOffer(p)).length;
 
+/** Owner-approved wording (2026-12-10). */
+export const TOTAL_EXCLUDES = 'Parts only. Shipping, tax and any FFL transfer fee are extra.';
+
 /** The note shown next to a total that leaves out parts with no price, or '' when there are none. Owner-approved wording. */
 export const noPriceNote = (n: number) => (n <= 0 ? '' : n === 1 ? '1 part has no price' : `${n} parts have no price`);
 

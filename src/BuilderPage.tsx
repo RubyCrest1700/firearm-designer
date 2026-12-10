@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { PLATFORMS } from './data';
 import { buyUrl, retailerName, storeLinkText } from './data/retailers';
-import { OUT_OF_STOCK_LABEL, bestOffer, encodeMount, estimateNote, estimatedCount, isEstimate, isLiveOutOfStock, money, noPriceNote, ownedOf, placementOf, presetSelection, baseSelection, priceLabel, singleRetailerCarts, stockedRange, toBuild, totalNotes, unpricedCount, type Owned, type RetailerCart, type Selection } from './engine';
+import { OUT_OF_STOCK_LABEL, TOTAL_EXCLUDES, bestOffer, encodeMount, estimateNote, estimatedCount, isEstimate, isLiveOutOfStock, money, noPriceNote, ownedOf, placementOf, presetSelection, baseSelection, priceLabel, singleRetailerCarts, stockedRange, toBuild, totalNotes, unpricedCount, type Owned, type RetailerCart, type Selection } from './engine';
 import { CONFIRM_PRICE_NOTE, COPY_BY_HAND_LABEL, COPY_PARTS_LABEL, WHERE_TO_BUY_TITLE, buyRows, notListedLine, partsListText } from './partsList';
 import type { Offer } from './types';
 import type { RegionState } from './Blueprint';
@@ -497,6 +497,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
           {estimates && <> · <span className="est-note">{estimates}</span></>}
           {noPrice && <> · <span className="no-price">{noPrice}</span></>}
         </p>
+        <p className="total-sub">{TOTAL_EXCLUDES}</p>
         {ownedCount > 0 && (
           <p className="owned-line">
             You already own {ownedCount} part{ownedCount === 1 ? '' : 's'}{ownedWorth > 0 && <>, about {money(ownedWorth)} at today's prices</>}. {ownedCount === 1 ? "It's" : "They're"} left out of the total but still checked for fit{owned.other.size ? ', except parts that aren\'t in our list' : ''}.

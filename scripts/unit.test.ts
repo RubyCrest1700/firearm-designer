@@ -10274,7 +10274,7 @@ const TOTAL_EXCLUDES_TEXT = 'Parts only. Shipping, tax and any FFL transfer fee 
 
 test('the parts-only note is one owner-approved constant with that exact text', () => {
   assert.equal(Engine.TOTAL_EXCLUDES, TOTAL_EXCLUDES_TEXT);
-  const src = readFileSync('src/engine.ts', 'utf8');
+  const src = readFileSync('src/engine.ts', 'utf8').replace(/\r\n/g, '\n');
   assert.ok(src.includes(`/** Owner-approved wording (2026-12-10). */\nexport const TOTAL_EXCLUDES = '${TOTAL_EXCLUDES_TEXT}';`), 'declared once with its comment');
   // The words are written once in the site's source (the constant) and used only by the builder and the generated pages.
   const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
