@@ -105,6 +105,7 @@ import { nameWithArticle } from '../src/text';
 import { PLATFORM_NAMES as WORKER_PLATFORM_NAMES, nameWithArticle as workerNameWithArticle } from '../worker/src/share.js';
 import { TIER_LABEL } from '../src/store';
 import * as Store from '../src/store';
+import * as Ui from '../src/ui';
 import { ALERTS_BEHIND, ALERTS_UNREACHABLE, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, loadAlertsUnsent, signUpForAlerts, storeAlertsUnsent } from '../src/alerts';
 import { COMMUNITY_LOAD_FAILED, CommunityChoices } from '../src/Compare';
 import * as CommunityView from '../src/CommunityPage';
@@ -10472,7 +10473,7 @@ test("a printed build keeps the app footer's FFL note and leaves the rest of the
   assert.match(rule!.body, /color:\s*#000/);
 });
 
-test("the guide and platform pages print their footer's serialized-parts sentence and nothing else of the footer", () => {
+test("the guide and platform pages print only their footer's third paragraph, the one with the serialized-parts sentence (its price notes print with it)", () => {
   for (const html of [indexPage(), platformPage(PAGE_VIEWS[0]), guidePage(GUIDES[0])]) {
     const css = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).find((c) => c.includes('.site-header{'))!;
     const footer = html.slice(html.indexOf('<footer class="site-footer"><div class="wrap">'), html.indexOf('</footer>'));
@@ -10547,4 +10548,105 @@ test("the copied list's link is the build's share link, the same one Copy Link a
   } finally {
     if (had) Object.defineProperty(globalThis, 'location', had); else delete (globalThis as { location?: unknown }).location;
   }
+});
+
+/** The stylesheet's rules outside its print block (rules inside other media blocks included), as selectors and declarations. */
+function screenRules(css: string): { selectors: string[]; body: string }[] {
+  const text = css.replace(/\r\n/g, '\n');
+  const start = text.search(/@media print\s*\{/);
+  let depth = 0;
+  let end = text.length;
+  for (let i = text.indexOf('{', start); i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}' && --depth === 0) { end = i + 1; break; }
+  }
+  const rest = (text.slice(0, start) + text.slice(end)).replace(/\/\*[\s\S]*?\*\//g, '');
+  return [...rest.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map((m) => ({ selectors: m[1].replace(/^[\s\S]*@media[^{]*$/, '').split(',').map((s) => s.trim()).filter((s) => s && !s.startsWith('@')), body: m[2] }))
+    .filter((r) => r.selectors.length);
+}
+
+/** Screen rules print doesn't need to undo, each with why. */
+const PRINT_SCROLL_EXEMPT: Record<string, string> = {
+  '.pmenu-panel': 'inside the platform menu, which print hides',
+  '.site-nav': 'inside the site header, which print hides',
+  '.parts-text textarea': 'the copy-by-hand box, which print hides',
+  '.drawer': 'inside .drawer-wrap, which print hides',
+  '.cmp-options.scroll': 'the Compare page chooser, not part of a build sheet',
+  '.bp-canvas.zoomed .bp': 'already max-height: none',
+};
+
+test('every scroll box and height cap on a printed build is undone in print, so nothing is cut off', () => {
+  const css = readFileSync('src/styles.css', 'utf8');
+  const print = printRules(css);
+  const capped = screenRules(css).filter((r) => /max-height:\s*(?!none)|overflow(?:-[xy])?:\s*(?:auto|scroll)|position:\s*sticky/.test(r.body));
+  const seen: string[] = [];
+  for (const r of capped) {
+    for (const sel of r.selectors) {
+      if (sel in PRINT_SCROLL_EXEMPT) continue;
+      // Chrome print hides (header, bottom bar, drawers) need nothing more.
+      if (printHidden(css).some((h) => sel === h || sel.startsWith(`${h} `) || sel.startsWith(`${h}.`))) continue;
+      seen.push(sel);
+      const reset = print.filter((p) => p.selectors.includes(sel)).map((p) => p.body).join(';');
+      if (/max-height:\s*(?!none)/.test(r.body)) assert.match(reset, /max-height:\s*none/, `${sel}: max-height`);
+      if (/overflow(?:-[xy])?:\s*(?:auto|scroll)/.test(r.body)) assert.match(reset, /overflow:\s*visible/, `${sel}: overflow`);
+      if (/position:\s*sticky/.test(r.body)) assert.match(reset, /position:\s*static/, `${sel}: position`);
+    }
+  }
+  // The ones that matter most: the parts list and the summary, sticky scroll boxes from 980px and 1240px up.
+  for (const sel of ['.workbench > .parts', '.workbench > .summary', '.bp-canvas.zoomed', '.bp-canvas .bp']) assert.ok(seen.includes(sel), sel);
+  // And the page prints as one column: drawing, then parts, then summary.
+  const wb = print.filter((p) => p.selectors.includes('.workbench')).map((p) => p.body).join(';');
+  assert.match(wb, /grid-template-columns:\s*minmax\(0, 1fr\)\s*!important/);
+  assert.match(wb, /grid-template-areas:\s*'center' 'parts' 'summary'\s*!important/);
+});
+
+test("the drawing's own light colours are all turned dark in print", () => {
+  const css = readFileSync('src/styles.css', 'utf8');
+  const print = printRules(css);
+  const hidden = printHidden(css);
+  // The near-white colours written straight into a rule rather than through the drawing's colour variables.
+  const LIGHT = /rgba\(234,\s*243,\s*255|#ffd27a|#9ff0bf|#eaf3ff/i;
+  const DARK = /^(#000|#999|none|transparent)(\s*!important)?$/;
+  const found: string[] = [];
+  for (const r of screenRules(css)) {
+    for (const decl of r.body.split(';').map((d) => d.trim()).filter((d) => LIGHT.test(d))) {
+      const prop = decl.slice(0, decl.indexOf(':')).trim();
+      const family = prop.split('-')[0];
+      for (const sel of r.selectors) {
+        if (hidden.some((h) => sel === h || sel.startsWith(`${h} `) || sel.startsWith(`${h}.`) || sel.startsWith(`${h}:`))) continue;
+        if (/:hover|:focus/.test(sel)) continue;
+        found.push(`${sel} ${prop}`);
+        // The same selector, or a shorter one it starts with that wins with !important, sets that property dark.
+        const covers = print.filter((p) => p.selectors.some((ps) => ps === sel || (/!important/.test(p.body) && (sel.startsWith(`${ps} `) || sel.startsWith(`${ps}:`)))));
+        const ok = covers.some((p) => p.body.split(';').map((d) => d.trim()).some((d) => {
+          const [k, ...v] = d.split(':');
+          return k?.trim().split('-')[0] === family && DARK.test(v.join(':').trim());
+        }));
+        assert.ok(ok, `${sel} { ${decl} } stays light in print`);
+      }
+    }
+  }
+  for (const want of ['.bp-part.warn path stroke', '.bp-part.empty path stroke', '.bp-callout path stroke', '.bp-center stroke', '.bp-strip border-bottom']) {
+    assert.ok(found.includes(want), want);
+  }
+  // A warned part (the barrel and stock of a build with a Legal notice) still stands out: a heavier line than the rest.
+  const warn = print.filter((p) => p.selectors.includes('.bp-part.warn path')).map((p) => p.body).join(';');
+  assert.match(warn, /stroke-width:\s*2\.2/);
+});
+
+test('in print the guide pages draw their buttons dark, and store links and the one-store toggles drop their screen marks', () => {
+  for (const html of [indexPage(), platformPage(PAGE_VIEWS[0]), guidePage(GUIDES[0])]) {
+    const css = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).find((c) => c.includes('.site-header{'))!;
+    const all = printRules(css).map((r) => r.body).join(';');
+    assert.match(all, /--cta-ink:#000/);
+    assert.match(all, /--cta:#000/);
+    assert.ok(printRules(css).some((r) => r.selectors.includes('.cta') && /border:1px solid #000/.test(r.body)), '.cta keeps an outline');
+  }
+  const hidden = printHidden(readFileSync('src/styles.css', 'utf8'));
+  // The ↗ after a store link's words (a picture for the eye) and the + or − on a store's row in Buy It All from One Store.
+  assert.ok(hidden.includes('a[target="_blank"] > span[aria-hidden="true"]'));
+  assert.ok(hidden.includes('.chev'));
+  const ARROW = renderToStaticMarkup(createElement(Ui.NewTabArrow));
+  assert.equal(ARROW, '<span aria-hidden="true"> ↗</span>');
 });
