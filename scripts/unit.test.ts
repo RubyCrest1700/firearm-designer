@@ -52,6 +52,7 @@ import { GUIDES, type FitChart } from '../src/guides/content';
 import { RETAILERS } from '../src/data/retailers';
 import { buyUrl, knownRetailer, offerUrl, retailerName, tagged } from '../src/data/retailers';
 import * as BuyList from '../src/partsList';
+import * as Engine from '../src/engine';
 import { LegalNotice } from '../src/ui';
 import * as Builder from '../src/BuilderPage';
 import * as Picking from '../src/Picker';
@@ -4202,8 +4203,8 @@ test('Where to Buy lists each part still to buy with its best price and a link t
   assert.equal(src.match(/className="ffl"/g)?.length, 1);
   assert.equal(src.match(/Serialized: ships to an FFL/g)?.length, 1);
   assert.equal(src.match(/<FflTag part=\{part\} \/>/g)?.length, 3);
-  // Each row's link counts the click, like the parts-list rows'.
-  assert.ok(src.includes('{offer ? <><span className="amt">{money(offer.price)}</span> at <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />{label ?'));
+  // Each row's link counts the click, like the parts-list rows'. The whole line, with the Out of Stock tag after the label.
+  assert.ok(src.includes("{offer ? <><span className=\"amt\">{money(offer.price)}</span> at <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />{label ? `\\u00a0· ${label}` : ''}<OutOfStockTag offer={offer} /></> : <span className=\"amt dim\">—</span>}"));
 });
 
 test('each parts-list row links its store name the same way, and an owned or unknown-store row has no link', () => {
@@ -4225,10 +4226,179 @@ test('each parts-list row links its store name the same way, and an owned or unk
   assert.match(src, /<PartsList [^>]*\n?[^>]*\bonBuyClick=\{onBuyClick\}/);
   // The Summary element itself, so the Picker's own onBuyClick further down can't stand in for it.
   assert.ok(builderSummaryTag(src).includes(' onBuyClick={onBuyClick} '), builderSummaryTag(src));
-  assert.ok(src.includes('<span className="src">{part && <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />}{label ?'));
+  assert.ok(src.includes("<span className=\"src\">{part && <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />}{label ? `\\u00a0· ${label}` : ''}<OutOfStockTag offer={offer} /></span>{part && <ChangeChip part={part} />}</> : <span className=\"amt dim\">—</span>}"));
   // The page's own prop reaches four places: the parts list, the summary, the picker, and nothing else.
   assert.equal(src.match(/onBuyClick=\{onBuyClick\}/g)?.length, 3 + 4, 'PartsList, Summary and Picker; the link itself, the row, the card and the cart');
   assert.equal(src.match(/<StoreLink /g)?.length, 3);
+});
+
+/* ------------------------------------------------------------------ out of stock (PR B, 2026-12-10) */
+
+/** The Where to Buy build with its pistol grip priced by this one offer alone. */
+function stockFixture(offer: Offer) {
+  const f = whereToBuyFixture();
+  const gripId = f.at('grip').id;
+  const platform: Platform = { ...f.platform, parts: f.platform.parts.map((x) => (x.id === gripId ? { ...x, offers: [offer] } : x)) };
+  const build = toBuild(platform, f.sel);
+  return { platform, sel: f.sel, build, owned: ownedOf(f.sel), grip: build.grip! };
+}
+/** The four places a part's best price shows outside the picker: its parts-list row, its Where to Buy row, its Compare cell and its platform-page price line. */
+function stockSurfaces(offer: Offer) {
+  const { platform, sel, build, owned, grip } = stockFixture(offer);
+  const { issues, states } = statesFor(platform, build);
+  const list = strip(renderToStaticMarkup(createElement(PartsList, { platform, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned, onToggleOwn: noop, onBuyClick: noop })));
+  const row = list.match(/<li class="part-row[^"]*"[^>]*><span class="part-no">\d+<\/span><button class="part-main"><span class="part-slot">Pistol grip.*?<\/li>/)![0];
+  const card = strip(summaryHtml(platform, sel)).match(/<section class="card where-to-buy">.*?<\/section>/)![0];
+  const buy = [...card.matchAll(/<li>(.*?)<\/li>/g)].map((m) => m[1]).find((li) => li.startsWith('<span class="buy-slot">Pistol grip:</span>'))!;
+  // Compare draws the real catalog, so the real part's offers are swapped for this one while it draws, and put back.
+  const real = part(ar15, grip.id);
+  const kept = real.offers;
+  real.offers = [offer];
+  let cmp: string;
+  try {
+    cmp = strip(renderToStaticMarkup(createElement(ComparePage, {
+      items: [{ kind: 'A', name: 'A', platform: 'ar15', selection: sel }, { kind: 'B', name: 'B', platform: 'ar15', selection: sel }], onSet: noop, saved: [], current: null, lastPlatform: 'ar15', onOpen: noop,
+    })));
+  } finally {
+    real.offers = kept;
+  }
+  const cell = cmp.match(/<span class="cmp-label">Pistol grip<\/span>(<span class="cmp-cell">.*?<\/span><\/span><\/span>)/)![1];
+  return { grip, row, buy, cell, line: priceHtml(grip), text: BuyList.partsListText(platform, build, owned, issues), platform, build, owned };
+}
+
+test('only a live price the store marked out of stock counts as out of stock; the wording is one owner-approved constant', () => {
+  assert.equal(Engine.OUT_OF_STOCK_LABEL, 'Out of Stock');
+  const src = readFileSync('src/engine.ts', 'utf8');
+  assert.ok(src.includes("/** Owner-approved wording (2026-12-10). */\r\nexport const OUT_OF_STOCK_LABEL = 'Out of Stock';") || src.includes("/** Owner-approved wording (2026-12-10). */\nexport const OUT_OF_STOCK_LABEL = 'Out of Stock';"));
+  const out = Engine.isLiveOutOfStock;
+  assert.equal(typeof out, 'function');
+  assert.equal(out({ ...LIVE, inStock: false }), true, 'live, out of stock');
+  assert.equal(out({ ...FROM_LIVE, inStock: false }), true, "a holster's live base price, out of stock");
+  assert.equal(out(LIVE), false, 'live, in stock');
+  assert.equal(out(FROM_LIVE), false, "a holster's live base price, in stock");
+  assert.equal(out({ ...SAMPLE, inStock: false }), false, 'estimate');
+  assert.equal(out({ ...LIST, inStock: false }), false, 'list price');
+  assert.equal(out({ ...FACTORY_DATED, inStock: false }), false, 'dated factory part');
+  assert.equal(out({ ...FACTORY_UNDATED, inStock: false }), false, 'undated factory part');
+  // A List Price or Factory Part never has a read time, but should one ever carry one it still isn't marked.
+  assert.equal(out({ ...LIST, inStock: false, checkedAt: LIVE.checkedAt }), false, 'list price with a read time');
+  assert.equal(out({ ...FACTORY_DATED, inStock: false, checkedAt: LIVE.checkedAt }), false, 'factory part with a read time');
+  // The picker's table keeps its own "Out", in the class the new tag reuses.
+  assert.ok(readFileSync('src/Picker.tsx', 'utf8').includes(`<td>{!o.checkedAt ? 'Check store' : o.inStock ? 'In Stock' : <span className="oos">Out</span>}</td>`));
+});
+
+test('a live out-of-stock best price says Out of Stock in the parts list, Where to Buy, Compare and the platform pages', () => {
+  const o = { ...LIVE, inStock: false };
+  const { grip, row, buy, cell, line } = stockSurfaces(o);
+  assert.equal(bestOffer(grip), o);
+  const href = amp(buyUrl(o, 'Acme Test grip')!);
+  const link = `<a href="${href}" target="_blank" rel="sponsored noopener">Faxon Firearms ↗</a>`;
+  // The words themselves, not a colour alone, so a screen reader reads them; in the picker's red (.oos).
+  assert.ok(row.includes(`<span class="amt">$100.00</span><span class="src">${link} · <span class="oos">Out of Stock</span></span>`), row);
+  assert.equal(buy, `<span class="buy-slot">Pistol grip:</span> <span class="amt">$100.00</span> at ${link} · <span class="oos">Out of Stock</span>`);
+  assert.equal(cell, `<span class="cmp-cell"><span><span class="brand-dim">${part(ar15, grip.id).brand}</span> ${part(ar15, grip.id).name}</span><span class="cmp-price"><span>$100.00 <small class="to-buy oos">Out of Stock</small></span></span></span>`);
+  // The platform pages use their own date format ("Oct 30, 2026"), as the checked date beside it already does.
+  assert.equal(line, `<p class="price"><b>$100.00</b> at <a href="${href}" rel="sponsored nofollow noopener" target="_blank">Faxon Firearms</a> <span class="muted">(out of stock, checked Oct 30, 2026)</span></p>`);
+  // Each surface draws the one constant; the builder's two through one tag.
+  const builder = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.equal(builder.match(/<OutOfStockTag offer=\{offer\} \/>/g)?.length, 2);
+  assert.ok(builder.includes("  return isLiveOutOfStock(offer) ? <>{'\\u00a0· '}<span className=\"oos\">{OUT_OF_STOCK_LABEL}</span></> : null;"));
+  // Compare: the Estimate tag's look (.to-buy, 500 12px) beside it, in the red .oos colour. The whole line.
+  assert.ok(readFileSync('src/Compare.tsx', 'utf8').includes(`        {f.owned.owned.has(slot.id) ? <span className="owned-note">You Own It</span> : best ? <span>{money(best.price)}{isEstimate(best) && <small className="to-buy"> {ESTIMATE_LABEL}</small>}{isLiveOutOfStock(best) && <>{' '}<small className="to-buy oos">{OUT_OF_STOCK_LABEL}</small></>}</span> : '—'}`));
+  assert.ok(readFileSync('src/guides/render.ts', 'utf8').includes("const when = o.checkedAt ? `${isLiveOutOfStock(o) ? `${OUT_OF_STOCK_LABEL.toLowerCase()}, ` : ''}checked ${shortDate(o.checkedAt)}` : o.asOf ? `${label}, checked ${shortDate(o.asOf)}` : o.basis === 'factory' ? 'factory part, estimated' : 'estimate';"));
+  // The tag never breaks inside "Out of Stock" in the narrow phone price cells (.part-price, .src), and Compare's red
+  // beats .to-buy's grey: the combined selector outranks .to-buy wherever it sits.
+  const css = readFileSync('src/styles.css', 'utf8').split(/\r?\n/);
+  assert.equal(css.filter((l) => /\.oos\b/.test(l)).join('\n'), '.oos { color: var(--err); white-space: nowrap; }\n.to-buy.oos { color: var(--err); }');
+});
+
+/**
+ * Every hand-written "out of stock" under src/, in any case, with spaces or hyphens: only these lines may have one.
+ * Anything else shown to a reader uses OUT_OF_STOCK_LABEL. Keyed by file and the whole trimmed line.
+ */
+const OUT_OF_STOCK_ALLOWED: [string, string][] = [
+  // The constant itself.
+  ['src/engine.ts', "export const OUT_OF_STOCK_LABEL = 'Out of Stock';"],
+  // The one-store cart's owner-approved note (2026-10-31).
+  ['src/BuilderPage.tsx', "<p className=\"card-note\">Fewer shipments can beat a lower parts total. Leaves out parts the store doesn't list or that are marked out of stock. Estimates are included and marked.</p>"],
+  // Two catalog comments, never shown.
+  ['src/data/ar15.ts', '// RTB: read from the Right To Bear product page by hand on 2026-10-26 ($194.75, out of stock).'],
+  ['src/data/glock.ts', '/** A Black Rifle Depot estimate, out of stock as last read, for the one model it has a link for. */'],
+];
+/** Each line under these files that says "out of stock" by hand, as [file, trimmed line]. */
+function outOfStockLines(files: Record<string, string>): [string, string][] {
+  const found: [string, string][] = [];
+  for (const [f, text] of Object.entries(files))
+    for (const line of text.split(/\r?\n/))
+      for (let n = line.match(/out[\s-]+of[\s-]+stock/gi)?.length ?? 0; n > 0; n--) found.push([f, line.trim()]);
+  return found;
+}
+const srcFiles = () => {
+  const out: Record<string, string> = {};
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (e.isDirectory()) walk(p);
+      else out[p] = readFileSync(p, 'utf8');
+    }
+  };
+  walk('src');
+  return out;
+};
+
+test('no file under src/ spells out "out of stock" by hand, outside the constant, the approved cart note and two catalog comments', () => {
+  const files = srcFiles();
+  assert.ok(Object.keys(files).length > 40 && 'src/guides/render.ts' in files && 'src/styles.css' in files);
+  // Each allowed line exactly once, and nothing else.
+  assert.deepEqual(outOfStockLines(files), [...OUT_OF_STOCK_ALLOWED].sort((a, b) => Object.keys(files).indexOf(a[0]) - Object.keys(files).indexOf(b[0])));
+  // The check itself: a planted copy in any case, hyphenated, in brackets, or a second copy of an allowed line, is found.
+  for (const planted of ['Out of Stock', 'OUT OF STOCK', 'out-of-stock', '(out of stock', 'Out of stock', "export const OUT_OF_STOCK_LABEL = 'Out of Stock';"]) {
+    const extra = outOfStockLines({ 'src/Compare.tsx': `const x = '${planted}';` });
+    assert.equal(extra.length, 1, planted);
+    assert.notDeepEqual(outOfStockLines({ ...files, 'src/Compare.tsx': `${files['src/Compare.tsx']}\n${planted}` }), outOfStockLines(files), planted);
+  }
+  // Names in code are not words a reader sees.
+  assert.deepEqual(outOfStockLines({ x: 'isLiveOutOfStock OutOfStockTag OUT_OF_STOCK_LABEL' }), []);
+});
+
+test('a live in-stock price, an Estimate, a List Price or a Factory Part out of stock never says Out of Stock anywhere', () => {
+  const cases: [string, Offer][] = [
+    ['live, in stock', LIVE],
+    ['estimate, out of stock', { ...SAMPLE, retailer: 'FAX', price: 100, inStock: false }],
+    ['list price, out of stock', { ...LIST, price: 100, inStock: false }],
+    ['dated factory part, out of stock', { ...FACTORY_DATED, price: 100, inStock: false }],
+    ['undated factory part, out of stock', { ...FACTORY_UNDATED, price: 100, inStock: false }],
+  ];
+  for (const [name, o] of cases) {
+    const { row, buy, cell, line, grip } = stockSurfaces(o);
+    assert.equal(bestOffer(grip), o, name);
+    for (const html of [row, buy, cell, line]) assert.doesNotMatch(html, /out of stock|class="oos"/i, `${name}: ${html}`);
+    // Each still shows its price, and its own label where it has one.
+    assert.ok(row.includes('<span class="amt">$100.00</span>'), name);
+    assert.ok(buy.includes('<span class="amt">$100.00</span>'), name);
+    const label = priceLabel(o);
+    if (label) assert.ok(buy.includes(` · ${label}`), name);
+  }
+  // The live in-stock row exactly as before.
+  const { buy, line } = stockSurfaces(LIVE);
+  assert.equal(buy, `<span class="buy-slot">Pistol grip:</span> <span class="amt">$100.00</span> at <a href="${amp(buyUrl(LIVE, 'Acme Test grip')!)}" target="_blank" rel="sponsored noopener">Faxon Firearms ↗</a>`);
+  assert.ok(line.endsWith(' <span class="muted">(checked Oct 30, 2026)</span></p>'), line);
+});
+
+test('the copied parts list is unchanged for a live out-of-stock part, and the one-store carts leave that part out', () => {
+  const o = { ...LIVE, inStock: false };
+  const { text, platform, build, owned } = stockSurfaces(o);
+  const inStock = stockSurfaces(LIVE).text;
+  // The same lines as for the same price in stock: no tag, no stock words.
+  assert.equal(text, inStock);
+  assert.ok(text.split('\n').includes('Pistol grip: Acme Test grip, $100.00 at Faxon Firearms'), text);
+  assert.doesNotMatch(text, /out of stock/i);
+  // "Leaves out parts ... that are marked out of stock": the grip, now marked, is not in the Faxon cart.
+  const carts = singleRetailerCarts(BuyList.buyRows(platform, build, owned).map((r: { part: Part }) => r.part));
+  const fax = carts.find((c) => c.retailer === 'FAX')!;
+  assert.ok(fax.items.every((i) => i.part.slot !== 'grip'));
+  assert.ok(fax.missing.some((p) => p.slot === 'grip'));
+  assert.ok(!carts.some((c) => c.items.some((i) => i.part.slot === 'grip')));
 });
 
 /** The builder page as first drawn, for a build on the AR-15. */
