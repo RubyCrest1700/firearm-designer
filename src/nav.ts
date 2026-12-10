@@ -27,3 +27,26 @@ export function focusHeading(doc: { querySelector: Document['querySelector']; ac
   h1.setAttribute('tabindex', '-1');
   h1.focus({ preventScroll: true });
 }
+
+/** The id of each page's main landmark, which the skip link goes to. */
+export const MAIN_ID = 'main';
+
+/** Owner-approved wording (2026-12-10). */
+export const SKIP_LINK_TEXT = 'Skip to Main Content';
+
+/**
+ * The app's skip link: moves focus to the main landmark (tabindex -1), which scrolls it into view. The app's pages are
+ * picked by the address's hash, so the link never sets #main: that would open the home page.
+ */
+export function skipToMain(e: { preventDefault(): void }, doc: Pick<Document, 'getElementById'> = document) {
+  e.preventDefault();
+  doc.getElementById(MAIN_ID)?.focus();
+}
+
+/** The media query for a visitor who has asked their system for less motion. */
+export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+/** How a scroll the page makes by itself should move: instant ('auto') for a visitor who asked for less motion, else smooth. */
+export function scrollBehavior(win: { matchMedia?: (query: string) => { matches: boolean } } = globalThis): ScrollBehavior {
+  return win.matchMedia?.(REDUCED_MOTION_QUERY).matches ? 'auto' : 'smooth';
+}

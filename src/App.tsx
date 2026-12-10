@@ -12,7 +12,7 @@ import { CommunityPage, rememberCommunity } from './CommunityPage';
 import { PARTS_COPIED, copyText } from './partsList';
 import { linkSent } from './sendLink';
 import { HomePage } from './HomePage';
-import { focusHeading, plainClick } from './nav';
+import { MAIN_ID, SKIP_LINK_TEXT, focusHeading, plainClick, skipToMain } from './nav';
 import { AlertsPanel, SavedPage } from './SavedPage';
 import { DRAWER_OPEN, ToastView, noteDue, priceStatus, toastAfterChange, toastHideMs, useLinkToastFocus, type Toast } from './ui';
 
@@ -314,6 +314,7 @@ export default function App() {
 
   return (
     <div className="site">
+      <a className="skip-link" href={`#${MAIN_ID}`} onClick={(e) => skipToMain(e)}>{SKIP_LINK_TEXT}</a>
       <header className="site-header">
         <div className="wrap header-row">
           <a className="brand" href="./" onClick={(e) => { if (plainClick(e)) { e.preventDefault(); go('home'); } }}>
@@ -337,7 +338,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="site-main">
+      <main id={MAIN_ID} className="site-main" tabIndex={-1}>
         {route === 'home' && (
           <HomePage
             onPick={(id, part) => { showPlatform(id); setStartPart(part ?? null); go('build'); }}
