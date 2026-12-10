@@ -4269,7 +4269,7 @@ test('a live out-of-stock best price says Out of Stock in the parts list, Where 
   // The words themselves, not a colour alone, so a screen reader reads them; in the picker's red (.oos).
   assert.ok(row.includes(`<span class="amt">$100.00</span><span class="src">${link} · <span class="oos">Out of Stock</span></span>`), row);
   assert.equal(buy, `<span class="buy-slot">Pistol grip:</span> <span class="amt">$100.00</span> at ${link} · <span class="oos">Out of Stock</span>`);
-  assert.equal(cell, `<span class="cmp-cell"><span><span class="brand-dim">${part(ar15, grip.id).brand}</span> ${part(ar15, grip.id).name}</span><span class="cmp-price"><span>$100.00<small class="to-buy oos"> Out of Stock</small></span></span></span>`);
+  assert.equal(cell, `<span class="cmp-cell"><span><span class="brand-dim">${part(ar15, grip.id).brand}</span> ${part(ar15, grip.id).name}</span><span class="cmp-price"><span>$100.00 <small class="to-buy oos">Out of Stock</small></span></span></span>`);
   // The platform pages use their own date format ("Oct 30, 2026"), as the checked date beside it already does.
   assert.equal(line, `<p class="price"><b>$100.00</b> at <a href="${href}" rel="sponsored nofollow noopener" target="_blank">Faxon Firearms</a> <span class="muted">(out of stock, checked Oct 30, 2026)</span></p>`);
   // Each surface draws the one constant; the builder's two through one tag.
@@ -4277,7 +4277,7 @@ test('a live out-of-stock best price says Out of Stock in the parts list, Where 
   assert.equal(builder.match(/<OutOfStockTag offer=\{offer\} \/>/g)?.length, 2);
   assert.ok(builder.includes("  return isLiveOutOfStock(offer) ? <>{'\\u00a0· '}<span className=\"oos\">{OUT_OF_STOCK_LABEL}</span></> : null;"));
   // Compare: the Estimate tag's look (.to-buy, 500 12px) beside it, in the red .oos colour. The whole line.
-  assert.ok(readFileSync('src/Compare.tsx', 'utf8').includes(`        {f.owned.owned.has(slot.id) ? <span className="owned-note">You Own It</span> : best ? <span>{money(best.price)}{isEstimate(best) && <small className="to-buy"> {ESTIMATE_LABEL}</small>}{isLiveOutOfStock(best) && <small className="to-buy oos"> {OUT_OF_STOCK_LABEL}</small>}</span> : '—'}`));
+  assert.ok(readFileSync('src/Compare.tsx', 'utf8').includes(`        {f.owned.owned.has(slot.id) ? <span className="owned-note">You Own It</span> : best ? <span>{money(best.price)}{isEstimate(best) && <small className="to-buy"> {ESTIMATE_LABEL}</small>}{isLiveOutOfStock(best) && <>{' '}<small className="to-buy oos">{OUT_OF_STOCK_LABEL}</small></>}</span> : '—'}`));
   assert.ok(readFileSync('src/guides/render.ts', 'utf8').includes("const when = o.checkedAt ? `${isLiveOutOfStock(o) ? `${OUT_OF_STOCK_LABEL.toLowerCase()}, ` : ''}checked ${shortDate(o.checkedAt)}` : o.asOf ? `${label}, checked ${shortDate(o.asOf)}` : o.basis === 'factory' ? 'factory part, estimated' : 'estimate';"));
   // The tag never breaks inside "Out of Stock" in the narrow phone price cells (.part-price, .src), and Compare's red
   // beats .to-buy's grey: the combined selector outranks .to-buy wherever it sits.
