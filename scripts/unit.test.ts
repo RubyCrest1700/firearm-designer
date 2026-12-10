@@ -6365,9 +6365,9 @@ test("after a page change focus moves to the new page's heading, without scrolli
   // The app does it when the page changes, and not on the first draw. Every page has one heading to land on.
   const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
   assert.ok(app.includes('  const drawnRoute = useRef(route);\n  useEffect(() => { if (drawnRoute.current !== route) { drawnRoute.current = route; focusHeading(); } }, [route]);\n'));
-  assert.ok(app.includes('<main id={MAIN_ID} className="site-main" tabIndex={-1}>'));
+  assert.ok(app.includes('<main id={MAIN_ID} className="site-main">'));
   for (const hash of ['', '#build', '#saved', '#community', '#compare']) {
-    const main = appAt(hash).match(/<main id="main" class="site-main" tabindex="-1">(.*)<\/main>/s)?.[1] ?? '';
+    const main = appAt(hash).match(/<main id="main" class="site-main">(.*)<\/main>/s)?.[1] ?? '';
     assert.equal(main.split('<h1').length, 2, `${hash || 'home'}: one h1`);
   }
   // The tab's title still follows the page.
@@ -10119,26 +10119,27 @@ test('every app page starts with a Skip to Main Content link to the main landmar
     const html = appAt(hash);
     assert.equal(firstTabStop(html), SKIP_LINK_TAG, hash || 'home');
     assert.equal(html.split(SKIP_LINK).length - 1, 1, hash || 'home');
-    // It lands on the one main landmark, which takes focus from code only.
-    assert.deepEqual([...html.matchAll(/<main\b[^>]*>/g)].map((m) => m[0]), ['<main id="main" class="site-main" tabindex="-1">'], hash || 'home');
+    // It lands on the one main landmark, which the link makes focusable from code only when it is used.
+    assert.deepEqual([...html.matchAll(/<main\b[^>]*>/g)].map((m) => m[0]), ['<main id="main" class="site-main">'], hash || 'home');
     assert.equal(html.split('id="main"').length - 1, 1, hash || 'home');
   }
   // The app's pages are picked by the address's hash, so the link moves focus itself rather than setting #main.
   const app = readFileSync('src/App.tsx', 'utf8');
   assert.ok(app.includes('<a className="skip-link" href={`#${MAIN_ID}`} onClick={(e) => skipToMain(e)}>{SKIP_LINK_TEXT}</a>'));
-  assert.ok(app.includes('<main id={MAIN_ID} className="site-main" tabIndex={-1}>'));
+  assert.ok(app.includes('<main id={MAIN_ID} className="site-main">'));
 });
 
 test("the app's skip link moves focus to the main landmark without changing the address", () => {
   const calls: string[] = [];
   const asked: string[] = [];
-  const main = { focus: () => calls.push('focus') };
-  Nav.skipToMain({ preventDefault: () => calls.push('prevent') }, { getElementById: (id: string) => (asked.push(id), main as unknown as HTMLElement) });
+  const main = { setAttribute: (k: string, v: string) => calls.push(`${k} ${v}`), focus: () => calls.push('focus') };
+  const click = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, preventDefault: () => calls.push('prevent') };
+  Nav.skipToMain(click, { getElementById: (id: string) => (asked.push(id), main as unknown as HTMLElement) });
   assert.deepEqual(asked, ['main']);
-  assert.deepEqual(calls, ['prevent', 'focus']);
+  assert.deepEqual(calls, ['prevent', 'tabindex -1', 'focus']);
   // No main on the page: the address still doesn't change (a #main hash would open the home page), and nothing throws.
   calls.length = 0;
-  Nav.skipToMain({ preventDefault: () => calls.push('prevent') }, { getElementById: () => null });
+  Nav.skipToMain(click, { getElementById: () => null });
   assert.deepEqual(calls, ['prevent']);
 });
 
@@ -10227,4 +10228,32 @@ test('smooth scrolls turn instant when the visitor asks for reduced motion', () 
   const files = (readdirSync('src', { recursive: true }) as string[]).filter((f) => /\.(tsx?|css)$/.test(f)).map((f) => `src/${f.replace(/\\/g, '/')}`);
   assert.deepEqual(files.filter((f) => /behavior:\s*'smooth'|scroll-behavior:\s*smooth/.test(readFileSync(f, 'utf8'))), []);
   assert.ok(readFileSync('src/nav.ts', 'utf8').includes("matches ? 'auto' : 'smooth'"));
+});
+
+// Review fix: a main landmark that is always focusable (tabindex -1) takes focus from clicks on its plain areas (and from
+// button clicks in Safari), which broke the focus the Community list and the drawers hand back. The app's main is now
+// made focusable only by the skip link, the way focusHeading does it for a heading; a modified click is left to the browser.
+test("the app's main landmark is focusable only once the skip link is used, and a modified click on the link is the browser's", () => {
+  for (const hash of ['', '#build', '#saved', '#community', '#compare']) {
+    const tags = [...appAt(hash).matchAll(/<main\b[^>]*>/g)].map((m) => m[0]);
+    assert.deepEqual(tags, ['<main id="main" class="site-main">'], hash || 'home');
+    assert.doesNotMatch(tags[0], /tabindex/i, hash || 'home');
+  }
+  assert.doesNotMatch(readFileSync('src/App.tsx', 'utf8'), /<main [^>]*tabIndex/);
+  // A plain click: no address change, the landmark made focusable from code, then focused (which scrolls to it).
+  const calls: string[] = [];
+  const main = { setAttribute: (k: string, v: string) => calls.push(`${k} ${v}`), focus: (o?: unknown) => calls.push(`focus ${JSON.stringify(o ?? null)}`) };
+  const doc = { getElementById: (id: string) => (id === 'main' ? main as unknown as HTMLElement : null) };
+  const click = (keys: Partial<{ button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }>) =>
+    ({ button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...keys, preventDefault: () => calls.push('prevent') });
+  Nav.skipToMain(click({}), doc);
+  assert.deepEqual(calls, ['prevent', 'tabindex -1', 'focus null']);
+  // Ctrl, Cmd, Shift or Alt held, or another button: nothing is cancelled and focus stays where it is.
+  for (const keys of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+    calls.length = 0;
+    Nav.skipToMain(click(keys), doc);
+    assert.deepEqual(calls, [], JSON.stringify(keys));
+  }
+  // The generated pages have no focus code, so their main keeps tabindex -1 (pinned in the generated-pages test above).
+  assert.ok(indexPage().includes('<main id="main" class="wrap" tabindex="-1">'));
 });
