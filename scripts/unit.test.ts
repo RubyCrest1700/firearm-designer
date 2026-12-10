@@ -4611,7 +4611,8 @@ test('the bottom bar keeps its drawn height on the page root while it is up, and
   assert.deepEqual(listeners, []);
   // Without ResizeObserver: the window's resize does the same, and its listener goes on cleanup.
   const fns: Record<string, () => void> = {};
-  const old = { addEventListener: (t: string, f: () => void) => { fns[t] = f; listeners.push('+' + t); }, removeEventListener: (t: string, f: () => void) => { assert.equal(fns[t], f); listeners.push('-' + t); } };
+  const oldListeners: string[] = [];
+  const old = { addEventListener: (t: string, f: () => void) => { fns[t] = f; oldListeners.push('+' + t); }, removeEventListener: (t: string, f: () => void) => { assert.equal(fns[t], f); oldListeners.push('-' + t); } };
   height = 64;
   const stopOld = Builder.trackDockHeight(el, root, old);
   assert.deepEqual(set, { '--dock-h': '64px' });
@@ -4620,7 +4621,7 @@ test('the bottom bar keeps its drawn height on the page root while it is up, and
   assert.deepEqual(set, { '--dock-h': '120px' });
   stopOld();
   assert.deepEqual(set, {});
-  assert.deepEqual(listeners, ['+resize', '-resize']);
+  assert.deepEqual(oldListeners, ['+resize', '-resize']);
   // The bar itself starts it on its own element when it's drawn, and stops it when it goes (effects don't run here).
   const src = readFileSync('src/BuilderPage.tsx', 'utf8');
   assert.ok(src.includes('  useEffect(() => (bar.current ? trackDockHeight(bar.current) : undefined), []);'));
