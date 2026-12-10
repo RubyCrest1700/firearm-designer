@@ -267,8 +267,9 @@ export function StoreLink({ offer, part, onBuyClick, children }: { offer: Offer;
 }
 
 /**
- * "· Out of Stock" after a live price the store marked out of stock, in the picker's red (.oos), the same in the
- * parts list and the Where to Buy card; nothing for any other price. Words, so it isn't shown by colour alone.
+ * "· " and OUT_OF_STOCK_LABEL after a live price the store marked as not in stock (isLiveOutOfStock), in the picker's
+ * red (.oos), the same in the parts list and the Where to Buy card; nothing for any other price. Words, so it isn't
+ * shown by colour alone.
  */
 export function OutOfStockTag({ offer }: { offer: Offer }) {
   return isLiveOutOfStock(offer) ? <>{'\u00a0· '}<span className="oos">{OUT_OF_STOCK_LABEL}</span></> : null;

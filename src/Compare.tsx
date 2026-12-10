@@ -225,7 +225,7 @@ function PartCell({ f, slot }: { f: Facts; slot: Slot }) {
     <span className="cmp-cell">
       <span><span className="brand-dim">{part.brand}</span> {part.name}</span>
       <span className="cmp-price">
-        {f.owned.owned.has(slot.id) ? <span className="owned-note">You Own It</span> : best ? <span>{money(best.price)}{isEstimate(best) && <small className="to-buy"> {ESTIMATE_LABEL}</small>}{isLiveOutOfStock(best) && <small className="oos"> {OUT_OF_STOCK_LABEL}</small>}</span> : '—'}
+        {f.owned.owned.has(slot.id) ? <span className="owned-note">You Own It</span> : best ? <span>{money(best.price)}{isEstimate(best) && <small className="to-buy"> {ESTIMATE_LABEL}</small>}{isLiveOutOfStock(best) && <small className="to-buy oos"> {OUT_OF_STOCK_LABEL}</small>}</span> : '—'}
         {fit && <span className={'fit-tag ' + f.states[slot.id]}>{fit}</span>}
       </span>
     </span>

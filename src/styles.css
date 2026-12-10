@@ -629,7 +629,7 @@ tr:first-child td { border-top: 0; }
 /* Owner-approved wording (2026-10-31). */
 .offers tr.best.est td:first-child::after { content: 'Lowest (estimate)'; white-space: nowrap; }
 .offers a { font-weight: 600; text-decoration: none; white-space: nowrap; }
-.oos { color: var(--err); }
+.oos { color: var(--err); white-space: nowrap; }
 .cand-empty { color: var(--muted); padding: 20px; text-align: center; }
 
 /* ------------------------------------------------------- featured / saved */
@@ -806,6 +806,8 @@ a.link { text-decoration: none; }
 .owned-line { font-size: 13px; color: var(--muted); margin: 8px 0 0; line-height: 1.45; padding: 8px 10px; border-radius: 8px; background: var(--ok-soft); }
 .chip-own { border-color: var(--ok); color: var(--ok); }
 .dock-total small, .to-buy { font: 500 12px var(--f-sans); color: var(--muted); }
+/* Compare's stock tag (OUT_OF_STOCK_LABEL): the Estimate tag's size and weight, in the stock column's red. */
+.to-buy.oos { color: var(--err); }
 .cand-buy .own-btn { margin-top: 2px; }
 .own-other { margin-top: 18px; padding: 14px; border: 1px dashed var(--line-2); border-radius: var(--radius); display: grid; gap: 8px; font-size: 13.5px; }
 .own-other p { margin: 0; }

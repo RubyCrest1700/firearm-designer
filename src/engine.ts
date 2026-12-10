@@ -108,7 +108,7 @@ export const isEstimate = (o: Offer) => !o.checkedAt && !o.asOf;
 export const OUT_OF_STOCK_LABEL = 'Out of Stock';
 
 /**
- * A live price the store marked out of stock: read by the nightly job (checkedAt) and not in stock. Never an
+ * A live price the store marked as not in stock: read by the nightly job (checkedAt) and not in stock. Never an
  * Estimate, a List Price or a Factory Part, whose stock nobody read. Display only.
  */
 export const isLiveOutOfStock = (o: Offer) => !!o.checkedAt && !o.inStock && o.basis !== 'list' && o.basis !== 'factory';
