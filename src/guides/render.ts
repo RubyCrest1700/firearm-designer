@@ -815,7 +815,9 @@ section{margin:0}
 @media (max-width:560px){.feedback-form .cta{justify-self:stretch;text-align:center}}
 @media print{:root{--bg:#fff;--surface:#fff;--surface-2:#fff;--ink:#000;--muted:#000;--line:#999;--blue:#000;--cta:#000;--ok:#000;--warn:#000;--note:#000;--err:#000;--ok-soft:transparent;--warn-soft:transparent;--note-soft:transparent;--err-soft:transparent;--shadow:none;color-scheme:light}
 body{background:#fff;color:#000}
-.skip-link,.site-header,.site-footer,.crumbs{display:none!important}
+.skip-link,.site-header,.crumbs{display:none!important}
+.site-footer .wrap>p:not(:nth-of-type(3)){display:none!important}
+.site-footer{border-top:0;padding:12px 0 0;color:#000}
 .grid-wrap{overflow:visible}
 .fit-row,.card,.starter,.parts tr,.legal-notice,.faq details{break-inside:avoid}}
 `;

@@ -22,7 +22,7 @@ import { useLinkLabel } from './sendLink';
 import { scrollBehavior } from './nav';
 import { ChangeChip, FitTag, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
 
-export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts }: {
+export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts, shareLink }: {
   platformId: string; startPart: Part | null; setPlatformId: (id: string) => void; selection: Selection; setSelection: (s: Selection) => void;
   /**
    * Replaces the whole build, leaving the saved or community build it came from: the next save is a new build.
@@ -34,6 +34,8 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
   onCompare: () => void;
   /** Copies the parts list as text; false when the browser won't, and the summary then shows the text. */
   onCopyParts?: (text: string) => Promise<boolean>;
+  /** The build's share link, the one Copy Link gives; the copied parts list ends with it. */
+  shareLink?: () => string;
 }) {
   const [openSlot, setOpenSlot] = useState<string | null>(startPart?.slot ?? null);
   const [finding, setFinding] = useState(false);
@@ -190,7 +192,7 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
             key={platform.id}
             platform={platform} build={build} issues={issues} aware={awarenessFor(platform, build)} states={states} status={status} total={total}
             owned={owned} openSaved={openSaved} onSave={onSave} onShare={onShare} onCopyLink={onCopyLink} onOpen={setOpenSlot} onCompare={onCompare}
-            onFindOwned={() => setFinding(true)} onBuyClick={onBuyClick} onCopyParts={onCopyParts} next={next}
+            onFindOwned={() => setFinding(true)} onBuyClick={onBuyClick} onCopyParts={onCopyParts} shareLink={shareLink} next={next}
           />
         </div>
       </div>
@@ -436,11 +438,11 @@ function MountControl({ slot, m, onMount }: { slot: Slot; m: Resolved; onMount: 
   );
 }
 
-export function Summary({ platform, build, issues, aware, states, status, total, owned, openSaved, onSave, onShare, onCopyLink, onOpen, onCompare, onFindOwned, onBuyClick, onCopyParts, next }: {
+export function Summary({ platform, build, issues, aware, states, status, total, owned, openSaved, onSave, onShare, onCopyLink, onOpen, onCompare, onFindOwned, onBuyClick, onCopyParts, shareLink, next }: {
   platform: Platform; build: Build; issues: Issue[]; aware: Aware[]; states: Record<string, RegionState>; status: { cls: string; text: string; complete: boolean }; total: number;
   owned: Owned; openSaved: SavedBuild | null; onSave: (name: string, asNew: boolean) => void; onShare: (name: string, note: string) => Promise<void>;
   onCopyLink: () => void; onOpen: (s: string) => void; onCompare: () => void; onFindOwned: () => void;
-  onBuyClick?: () => void; onCopyParts?: (text: string) => Promise<boolean>;
+  onBuyClick?: () => void; onCopyParts?: (text: string) => Promise<boolean>; shareLink?: () => string;
   /** The next required part still missing, if any: a button under the status line opens its picker. */
   next?: Slot | null;
 }) {
@@ -471,7 +473,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
   const [openCart, setOpenCart] = useState<string | null>(null);
   /** Whether the parts list is shown as text for copying by hand. It follows the build while it's up. */
   const [partsShown, setPartsShown] = useState(false);
-  const partsText = () => partsListText(platform, build, owned, issues);
+  const partsText = () => partsListText(platform, build, owned, issues, shareLink?.());
   const copyParts = async () => setPartsShown(!(await onCopyParts?.(partsText())));
   const [dollars, cents] = money(total).split('.');
 

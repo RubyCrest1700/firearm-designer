@@ -15,6 +15,8 @@ export const COPY_PARTS_LABEL = 'Copy Parts List';
 export const PARTS_COPIED = 'Parts list copied';
 /** Owner-approved wording (2026-11-28). The label over the list when the browser won't copy it. */
 export const COPY_BY_HAND_LABEL = 'Copy this list:';
+/** Owner-approved wording (2026-12-10). */
+export const OPEN_BUILD_LABEL = 'Open this build:';
 /** Owner-approved wording (2026-11-27). The copied list's first line: "My AR-15 build: $1,234.56 at the best prices we found". */
 const firstLine = (name: string, total: string) => `My ${name} build: ${total} at the best prices we found`;
 
@@ -44,9 +46,10 @@ export function notListedLine(platform: Platform, missing: Part[]): string {
  * The build as plain text for Copy Parts List: the total as the summary shows it; then, when the build raises a
  * Legal notice, each of its messages whole and unchanged (the owner-approved wording in helpers.ts), one per line in
  * the summary's order, with no label (owner decision 2026-11-28); one line for each part still to buy; the no-price
- * note when it applies; and the line about confirming prices.
+ * note when it applies; the line about confirming prices; and last, given the build's share link (the one Copy Link
+ * gives), "Open this build: <link>". An empty build gets no link line.
  */
-export function partsListText(platform: Platform, build: Build, owned: Owned, issues: Issue[]): string {
+export function partsListText(platform: Platform, build: Build, owned: Owned, issues: Issue[], link?: string): string {
   const rows = buyRows(platform, build, owned);
   const name = platform.modelOf?.(build)?.name ?? platform.name;
   const noPrice = noPriceNote(rows.filter((r) => !r.offer).length);
@@ -59,6 +62,7 @@ export function partsListText(platform: Platform, build: Build, owned: Owned, is
       `${slot.name}: ${part.brand} ${part.name}` + (offer ? `, ${money(offer.price)} at ${retailerName(offer.retailer)}${isEstimate(offer) ? ` (${ESTIMATE_LABEL})` : ''}` : '')),
     ...(noPrice ? [noPrice] : []),
     CONFIRM_PRICE_NOTE,
+    ...(link && platform.slots.some((s) => build[s.id]) ? [`${OPEN_BUILD_LABEL} ${link}`] : []),
   ].join('\n');
 }
 

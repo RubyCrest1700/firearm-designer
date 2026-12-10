@@ -898,8 +898,11 @@ a.link { text-decoration: none; }
   }
   body { background: #fff; color: #000; }
   a { color: #000; }
-  .skip-link, .site-header, .site-footer, .dock, .toast, .drawer-wrap, .scrim, .pmenu, .model-row, .bp-toolbar, .bp-zoom, .bp-legend, .wb-center .hint,
+  .skip-link, .site-header, .dock, .toast, .drawer-wrap, .scrim, .pmenu, .model-row, .bp-toolbar, .bp-zoom, .bp-legend, .wb-center .hint,
   .total-actions, .save-form, .parts-text, .segments, .btn, .own-btn, .part-fit .x, .mount-ctl { display: none !important; }
+  /* Of the footer, only its last line prints: the note that FFL parts ship to a licensed dealer. */
+  .site-footer .footer-row > div:first-child, .site-footer .footer-row > div:last-child > p:not(:last-child) { display: none !important; }
+  .site-footer { background: none; color: #000; padding: 12px 0 0; }
   .site-main { padding-bottom: 0; }
   /* The summary scrolls on its own beside the parts on wide screens; on paper it runs in full. */
   .workbench > .summary { position: static; max-height: none; overflow: visible; }
