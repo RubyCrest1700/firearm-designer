@@ -113,6 +113,7 @@ import { myVotes } from '../src/community';
 import * as Drawing from '../src/Blueprint';
 import * as Drawings from '../src/drawings';
 import { SIG_MODULE_PHOTOS } from '../src/data/sigModulePhotos';
+import * as Nav from '../src/nav';
 
 /** The catalog's offers from stores missing from RETAILERS, as noted while it was built: taken before any test adds its own. */
 const CATALOG_UNKNOWN_AT_LOAD = [...UNKNOWN_RETAILER_OFFERS];
@@ -10082,4 +10083,146 @@ test('each maker in the catalog goes by one brand name', () => {
     assert.ok(!brands.has(alias), `"${alias}" should be "${name}"`);
     assert.ok(brands.has(name), `"${name}" is in the catalog`);
   }
+});
+
+/* ------------------------------------------------------------------ keyboard path: skip link, the store links' arrow, reduced motion */
+
+/** The skip link exactly as every page draws it: first on the page, to the main landmark (id "main"). */
+const SKIP_LINK = '<a class="skip-link" href="#main">Skip to Main Content</a>';
+
+/**
+ * The first start tag the Tab key stops on: a link with an address, a form control or summary that isn't disabled or
+ * hidden, or anything with a tabindex of 0 or more (tabindex -1 takes focus from code only).
+ */
+function firstTabStop(html: string) {
+  for (const m of html.matchAll(/<([a-z][a-z0-9-]*)\b([^>]*)>/g)) {
+    const [tag, name, attrs] = m;
+    const tabindex = attrs.match(/\stabindex="(-?\d+)"/)?.[1];
+    if (tabindex !== undefined) {
+      if (Number(tabindex) >= 0) return tag;
+      continue;
+    }
+    if (name === 'a' && /\shref="/.test(attrs)) return tag;
+    if (['button', 'select', 'textarea', 'summary'].includes(name) && !/\sdisabled\b/.test(attrs)) return tag;
+    if (name === 'input' && !/\stype="hidden"/.test(attrs) && !/\sdisabled\b/.test(attrs)) return tag;
+  }
+  return null;
+}
+
+test('every app page starts with a Skip to Main Content link to the main landmark (owner-approved wording)', () => {
+  assert.equal(Nav.SKIP_LINK_TEXT, 'Skip to Main Content');
+  assert.equal(Nav.MAIN_ID, 'main');
+  assert.match(readFileSync('src/nav.ts', 'utf8'), /\/\*\* Owner-approved wording \(2026-12-10\)\. \*\/\r?\nexport const SKIP_LINK_TEXT = 'Skip to Main Content';/);
+  for (const hash of ['', '#build', '#saved', '#community', '#compare']) {
+    const html = appAt(hash);
+    assert.equal(firstTabStop(html), SKIP_LINK, hash || 'home');
+    assert.equal(html.split(SKIP_LINK).length - 1, 1, hash || 'home');
+    // It lands on the one main landmark, which takes focus from code only.
+    assert.deepEqual([...html.matchAll(/<main\b[^>]*>/g)].map((m) => m[0]), ['<main id="main" class="site-main" tabindex="-1">'], hash || 'home');
+    assert.equal(html.split('id="main"').length - 1, 1, hash || 'home');
+  }
+  // The app's pages are picked by the address's hash, so the link moves focus itself rather than setting #main.
+  const app = readFileSync('src/App.tsx', 'utf8');
+  assert.ok(app.includes('<a className="skip-link" href={`#${MAIN_ID}`} onClick={(e) => skipToMain(e)}>{SKIP_LINK_TEXT}</a>'));
+  assert.ok(app.includes('<main id={MAIN_ID} className="site-main" tabIndex={-1}>'));
+});
+
+test("the app's skip link moves focus to the main landmark without changing the address", () => {
+  const calls: string[] = [];
+  const asked: string[] = [];
+  const main = { focus: () => calls.push('focus') };
+  Nav.skipToMain({ preventDefault: () => calls.push('prevent') }, { getElementById: (id: string) => (asked.push(id), main as unknown as HTMLElement) });
+  assert.deepEqual(asked, ['main']);
+  assert.deepEqual(calls, ['prevent', 'focus']);
+  // No main on the page: the address still doesn't change (a #main hash would open the home page), and nothing throws.
+  calls.length = 0;
+  Nav.skipToMain({ preventDefault: () => calls.push('prevent') }, { getElementById: () => null });
+  assert.deepEqual(calls, ['prevent']);
+});
+
+test('every generated page starts with the same skip link to its main landmark', () => {
+  const pages: [string, string][] = [
+    ['faq', indexPage()], ['platforms', allPlatformsPage()], ['404', notFoundPage()], ['feedback', feedbackPage()], ['privacy', privacyPage()], ['terms', termsPage()],
+    ...GUIDES.map((g): [string, string] => [g.slug, guidePage(g)]),
+    ...PAGE_VIEWS.map((v): [string, string] => [v.pageId, platformPage(v)]),
+  ];
+  for (const [name, html] of pages) {
+    const body = html.slice(html.indexOf('<body>'));
+    assert.equal(firstTabStop(body), SKIP_LINK, name);
+    assert.equal(body.split(SKIP_LINK).length - 1, 1, name);
+    assert.deepEqual([...body.matchAll(/<main\b[^>]*>/g)].map((m) => m[0]), ['<main id="main" class="wrap" tabindex="-1">'], name);
+    assert.equal(html.split('id="main"').length - 1, 1, name);
+  }
+  // Both stylesheets keep it out of sight until it has focus, then show it.
+  const pageCss = indexPage();
+  const appCss = readFileSync('src/styles.css', 'utf8');
+  for (const [name, css] of [['pages', pageCss], ['app', appCss]]) {
+    assert.match(css, /\.skip-link:not\(:focus\)\s*\{[^}]*clip:/, name);
+    assert.match(css, /\.skip-link:focus\s*\{/, name);
+  }
+});
+
+test("the store links' arrow is hidden from screen readers, and the visible text stays the same", () => {
+  const ARROW = '<span aria-hidden="true"> ↗</span>';
+  const bare = (html: string) => html.split(ARROW).join('');
+  const shown = (html: string) => html.replace(/<span class="sr">.*?<\/span>/g, '').replace(/<[^>]+>/g, '');
+  const { platform, sel, at } = whereToBuyFixture();
+  const build = toBuild(platform, sel);
+  const { issues, states } = statesFor(platform, build);
+  const list = strip(renderToStaticMarkup(createElement(PartsList, { platform, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf(sel), onToggleOwn: noop, onBuyClick: noop })));
+  const card = strip(summaryHtml(platform, sel)).match(/<section class="card where-to-buy">.*?<\/section>/)![0];
+  const carts = singleRetailerCarts(BuyList.buyRows(platform, build, ownedOf(sel)).map((r: { part: Part }) => r.part));
+  const cart = carts.map((c) => strip(renderToStaticMarkup(createElement(Builder.CartParts, { platform, cart: c, onBuyClick: noop })))).join('');
+  const real = part(ar15, 'ar-mz-vg6');
+  const two: Part = { ...real, offers: [{ retailer: 'FAX', price: 100, inStock: true, checkedAt: '2026-10-30T08:00:00Z', url: 'https://faxonfirearms.com/p/test-brake' }, { retailer: 'BRN', price: 110, inStock: true }] };
+  const picker = renderToStaticMarkup(createElement(Candidate, { part: two, open: true, issues: [], sev: 'ok', selected: false, owned: false, onChoose: noop, onBuyClick: noop }));
+  for (const [name, html] of [['parts list', list], ['Where to Buy', card], ['carts', cart], ['picker', picker]]) {
+    const links = [...html.matchAll(/<a [^>]*rel="sponsored noopener"[^>]*>(.*?)<\/a>/g)].map((m) => m[1]);
+    assert.ok(links.length > 0, name);
+    // Each store link: its words, the hidden arrow, then the screen-reader words; no other arrow anywhere.
+    for (const l of links) assert.match(l, new RegExp(`^[^<↗]+${ARROW}${NEW_TAB_SR}$`), `${name}: ${l}`);
+    assert.doesNotMatch(bare(html), /↗/, name);
+  }
+  // What a sighted visitor reads is unchanged.
+  assert.ok(shown(list).includes(`${retailerName(bestOffer(at('trigger'))!.retailer)} ↗`), shown(list));
+  assert.ok(shown(list).includes('Search Brownells ↗'), shown(list));
+  assert.ok(shown(card).includes('Search Brownells ↗'), shown(card));
+  assert.ok(shown(picker).includes('View ↗') && shown(picker).includes('Search ↗'), shown(picker));
+  // The generated pages draw no arrow.
+  for (const v of PAGE_VIEWS) assert.doesNotMatch(platformPage(v), /↗/, v.pageId);
+  // Under src/ the arrow is written once, in the one hidden piece every store link uses.
+  const files = (readdirSync('src', { recursive: true }) as string[]).filter((f) => /\.(tsx?|css)$/.test(f)).map((f) => `src/${f.replace(/\\/g, '/')}`);
+  assert.deepEqual(files.filter((f) => readFileSync(f, 'utf8').includes('↗')), ['src/ui.tsx']);
+  const ui = readFileSync('src/ui.tsx', 'utf8');
+  assert.equal(ui.split('↗').length - 1, 1);
+  assert.ok(ui.includes('  return <span aria-hidden="true"> ↗</span>;'));
+});
+
+test('smooth scrolls turn instant when the visitor asks for reduced motion', () => {
+  assert.equal(Nav.REDUCED_MOTION_QUERY, '(prefers-reduced-motion: reduce)');
+  const asked: string[] = [];
+  const win = (reduce: boolean) => ({ matchMedia: (q: string) => (asked.push(q), { matches: reduce && q === Nav.REDUCED_MOTION_QUERY }) });
+  assert.equal(Nav.scrollBehavior(win(true)), 'auto');
+  assert.equal(Nav.scrollBehavior(win(false)), 'smooth');
+  assert.deepEqual(asked, [Nav.REDUCED_MOTION_QUERY, Nav.REDUCED_MOTION_QUERY]);
+  // Nowhere to ask (no matchMedia, as here in node): smooth, as before.
+  assert.equal(Nav.scrollBehavior({}), 'smooth');
+  assert.equal(Nav.scrollBehavior(), 'smooth');
+  // The dock's Legal badge, with the page set to reduce motion: an instant scroll, then focus.
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'matchMedia');
+  Object.defineProperty(globalThis, 'matchMedia', { value: (q: string) => ({ matches: q === Nav.REDUCED_MOTION_QUERY }), configurable: true, writable: true });
+  try {
+    const calls: string[] = [];
+    const el = { scrollIntoView: (o: unknown) => calls.push(`scroll ${JSON.stringify(o)}`), focus: (o: unknown) => calls.push(`focus ${JSON.stringify(o)}`) };
+    toLegalNotice({ getElementById: () => el as unknown as HTMLElement });
+    assert.deepEqual(calls, ['scroll {"behavior":"auto","block":"center"}', 'focus {"preventScroll":true}']);
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'matchMedia', had);
+    else delete (globalThis as { matchMedia?: unknown }).matchMedia;
+  }
+  // The dock's scroll to the summary asks the same helper; no smooth scroll is written anywhere else under src/.
+  assert.ok(readFileSync('src/BuilderPage.tsx', 'utf8').includes("document.getElementById('summary')?.scrollIntoView({ behavior: scrollBehavior() });"));
+  const files = (readdirSync('src', { recursive: true }) as string[]).filter((f) => /\.(tsx?|css)$/.test(f)).map((f) => `src/${f.replace(/\\/g, '/')}`);
+  assert.deepEqual(files.filter((f) => /behavior:\s*'smooth'|scroll-behavior:\s*smooth/.test(readFileSync(f, 'utf8'))), []);
+  assert.ok(readFileSync('src/nav.ts', 'utf8').includes("matches ? 'auto' : 'smooth'"));
 });
