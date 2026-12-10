@@ -104,6 +104,15 @@ export const ESTIMATE_LABEL = 'Estimate';
 /** A rough figure of ours, neither read by the nightly job nor checked by hand: samples and undated Factory Parts. Display only. */
 export const isEstimate = (o: Offer) => !o.checkedAt && !o.asOf;
 
+/** Owner-approved wording (2026-12-10). */
+export const OUT_OF_STOCK_LABEL = 'Out of Stock';
+
+/**
+ * A live price the store marked as not in stock: read by the nightly job (checkedAt) and not in stock. Never an
+ * Estimate, a List Price or a Factory Part, whose stock nobody read. Display only.
+ */
+export const isLiveOutOfStock = (o: Offer) => !!o.checkedAt && !o.inStock && o.basis !== 'list' && o.basis !== 'factory';
+
 /** How many different stores show a real price on at least one of these parts: one the nightly job read or one checked by hand, not an estimate. */
 export const pricedRetailerCount = (parts: Part[]) => new Set(parts.flatMap((p) => p.offers.filter((o) => !isEstimate(o)).map((o) => o.retailer))).size;
 

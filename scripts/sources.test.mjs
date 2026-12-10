@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { robotsGate } from './robots.mjs';
 import { activeSources, fetchableSources, linksOnlyIds, noFetchHosts, pausedHosts, pausedIds, readActiveSources, readFetchableSources, readNoFetchHosts, readPausedHosts, retailersFrom } from './sources.mjs';
@@ -392,8 +392,37 @@ test('both ROMEO5X parts track the one Bud\'s page, and they stay two parts on t
   const entry = list.entries.find((e) => e.ids.includes('ar-opt-romeo5x'));
   assert.deepEqual(entry?.ids, ['ar-opt-romeo5x', 'a9-opt-romeo5x']);
   assert.ok(!/only shared link is at a paused store/.test(entry.reason), entry.reason);
+  assert.equal(entry.reason, "same name and specs; both track one Bud's page (ROMEO5X Gen II, checked 2026-12-09) and one page at a paused store; kept as two parts, not grouped");
   for (const file of ['src/data/ar15.ts', 'src/data/ar9.ts']) {
     const line = read(file).split(/\r?\n/).find((l) => l.includes("id: 'ar-opt-romeo5x'") || l.includes("id: 'a9-opt-romeo5x'"));
     assert.ok(line && !line.includes('sameAs'), file);
+  }
+  // The whole entry, not just its first line: neither part is a copy of the other, wherever sameAs is written.
+  for (const [file, id] of [['src/data/ar15.ts', 'ar-opt-romeo5x'], ['src/data/ar9.ts', 'a9-opt-romeo5x']]) {
+    const text = partEntry(file, id);
+    assert.ok(text.includes('offers: ['), `${id}: the whole entry`);
+    assert.ok(!text.includes('sameAs'), id);
+  }
+});
+
+/**
+ * A part's whole entry in a src/data file, as written: from its `{ id: '...'` line up to the next part's, or to the
+ * end of the list. One part's entry can run over several lines.
+ */
+function partEntry(file, id) {
+  const lines = read(file).split(/\r?\n/);
+  const start = lines.findIndex((l) => l.includes(`{ id: '${id}'`));
+  assert.ok(start >= 0, `${id} in ${file}`);
+  const end = lines.findIndex((l, i) => i > start && /^\s*(\{ id: '|\])/.test(l));
+  assert.ok(end > start, `${id}: end of entry`);
+  return lines.slice(start, end).join('\n');
+}
+
+test('a part whose store link was dropped on 2026-12-09 keeps no estimate at that store', () => {
+  const files = readdirSync(new URL('../src/data/', import.meta.url)).filter((f) => f.endsWith('.ts')).map((f) => `src/data/${f}`);
+  for (const [id, store] of DROPPED_DEC_9) {
+    const file = files.find((f) => read(f).includes(`{ id: '${id}'`));
+    assert.ok(file, id);
+    assert.ok(!partEntry(file, id).includes(`['${store}', `), `${id} ${store}`);
   }
 });

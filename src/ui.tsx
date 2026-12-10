@@ -6,6 +6,7 @@ import { Blueprint } from './drawings';
 import { buildStatus, statesFor } from './status';
 import { buildOf, estimatedOf, totalOf, unpricedOf } from './store';
 import { recentChange } from './data/history';
+import { NEW_TAB_NOTE } from './data/retailers';
 import { createDrawerHistory } from './drawerHistory';
 import { clearTabBuilds } from './draft';
 import type { Issue, Part, Platform, Severity } from './types';
@@ -19,6 +20,11 @@ export const issueLabel = (i: Issue) => (i.legal ? 'Legal' : SEV_LABEL[i.severit
 export const issueClass = (base: string, i: Issue) => `${base} ${i.severity}${i.legal ? ' legal' : ''}`;
 /** Whether a part's issues are legal points only (notes aside), so its fit tag reads Legal rather than Check. */
 export const legalOnly = (issues: Issue[]) => issues.some((i) => i.legal) && issues.every((i) => i.legal || i.severity === 'info');
+
+/** The screen-reader-only words at the end of every store link, which opens in a new tab: NEW_TAB_NOTE, hidden by .sr. */
+export function NewTabNote() {
+  return <span className="sr">{` ${NEW_TAB_NOTE}`}</span>;
+}
 
 /** The id of the builder summary's Legal notice, which the phone dock's Legal badge scrolls to and focuses. */
 export const SUMMARY_LEGAL_ID = 'summary-legal';

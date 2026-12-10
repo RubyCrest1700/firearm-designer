@@ -64,7 +64,7 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
   const [error, setError] = useState<string | null>(null);
   /** Bumped by Try Again to load the list again. */
   const [attempt, setAttempt] = useState(0);
-  /** The filter and sort the list on the page was loaded for. While another choice's list is on its way, the list shown isn't that choice's. */
+  /** The filter and sort the list on the page was loaded for. While another choice's list is on its way, the list shown isn't that choice's. Empty after a failed load: the empty list left then is no choice's. */
   const listFor = useRef(`${filter} ${sort}`);
   const [votes, setVotes] = useState(myVotes);
   const [confirmReport, setConfirmReport] = useState<string | null>(null);
@@ -80,7 +80,7 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
     const family = PLATFORMS.filter((p) => p.family === filter).map((p) => p.id).join(',');
     listBuilds(isPlatform ? filter : family || null, sort)
       .then((list) => { if (live) { listFor.current = `${filter} ${sort}`; setBuilds(list.filter((b) => matches(b.platform))); } })
-      .catch((e: Error) => { if (live) { setBuilds([]); setError(e.message); } });
+      .catch((e: Error) => { if (live) { listFor.current = ''; setBuilds([]); setError(e.message); } });
     return () => { live = false; };
   }, [filter, sort, attempt]);
   useEffect(() => { featuredBuilds().then(setFeatured).catch(() => setFeatured([])); }, []);

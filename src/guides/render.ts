@@ -4,8 +4,8 @@
  * so a guide never says something the builder disagrees with.
  */
 import { PLATFORMS, PRICES_READ_AT } from '../data';
-import { buyUrl, retailerName } from '../data/retailers';
-import { bestOffer, estimateNote, estimatedCount, isEstimate, money, noPriceNote, partsLabel, presetSelection, priceLabel, priceText, unpricedCount, worst } from '../engine';
+import { NEW_TAB_NOTE, buyUrl, retailerName, storeLinkText } from '../data/retailers';
+import { OUT_OF_STOCK_LABEL, bestOffer, estimateNote, estimatedCount, isEstimate, isLiveOutOfStock, money, noPriceNote, partsLabel, presetSelection, priceLabel, priceText, unpricedCount, worst } from '../engine';
 import type { Part, Platform, Severity, Tier } from '../types';
 import { GUIDES, type AcrossChart, type FitChart, type Guide, type PairChart } from './content';
 import { nameWithArticle, titleCase } from '../text';
@@ -182,9 +182,10 @@ export function priceHtml(part: Part) {
   const store = retailerName(o.retailer);
   const href = buyUrl(o, `${part.brand} ${part.name}`);
   const label = priceLabel(o).toLowerCase();
-  const when = o.checkedAt ? `checked ${shortDate(o.checkedAt)}` : o.asOf ? `${label}, checked ${shortDate(o.asOf)}` : o.basis === 'factory' ? 'factory part, estimated' : 'estimate';
-  // A store that isn't in RETAILERS gets no link (buyUrl gives nothing for it).
-  const at = href ? `<a href="${esc(href)}" rel="sponsored nofollow noopener" target="_blank">${esc(store)}</a>` : esc(store);
+  const when = o.checkedAt ? `${isLiveOutOfStock(o) ? `${OUT_OF_STOCK_LABEL.toLowerCase()}, ` : ''}checked ${shortDate(o.checkedAt)}` : o.asOf ? `${label}, checked ${shortDate(o.asOf)}` : o.basis === 'factory' ? 'factory part, estimated' : 'estimate';
+  // A store that isn't in RETAILERS gets no link (buyUrl gives nothing for it). A link to the store's search reads
+  // "Search <store>" (storeLinkText), and every link ends with the screen-reader-only new-tab words.
+  const at = href ? `<a href="${esc(href)}" rel="sponsored nofollow noopener" target="_blank">${esc(storeLinkText(o, store))}<span class="sr"> ${NEW_TAB_NOTE}</span></a>` : esc(store);
   return `<p class="price"><b>${priceText(o)}</b> at ${at} <span class="muted">(${when})</span></p>`;
 }
 
@@ -717,6 +718,7 @@ h3{font:700 19px/1.2 var(--f-head);margin:20px 0 8px}
 .lede{font-size:18px;color:var(--muted);margin:0 0 16px}
 .includes{font-weight:700;color:var(--blue);margin:-6px 0 16px}
 .muted{color:var(--muted);font-size:15px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 section{margin:0}
 .legal-notice{margin:0 0 16px;background:var(--warn-soft);color:var(--ink);border:1px solid var(--warn);border-left-width:4px;border-radius:8px;padding:10px 12px;font-size:15px;line-height:1.45}
 .legal-notice p{margin:0;overflow-wrap:anywhere}

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { PLATFORMS } from './data';
-import { buyUrl, retailerName } from './data/retailers';
-import { bestOffer, encodeMount, estimateNote, estimatedCount, isEstimate, money, noPriceNote, ownedOf, placementOf, presetSelection, baseSelection, priceLabel, singleRetailerCarts, stockedRange, toBuild, totalNotes, unpricedCount, type Owned, type RetailerCart, type Selection } from './engine';
+import { buyUrl, retailerName, storeLinkText } from './data/retailers';
+import { OUT_OF_STOCK_LABEL, bestOffer, encodeMount, estimateNote, estimatedCount, isEstimate, isLiveOutOfStock, money, noPriceNote, ownedOf, placementOf, presetSelection, baseSelection, priceLabel, singleRetailerCarts, stockedRange, toBuild, totalNotes, unpricedCount, type Owned, type RetailerCart, type Selection } from './engine';
 import { CONFIRM_PRICE_NOTE, COPY_BY_HAND_LABEL, COPY_PARTS_LABEL, WHERE_TO_BUY_TITLE, buyRows, notListedLine, partsListText } from './partsList';
 import type { Offer } from './types';
 import type { RegionState } from './Blueprint';
@@ -18,7 +18,7 @@ import type { Build, Issue, Part, Platform, Side, Slot, Tier } from './types';
 import { GuideLinks } from './GuideLinks';
 import { OwnedFinder } from './OwnedFinder';
 import { Picker } from './Picker';
-import { ChangeChip, FitTag, LegalNotice, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, issueClass, issueLabel, legalOnly, useMedia } from './ui';
+import { ChangeChip, FitTag, LegalNotice, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, issueClass, issueLabel, legalOnly, useMedia } from './ui';
 
 export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts }: {
   platformId: string; startPart: Part | null; setPlatformId: (id: string) => void; selection: Selection; setSelection: (s: Selection) => void;
@@ -257,13 +257,23 @@ function opticTag(optic?: Part) {
 
 /**
  * A store's name as a link to the part there: its product page when we have one, else the store's search for the
- * part (buyUrl), marked and counted like the picker's retailer links. A store we can't link shows as plain text.
- * These are plain links to the store, not affiliate links.
+ * part (buyUrl), read "Search <store>" then (storeLinkText), marked and counted like the picker's retailer links, and
+ * ending with the screen-reader-only new-tab words. A store we can't link shows as plain text. A cart passes the
+ * part's name as children, which shows instead. These are plain links to the store, not affiliate links.
  */
 export function StoreLink({ offer, part, onBuyClick, children }: { offer: Offer; part: Part; onBuyClick?: () => void; children?: ReactNode }) {
   const href = buyUrl(offer, `${part.brand} ${part.name}`);
-  const text = children ?? retailerName(offer.retailer);
-  return href ? <a href={href} target="_blank" rel="sponsored noopener" onClick={onBuyClick}>{text} ↗</a> : <>{text}</>;
+  const text = children ?? storeLinkText(offer, retailerName(offer.retailer));
+  return href ? <a href={href} target="_blank" rel="sponsored noopener" onClick={onBuyClick}>{text} ↗<NewTabNote /></a> : <>{text}</>;
+}
+
+/**
+ * "· " and OUT_OF_STOCK_LABEL after a live price the store marked as not in stock (isLiveOutOfStock), in the picker's
+ * red (.oos), the same in the parts list and the Where to Buy card; nothing for any other price. Words, so it isn't
+ * shown by colour alone.
+ */
+export function OutOfStockTag({ offer }: { offer: Offer }) {
+  return isLiveOutOfStock(offer) ? <>{'\u00a0· '}<span className="oos">{OUT_OF_STOCK_LABEL}</span></> : null;
 }
 
 /** The FFL tag on a serialized part, the same in the parts list, the Where to Buy card and an opened one-store cart. */
@@ -354,7 +364,7 @@ export function PartsList({ platform, build, issues, states, hover, onHover, onO
                   <span className="part-price">
                     {other ? <span className="src owned-note">You Own It</span>
                       : own && offer ? <><s className="amt dim">{money(offer.price)}</s><span className="src owned-note">You Own It</span></>
-                      : offer ? <><span className="amt">{money(offer.price)}</span><span className="src">{part && <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />}{label ? `\u00a0· ${label}` : ''}</span>{part && <ChangeChip part={part} />}</> : <span className="amt dim">—</span>}
+                      : offer ? <><span className="amt">{money(offer.price)}</span><span className="src">{part && <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />}{label ? `\u00a0· ${label}` : ''}<OutOfStockTag offer={offer} /></span>{part && <ChangeChip part={part} />}</> : <span className="amt dim">—</span>}
                     {part && (
                       <button className={'own-btn' + (own ? ' on' : '')} aria-pressed={own} onClick={() => onToggleOwn(slot.id)}
                         title={own ? "Count this part's price in the total again" : 'Already have this part? It stays in the fit checks but leaves the total.'}>
@@ -576,7 +586,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
             return (
               <li key={slot.id}>
                 <span className="buy-slot">{slot.name}:</span><FflTag part={part} />{' '}
-                {offer ? <><span className="amt">{money(offer.price)}</span> at <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />{label ? `\u00a0· ${label}` : ''}</> : <span className="amt dim">—</span>}
+                {offer ? <><span className="amt">{money(offer.price)}</span> at <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />{label ? `\u00a0· ${label}` : ''}<OutOfStockTag offer={offer} /></> : <span className="amt dim">—</span>}
               </li>
             );
           })}
