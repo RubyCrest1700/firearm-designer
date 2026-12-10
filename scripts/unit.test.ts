@@ -116,6 +116,7 @@ import * as Drawing from '../src/Blueprint';
 import * as Drawings from '../src/drawings';
 import { SIG_MODULE_PHOTOS } from '../src/data/sigModulePhotos';
 import * as Nav from '../src/nav';
+import * as Render from '../src/guides/render';
 
 /** The catalog's offers from stores missing from RETAILERS, as noted while it was built: taken before any test adds its own. */
 const CATALOG_UNKNOWN_AT_LOAD = [...UNKNOWN_RETAILER_OFFERS];
@@ -10654,4 +10655,217 @@ test('in print the guide pages draw their buttons dark, and store links and the 
   assert.ok(hidden.includes('.chev'));
   const ARROW = renderToStaticMarkup(createElement(Ui.NewTabArrow));
   assert.equal(ARROW, '<span aria-hidden="true"> ↗</span>');
+});
+
+/* ---------------------------------------------------------------- Open in Builder on the guide and platform pages */
+
+/** Every Open in Builder link on a guide or platform page: its attributes (with &amp; read back as &) and its words. */
+const toBuilderLinks = (html: string) => [...html.matchAll(/<a ([^>]*\bclass="to-builder"[^>]*)>([^<]*)<\/a>/g)].map((m) => {
+  const attr = (n: string) => m[1].match(new RegExp(`(?:^|\\s)${n}="([^"]*)"`))?.[1]?.replace(/&amp;/g, '&');
+  const href = attr('href') ?? '';
+  const url = new URL(href, 'https://example.test');
+  return { tag: m[0], id: attr('id'), href, rel: attr('rel'), labelledby: attr('aria-labelledby'), text: m[2], b: url.searchParams.get('b'), part: url.searchParams.get('part'), path: url.pathname, keys: [...url.searchParams.keys()] };
+});
+/** The text of the element with this id, tags taken out and entities read back. */
+const textOfId = (html: string, id: string) => {
+  const m = html.match(new RegExp(`<(\\w+)\\b[^>]*\\sid="${id}"[^>]*>([\\s\\S]*?)</\\1>`));
+  return m?.[2].replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+};
+/** A link's accessible name: the text of what aria-labelledby names, in order, or its own words. */
+const accessibleName = (html: string, l: ReturnType<typeof toBuilderLinks>[number]) =>
+  l.labelledby ? l.labelledby.split(/\s+/).map((id) => textOfId(html, id) ?? `<missing ${id}>`).join(' ') : l.text;
+const builderParts = (pageId: string) => PLATFORMS.find((p) => p.id === builderIdOf(pageId))!.parts;
+const shownName = (p: Part) => (p.name.startsWith(p.brand) ? p.name : `${p.brand} ${p.name}`);
+
+test('Open in Builder is one shared constant: the Community cards, Compare and the guide and platform pages all use it', () => {
+  assert.equal((Nav as Record<string, unknown>).OPEN_IN_BUILDER, 'Open in Builder');
+  assert.equal((Nav as Record<string, unknown>).PART_PARAM, 'part');
+  for (const file of ['src/CommunityPage.tsx', 'src/Compare.tsx']) {
+    const src = readFileSync(file, 'utf8');
+    assert.ok(!src.includes('>Open in Builder<'), `${file} writes the words out`);
+    assert.ok(src.includes('{OPEN_IN_BUILDER}</button>'), `${file} uses the constant`);
+  }
+  assert.ok(readFileSync('src/guides/render.ts', 'utf8').includes('${OPEN_IN_BUILDER}</a>'));
+});
+
+test('every part row on every platform page links to the builder once, for that part, on that page\'s own builder', () => {
+  let total = 0;
+  for (const page of PAGE_VIEWS) {
+    const html = platformPage(page);
+    const tables = html.match(/<table class="parts">[\s\S]*?<\/table>/g) ?? [];
+    const rows = tables.flatMap((t) => t.match(/<tr>[\s\S]*?<\/tr>/g) ?? []);
+    assert.equal(rows.length, page.parts.length, `${page.pageId}: one row per part`);
+    const seen: string[] = [];
+    for (const row of rows) {
+      const links = toBuilderLinks(row);
+      assert.equal(links.length, 1, `${page.pageId}: one link in ${row.slice(0, 160)}`);
+      const [l] = links;
+      const named = row.match(/\sid="pn-([^"]+)"/)?.[1];
+      assert.ok(named, `${page.pageId}: the row's part name carries an id`);
+      assert.equal(l.part, named, `${page.pageId}: the link names the row's own part`);
+      assert.ok(builderParts(page.pageId).some((p) => p.id === l.part), `${page.pageId}: ${l.part} is in the builder's catalog`);
+      // The page's own builder link (a model's page names its model), plus the part: nothing else.
+      assert.equal(l.path, '/');
+      assert.equal(l.b, `${page.pageId}~`);
+      assert.deepEqual(l.keys, ['b', 'part']);
+      assert.equal(l.text, 'Open in Builder');
+      assert.equal(l.rel, 'nofollow');
+      seen.push(l.part!);
+    }
+    assert.deepEqual([...seen].sort(), page.parts.map((p) => p.id).sort(), `${page.pageId}: every part, once`);
+    // The canonical address stays the page's own.
+    assert.ok(html.includes(`<link rel="canonical" href="${Render.SITE}/build/${platformSlug(page)}/" />`), `${page.pageId}: canonical`);
+    total += rows.length;
+  }
+  assert.ok(total > 400, `${total} part rows`);
+});
+
+test('every guide pick card links to the builder once, for that card\'s part, on the guide\'s own builder', () => {
+  let cards = 0;
+  for (const g of GUIDES) {
+    const html = guidePage(g);
+    const picks = html.match(/<h2>Parts Worth a Look<\/h2>[\s\S]*?<\/section>/)?.[0] ?? '';
+    const list = picks.split('<div class="card">').slice(1);
+    assert.ok(list.length > 0, `${g.slug}: pick cards`);
+    for (const card of list) {
+      const links = toBuilderLinks(card);
+      assert.equal(links.length, 1, `${g.slug}: one link in ${card.slice(0, 160)}`);
+      const [l] = links;
+      const named = card.match(/<p class="pname" id="pn-([^"]+)">/)?.[1];
+      assert.ok(named, `${g.slug}: the card's part name carries an id`);
+      assert.equal(l.part, named, `${g.slug}: the link names the card's own part`);
+      assert.ok(builderParts(g.platform).some((p) => p.id === l.part), `${g.slug}: ${l.part} is in the builder's catalog`);
+      assert.equal(l.path, '/');
+      assert.equal(l.b, `${g.platform}~`);
+      assert.deepEqual(l.keys, ['b', 'part']);
+      assert.equal(l.text, 'Open in Builder');
+      assert.equal(l.rel, 'nofollow');
+      cards++;
+    }
+    // Nowhere else on a guide: the charts, starters and related links stay as they were.
+    assert.equal(toBuilderLinks(html).length, list.length, `${g.slug}: links only on the pick cards`);
+  }
+  assert.ok(cards > 50, `${cards} pick cards`);
+});
+
+test('a part its builder doesn\'t list gets no Open in Builder link', () => {
+  const openPartHtml = (Render as Record<string, unknown>).openPartHtml as (page: (typeof PAGE_VIEWS)[number], p: Part) => string;
+  assert.equal(typeof openPartHtml, 'function');
+  const page = PAGE_VIEWS.find((p) => p.pageId === 'ar15')!;
+  const real = page.parts[0];
+  assert.ok(openPartHtml(page, real).includes('class="to-builder"'));
+  // A made-up part, and a real part from another builder.
+  assert.equal(openPartHtml(page, { ...real, id: 'made-up-part' }), '');
+  assert.equal(openPartHtml(page, glock.parts[0]), '');
+});
+
+test('the Open in Builder links on a page have different accessible names: the words, then the part\'s own name', () => {
+  const pages = [...PAGE_VIEWS.map((p) => [p.pageId, platformPage(p), p.pageId]), ...GUIDES.map((g) => [g.slug, guidePage(g), g.platform])];
+  for (const [name, html, pageId] of pages) {
+    const links = toBuilderLinks(html);
+    assert.ok(links.length > 0, name);
+    const names = links.map((l) => accessibleName(html, l));
+    for (const [i, l] of links.entries()) {
+      // Labelled by its own words and the part's name, so a screen reader's list of links tells them apart.
+      assert.equal(l.labelledby, `${l.id} pn-${l.part}`, `${name}: ${l.tag}`);
+      const p = builderParts(pageId).find((x) => x.id === l.part)!;
+      assert.equal(names[i], `Open in Builder ${shownName(p)}`, `${name}: ${l.tag}`);
+    }
+    assert.equal(new Set(names).size, names.length, `${name}: ${names.filter((n, i) => names.indexOf(n) !== i).join(' | ')}`);
+    // And every id on the page is used once.
+    const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(new Set(ids).size, ids.length, `${name}: ${ids.filter((x, i) => ids.indexOf(x) !== i).join(', ')}`);
+  }
+});
+
+test('in print the guide and platform pages leave the Open in Builder links off', () => {
+  for (const html of [platformPage(PAGE_VIEWS[0]), guidePage(GUIDES[0])]) {
+    const css = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).find((c) => c.includes('.site-header{'))!;
+    const print = css.slice(css.indexOf('@media print{'));
+    assert.match(print, /(^|[{}])[^{}]*\.to-builder[^{}]*\{display:none!important\}/);
+  }
+});
+
+test('the builder reads the part an Open in Builder link names, only from that builder\'s catalog, and ignores anything else', () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const at = (search: string) => Object.defineProperty(globalThis, 'location', { value: { search, origin: 'https://example.test', pathname: '/' }, configurable: true });
+  const linkedPart = (Store as Record<string, unknown>).linkedPart as (platform: string) => Part | null;
+  assert.equal(typeof linkedPart, 'function');
+  try {
+    const barrel = ar15.parts.find((p) => p.slot === 'barrel')!;
+    at(`?b=ar15~&part=${barrel.id}`);
+    assert.equal(linkedPart('ar15'), barrel);
+    // A model's page names its model; the part is looked up in the whole builder.
+    const g26 = PAGE_VIEWS.find((p) => p.pageId === 'glock26')!;
+    const g26Part = g26.parts.find((p) => p.slot === 'barrel')!;
+    at(`?b=glock26~&part=${g26Part.id}`);
+    assert.equal(readSharedLink()?.platform, 'glock9');
+    assert.equal(linkedPart('glock9'), g26Part);
+    // Unknown, junk, empty, missing, a mark, or another builder's part: nothing.
+    for (const search of ['?b=ar15~&part=made-up-part', '?b=ar15~&part=', '?b=ar15~', '?b=ar15~&part=%3Cscript%3E', `?b=ar15~&part=${glock.parts[0].id}`, '?b=ar15~&part=own-barrel', `?b=ar15~&part=${barrel.id}.${barrel.id}`, '']) {
+      at(search);
+      assert.equal(linkedPart('ar15'), null, search);
+    }
+    at(`?b=ar15~&part=${barrel.id}`);
+    assert.equal(linkedPart('unicorn'), null);
+    // A location that can't be read is nothing too.
+    Object.defineProperty(globalThis, 'location', { get() { throw new Error('no location'); }, configurable: true });
+    assert.equal(linkedPart('ar15'), null);
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'location', had);
+    else delete (globalThis as { location?: unknown }).location;
+  }
+});
+
+test('an Open in Builder link keeps the visitor\'s own build: it opens it, or the factory build when there is none, and changes nothing', () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const at = (search: string) => Object.defineProperty(globalThis, 'location', { value: { search, origin: 'https://example.test', pathname: '/' }, configurable: true });
+  try {
+    const base = baseSelection(ar15);
+    const barrel = ar15.parts.find((p) => p.slot === 'barrel' && p.id !== base.barrel)!;
+    const mine = { ...base, barrel: ar15.parts.find((p) => p.slot === 'barrel' && p.id !== base.barrel && p.id !== barrel.id)!.id };
+    const theirGlock = baseSelection(glock);
+    // The part named doesn't go into the build: the link reads exactly as the plain builder link.
+    at('?b=ar15~');
+    const plain = readSharedLink();
+    at(`?b=ar15~&part=${barrel.id}`);
+    const shared = readSharedLink();
+    assert.deepEqual(shared, plain);
+    assert.equal(linkNamesNoParts(), true);
+    // A build in progress on that builder stays exactly as it is, with no Undo toast; so do builds on other builders.
+    const kept = { platform: 'glock9', selections: { ar15: mine, glock9: theirGlock } };
+    const opened = openDraft(kept, keptOpen(null), shared, linkNamesNoParts(), []);
+    assert.equal(opened.draft.platform, 'ar15');
+    assert.deepEqual(opened.draft.selections, { ar15: mine, glock9: theirGlock });
+    assert.equal(opened.undo, null);
+    assert.equal(opened.said, '');
+    // No build there yet: the factory build, still with nothing replaced and no toast.
+    const fresh = openDraft({ platform: 'glock9', selections: { glock9: theirGlock } }, keptOpen(null), shared, linkNamesNoParts(), []);
+    assert.deepEqual(fresh.draft.selections, { glock9: theirGlock, ar15: base });
+    assert.equal(fresh.undo, null);
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'location', had);
+    else delete (globalThis as { location?: unknown }).location;
+  }
+});
+
+test('the app opens the linked part\'s picker with the part first, as a home page price drop does, and never puts it in the build', () => {
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  // The part starts as the price drop's does: the builder opens on its slot's picker, which lists it first.
+  assert.ok(app.includes('  const [startPart, setStartPart] = useState<Part | null>(() => (shared ? linkedPart(shared.platform) : null));'));
+  assert.ok(app.includes("  useEffect(() => { if (route === 'build') setStartPart(null); }, [route]);"));
+  assert.equal(app.match(/linkedPart\(/g)?.length, 1, 'read once, only for the opening state');
+  // The link's address is cleaned before the picker's own Back entry is made (the picker's effect runs before the
+  // app's own effects), so Back from that picker stays on the builder.
+  assert.ok(app.includes("  useBeforePaint(() => { if (shared) history.replaceState(null, '', location.pathname + (location.hash || '#build')); }, [shared]);"));
+  assert.equal(app.match(/history\.replaceState\(null, '', location\.pathname/g)?.length, 1);
+  const builder = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.ok(builder.includes('const [openSlot, setOpenSlot] = useState<string | null>(startPart?.slot ?? null);'));
+  assert.ok(builder.includes('focusId={startPart?.slot === openSlotObj.id ? startPart.id : undefined}'));
+  // The picker lists it first, with its prices open, even for another model, and Hide Conflicts never hides it.
+  const picker = readFileSync('src/Picker.tsx', 'utf8');
+  assert.ok(picker.includes('sortCandidates(all.filter((c) => !hideConflicts || c.sev !== \'error\' || c.part.id === selectedId || c.part.id === focusId), sort, focusId, selectedId)'));
+  assert.ok(picker.includes('  const conflicts = all.filter((c) => c.sev === \'error\' && c.part.id !== selectedId && c.part.id !== focusId).length;'));
+  assert.ok(picker.includes('open={c.part.id === focusId || c.part.id === selectedId}'));
+  assert.ok(picker.includes('useState(!!focusId && !!model?.parts && !model.parts(platform.parts.find((p) => p.id === focusId)!))'));
 });
