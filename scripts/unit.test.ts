@@ -2098,15 +2098,31 @@ test("the copied parts list carries the build's own Legal notice messages, whole
 });
 
 test('starter build cards and the platform page note parts with no price; totals are unchanged', () => {
-  const real = PAGE_VIEWS.find((v) => v.pageId === 'ar15')!;
+  // The MI handguard is tracked and priced at Primary Arms alone, a paused store, so no night gives it a price. These
+  // are facts about the real catalog, spelled out here rather than taken from the code that builds it.
+  const page = PAGE_VIEWS.find((v) => v.pageId === 'ar15')!;
+  const realMi = page.parts.find((x) => x.id === 'ar-hg-mi9')!;
+  assert.deepEqual(Object.keys(RAW_LINKS['ar-hg-mi9']), ['PA'], 'the MI handguard is tracked at Primary Arms only');
+  assert.deepEqual(INLINE_OFFERS['ar-hg-mi9'].map(([retailer]) => retailer), ['PA'], 'and priced there only');
+  assert.ok(PAUSED.has('PA'), 'Primary Arms is paused');
+  assert.equal(bestOffer(realMi), undefined, 'the real MI handguard has no price');
+  assert.deepEqual(realMi.offers, []);
+  // The real starter builds needn't hold it (check-data wants every starter part priced), so this test puts it in the
+  // budget build itself: the real AR-15 page, its real parts at tonight's prices, with the budget build's handguard
+  // swapped for the real MI handguard and nothing else changed.
+  const pageHandguard = page.presets.budget.filter((id) => part(ar15, id).slot === 'handguard');
+  assert.equal(pageHandguard.length, 1, 'the budget build has one handguard');
+  const real = { ...page, presets: { ...page.presets, budget: page.presets.budget.map((id) => (id === pageHandguard[0] ? 'ar-hg-mi9' : id)) } };
+  assert.deepEqual(real.parts, page.parts);
   const budget = Object.values(presetSelection(real, 'budget'));
   // The AR-15 page with this test's own prices on the budget build, so the count below doesn't depend on tonight's:
   // the MI handguard with no price, as it has been since the pause, and every other part at one made-up estimate.
   const view = { ...real, parts: real.parts.map((x) => (!budget.includes(x.id) ? x : { ...x, offers: x.id === 'ar-hg-mi9' ? [] : [{ retailer: 'BRN', price: 50, inStock: true }] })) };
   const totalOfBudget = (v: typeof view) => budget.reduce((sum, id) => sum + (bestOffer(v.parts.find((x) => x.id === id)!)?.price ?? 0), 0);
   const usd = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-  // Today the AR-15 budget build has the MI handguard, which only Primary Arms priced.
+  // The budget build here has the MI handguard, which only Primary Arms priced.
   assert.ok(budget.includes('ar-hg-mi9'));
+  assert.equal(budget.length, page.presets.budget.length);
   const card = (v: typeof view, note: string) => `${budget.length} parts, ${usd(totalOfBudget(v))} at the lowest prices we list${note ? ` · ${note}` : ''}</span>`;
   const lede = (v: typeof view, note: string) => `every part already fits, from ${usd(totalOfBudget(v))}${note ? ` (${note})` : ''}.`;
   assert.ok(platformPage(view).includes(card(view, '1 part has no price')), 'starter card');
@@ -2121,27 +2137,21 @@ test('starter build cards and the platform page note parts with no price; totals
   // The total itself still adds up only the priced parts.
   assert.equal(Math.round(totalOfBudget(view) * 100), Math.round((totalOfBudget(withMi) - 200) * 100));
   assert.equal(totalOfBudget(view), (budget.length - 1) * 50);
-  // The real AR-15 page, as priced tonight: the same card and lede, with the note for however many of its budget
-  // build's parts have no price tonight (one, the MI handguard, on a night when the stores answered).
+  // The AR-15 page with the MI handguard in its budget build, as priced tonight: the same card and lede, with the note
+  // for however many of that build's parts have no price tonight (one, the MI handguard, on a night when the stores
+  // answered).
   const tonight = noPriceNote(unpricedCount(budget.map((id) => real.parts.find((x) => x.id === id))));
   assert.ok(platformPage(real).includes(card(real, tonight)), 'starter card, tonight');
   assert.ok(platformPage(real).includes(lede(real, tonight)), 'page lede, tonight');
-  // And the real page against words spelled out here, not taken from the code that writes them. The MI handguard is
-  // tracked and priced at Primary Arms alone, a paused store, so no night gives it a price: the real budget build
-  // always has a part with no price, and the real page has to say so.
-  const realMi = real.parts.find((x) => x.id === 'ar-hg-mi9')!;
-  assert.deepEqual(Object.keys(RAW_LINKS['ar-hg-mi9']), ['PA'], 'the MI handguard is tracked at Primary Arms only');
-  assert.deepEqual(INLINE_OFFERS['ar-hg-mi9'].map(([retailer]) => retailer), ['PA'], 'and priced there only');
-  assert.ok(PAUSED.has('PA'), 'Primary Arms is paused');
-  assert.equal(bestOffer(realMi), undefined, 'the real MI handguard has no price');
-  assert.deepEqual(realMi.offers, []);
+  // And that page against words spelled out here, not taken from the code that writes them. No night gives the MI
+  // handguard a price, so this budget build always has a part with no price, and the page has to say so.
   const realNoPrice = budget.filter((id) => bestOffer(real.parts.find((x) => x.id === id)!) === undefined);
-  assert.ok(realNoPrice.includes('ar-hg-mi9'), 'the real budget build holds it');
+  assert.ok(realNoPrice.includes('ar-hg-mi9'), 'the budget build holds it');
   assert.ok(realNoPrice.length >= 1);
-  // One on a night when the stores answered, which is the check this test has always made on the real page.
+  // One on a night when the stores answered, which is the check this test has always made on this page.
   const realNote = realNoPrice.length === 1 ? '1 part has no price' : `${realNoPrice.length} parts have no price`;
-  assert.ok(platformPage(real).includes(card(real, realNote)), `starter card, the real page: ${realNote}`);
-  assert.ok(platformPage(real).includes(lede(real, realNote)), `page lede, the real page: ${realNote}`);
+  assert.ok(platformPage(real).includes(card(real, realNote)), `starter card, the page: ${realNote}`);
+  assert.ok(platformPage(real).includes(lede(real, realNote)), `page lede, the page: ${realNote}`);
   // Every real page shows the note exactly when a starter build has a part with no price.
   for (const v of PAGE_VIEWS)
     for (const tier of ['budget', 'value', 'premium'] as const) {
@@ -2188,6 +2198,27 @@ test('the home page counts every part (once) and only retailers that show a real
   for (const p of PLATFORMS) {
     const k = unpricedOf(p, toBuild(p, presetSelection(p, 'budget')));
     if (k) assert.ok(html.includes(noPriceNote(k)), p.id);
+  }
+  // And on a budget build that holds a part with no price, whatever the real starters hold: the real MI handguard,
+  // priced at a paused store only, in place of the AR-15 budget build's handguard, and nothing else changed.
+  assert.equal(bestOffer(part(ar15, 'ar-hg-mi9')), undefined);
+  const presets = ar15.presets;
+  const handguard = presets.budget.filter((id) => part(ar15, id).slot === 'handguard');
+  assert.equal(handguard.length, 1);
+  ar15.presets = { ...presets, budget: presets.budget.map((id) => (id === handguard[0] ? 'ar-hg-mi9' : id)) };
+  try {
+    const held = toBuild(ar15, presetSelection(ar15, 'budget'));
+    assert.equal(held.handguard?.id, 'ar-hg-mi9');
+    assert.equal(unpricedOf(ar15, held), 1);
+    const estimates = estimateNote(estimatedOf(ar15, held));
+    const tile = `<span class="tile-name">${ar15.name}</span>`;
+    const from = `Starter builds from <b>${money(totalOf(ar15, held))}</b>${estimates ? ` · ${estimates}` : ''} · 1 part has no price</span>`;
+    const home = renderToStaticMarkup(createElement(HomePage, { onPick: () => {}, onStart: () => {}, onBrowse: () => {} })).replace(/<!-- -->/g, '');
+    const at = home.indexOf(tile);
+    assert.ok(at >= 0, 'AR-15 tile');
+    assert.equal(home.indexOf('<span class="tile-from">', at), home.indexOf(from, at) - '<span class="tile-from">'.length, 'the AR-15 tile notes the part with no price');
+  } finally {
+    ar15.presets = presets;
   }
 });
 
