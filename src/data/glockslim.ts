@@ -33,7 +33,7 @@ const allParts = [
   ...parts('fcg', [
     { id: 'gs-fcg-oem', brand: 'Glock', name: 'OEM Slimline Lower Parts Kit', specs: ['G43X/G48', 'Stock trigger'], attrs: {},
       offers: [['GS', 89.99], ['BRN', 94.99]], pick: pick('budget', 'Factory parts, factory reliability.') },
-    { id: 'gs-fcg-apex', brand: 'Apex', name: 'Action Enhancement Trigger + LPK, G43X/G48', specs: ['G43X/G48', 'Flat face', 'Lighter pull'], attrs: {},
+    { id: 'gs-fcg-apex', brand: 'Apex Tactical', name: 'Action Enhancement Trigger + LPK, G43X/G48', specs: ['G43X/G48', 'Flat face', 'Lighter pull'], attrs: {},
       offers: [['BRN', 199.99], ['OP', 204.99]], pick: pick('value', 'Cleaner break and shorter reset on a small gun.') },
   ]),
   ...parts('slide', [
