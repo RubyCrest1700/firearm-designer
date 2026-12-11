@@ -5,7 +5,8 @@ import type { Part, Platform } from './types';
 /**
  * Finding a part the builder already owns. They can type what's on the box (brand, model, a part number or a
  * spec like "RMR cut"), or paste the product link from any store we track, which finds the exact part. Typed words
- * are matched as typed first; plurals, a few short names and the platform's own name widen the search after that.
+ * are matched as typed first; plurals, a few short names and the platform's own name widen the search after that. Only
+ * when none of that finds anything, a word with one wrong letter is read as the word it is one letter off (see misspelt).
  */
 
 export interface Found { part: Part; platform: Platform; byLink: boolean }
@@ -219,6 +220,66 @@ const neverWider = (w: string) => {
   return bare.startsWith('brac') || bare.includes('brace');
 };
 
+/** A typed word the misspelt read may take as one letter off: five letters or more and nothing else, so never a number, length or part number. */
+const misspellable = (w: string) => /^[a-z]{5,}$/.test(w);
+
+/** True when a and b differ by one letter left out, added or changed, or by two neighbouring letters swapped. */
+function oneOff(a: string, b: string): boolean {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+  const [long, short] = a.length > b.length ? [a, b] : [b, a];
+  return long.slice(i + 1) === short.slice(i);
+}
+
+/**
+ * True when the word, or a word one letter off it (brase, breace, braec, and also bravo and brake), is one neverWider
+ * covers. Such a word is only ever read as typed, so a mistyped brace can't find anything the typed one doesn't (owner's
+ * decision); the other words beside it may still be misspelt ("bravo compny", "muzle brake").
+ */
+function nearNeverWider(w: string): boolean {
+  const bare = w.replace(/[^a-z0-9]/g, '');
+  if (neverWider(bare)) return true;
+  const at = (i: number, put: string, skip: number) => neverWider(bare.slice(0, i) + put + bare.slice(i + skip));
+  for (let i = 0; i <= bare.length; i += 1) {
+    if (i < bare.length && at(i, '', 1)) return true;
+    if (i + 1 < bare.length && at(i, bare[i + 1] + bare[i], 2)) return true;
+    for (const c of 'abcdefghijklmnopqrstuvwxyz') if (at(i, c, 0) || (i < bare.length && at(i, c, 1))) return true;
+  }
+  return false;
+}
+
+/**
+ * The whole words of a name a misspelt word may stand for: five letters or more like the typed word (so "glass" is not
+ * read as a part's "Glas"), letters only, and never one with "brac" in it (brace).
+ */
+const misspeltTargets = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => misspellable(w) && !w.includes('brac'));
+
+/**
+ * The misspelt read of one part: every word carries as typed, or is one of the `loose` words (see misspelt) one letter
+ * off a whole word of the part's brand, name (counting double, as typed hits do) or slot name. Specs and part numbers
+ * are never read so. A part marked as a brace, or whose text says brace anywhere (the AR-9 "Stock or brace" slot
+ * included), is never found this way.
+ */
+function misspeltScore(platform: Platform, part: Part, t: Text, q: string[], loose: Set<string>): number {
+  if (part.attrs.brace || t.hay.includes('brac')) return 0;
+  let named: string[] | undefined;
+  let slot: string[] | undefined;
+  let total = 0;
+  for (const w of q) {
+    const typed = wordFit(t, w);
+    if (typed) { total += typed; continue; }
+    if (!loose.has(w)) return 0;
+    named ??= misspeltTargets(t.named);
+    slot ??= misspeltTargets(platform.slots.find((s) => s.id === part.slot)?.name ?? '');
+    if (named.some((o) => oneOff(w, o))) total += 2;
+    else if (slot.some((o) => oneOff(w, o))) total += 1;
+    else return 0;
+  }
+  return total;
+}
+
 /**
  * The wider read, for a part that does not carry every word as typed. A word it lacks may be a short name (red dot,
  * bcm), a plural of a whole word in its text (triggers for "Trigger group"; never "len" for "length"), or a whole word
@@ -263,15 +324,46 @@ export function findParts(query: string, platform: Platform): { here: Found[]; e
   const typed = text.slice(0, QUERY_MAX);
   const asTyped = search(typed, platform);
   const inner = unquoted(typed);
-  if (inner === null || !asTyped.wider) return asTyped.found;
-  // A fully quoted query ("glock 19") is also read without its quotes, so its closing quote need not be an inch mark.
-  // What the query finds as typed stays first, as it always was; what the unquoted read adds comes after it.
-  const bare = search(inner, platform).found;
-  const lists = asTyped.typed ? [asTyped.found, bare] : [bare, asTyped.found];
-  const here = [...new Map(lists.flatMap((l) => l.here).map((f) => [f.part.id, f])).values()];
-  const shown = new Set(here.map((h) => `${h.part.brand} ${h.part.name}`));
-  const elsewhere = [...new Map(lists.flatMap((l) => l.elsewhere).map((f) => [`${f.platform.id} ${f.part.id}`, f])).values()].filter((h) => !shown.has(`${h.part.brand} ${h.part.name}`));
-  return { here, elsewhere };
+  let found = asTyped.found;
+  if (inner !== null && asTyped.wider) {
+    // A fully quoted query ("glock 19") is also read without its quotes, so its closing quote need not be an inch mark.
+    // What the query finds as typed stays first, as it always was; what the unquoted read adds comes after it.
+    const bare = search(inner, platform).found;
+    const lists = asTyped.typed ? [asTyped.found, bare] : [bare, asTyped.found];
+    const here = [...new Map(lists.flatMap((l) => l.here).map((f) => [f.part.id, f])).values()];
+    const shown = new Set(here.map((h) => `${h.part.brand} ${h.part.name}`));
+    const elsewhere = [...new Map(lists.flatMap((l) => l.elsewhere).map((f) => [`${f.platform.id} ${f.part.id}`, f])).values()].filter((h) => !shown.has(`${h.part.brand} ${h.part.name}`));
+    found = { here, elsewhere };
+  }
+  return found.here.length || found.elsewhere.length ? found : misspelt(inner ?? typed, platform);
+}
+
+/**
+ * The last read, only for a query nothing else finds anywhere, so no search that finds something changes. Every word
+ * must still match: as typed, or for a loose word (five letters or more, letters only, not one letter off a brace word:
+ * see nearNeverWider), one letter off a whole word of a part's brand, name or slot name (glcok slide, holosn 507,
+ * trjicon rmr). Nothing at all for a query with a brace word in it (see neverWider).
+ */
+function misspelt(s: string, platform: Platform): { here: Found[]; elsewhere: Found[] } {
+  const reads = readsOf(s);
+  if (!reads.some((q) => q.some(neverWider)))
+    for (const q of reads) {
+      const loose = new Set(q.filter((w) => misspellable(w) && !nearNeverWider(w)));
+      if (!loose.size) continue;
+      const found = byWords(q, platform, 'misspelt', loose);
+      if (found.here.length || found.elsewhere.length) return found;
+    }
+  return { here: [], elsewhere: [] };
+}
+
+/** The ways typed text is read, one list of words each, without repeats: see search. */
+function readsOf(s: string): string[][] {
+  const reads: string[][] = [];
+  for (const form of [SPACED, ATTACHED, MARK]) {
+    const q = words(inches(s, form));
+    if (!reads.some((r) => r.join(' ') === q.join(' '))) reads.push(q);
+  }
+  return reads;
 }
 
 /**
@@ -281,33 +373,33 @@ export function findParts(query: string, platform: Platform): { here: Found[]; e
 function search(s: string, platform: Platform): { found: { here: Found[]; elsewhere: Found[] }; typed: boolean; wider: boolean } {
   // "19 in black" reads as a 19" length first. When nothing has that length, "in" is taken as the plain word it may be,
   // and last the text is read as typed, for a part whose own name or number says "16 inch" or "16IN".
-  const reads: string[][] = [];
-  for (const form of [SPACED, ATTACHED, MARK]) {
-    const q = words(inches(s, form));
-    if (!reads.some((r) => r.join(' ') === q.join(' '))) reads.push(q);
-  }
+  const reads = readsOf(s);
   const wider = !reads.some((q) => q.some(neverWider));
   // Every read is tried with the words as typed before any is tried with the wider read (plurals, short names, platform
   // names). A read that finds parts as typed lists them first, as it always has, and the wider read's parts after them.
   for (const q of reads) {
-    const found = byWords(q, platform, false);
-    if (found.here.length || found.elsewhere.length) return { found: wider ? byWords(q, platform, true) : found, typed: true, wider };
+    const found = byWords(q, platform, 'typed');
+    if (found.here.length || found.elsewhere.length) return { found: wider ? byWords(q, platform, 'wide') : found, typed: true, wider };
   }
   if (wider)
     for (const q of reads) {
-      const found = byWords(q, platform, true);
+      const found = byWords(q, platform, 'wide');
       if (found.here.length || found.elsewhere.length) return { found, typed: false, wider };
     }
   return { found: { here: [], elsewhere: [] }, typed: false, wider };
 }
 
-function byWords(q: string[], platform: Platform, wide: boolean): { here: Found[]; elsewhere: Found[] } {
+/**
+ * Parts carrying the words: as typed; as typed, then the wider read after them; or by the misspelt read alone, where
+ * only the `loose` words may be one letter off.
+ */
+function byWords(q: string[], platform: Platform, how: 'typed' | 'wide' | 'misspelt', loose = new Set<string>()): { here: Found[]; elsewhere: Found[] } {
   if (!q.length) return { here: [], elsewhere: [] };
   const rank = (p: Platform) => {
-    const read = p.parts.map((part) => { const t = textOf(p, part); return { part, platform: p, byLink: false, t, s: score(t, q) }; });
+    const read = p.parts.map((part) => { const t = textOf(p, part); return { part, platform: p, byLink: false, t, s: how === 'misspelt' ? misspeltScore(p, part, t, q, loose) : score(t, q) }; });
     const best = (list: typeof read) => list.filter((x) => x.s > 0).sort((a, b) => b.s - a.s).map(({ t: _, ...found }) => found);
     const typed = best(read);
-    return wide ? [...typed, ...best(read.filter((x) => x.s === 0).map((x) => ({ ...x, s: wideScore(p, x.part, x.t, q) })))] : typed;
+    return how === 'wide' ? [...typed, ...best(read.filter((x) => x.s === 0).map((x) => ({ ...x, s: wideScore(p, x.part, x.t, q) })))] : typed;
   };
   const here = rank(platform);
   // Glock frames, slides and many accessories are listed under each model, so only count other platforms' parts we don't already show.
