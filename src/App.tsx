@@ -361,6 +361,7 @@ export default function App() {
             onCopyLink={() => copyLink(platformId, selOf(platformId), communityOpen?.platform === platformId ? communityOpen.id : undefined)}
             onBuyClick={() => { if (communityOpen) void recordBuyClick(communityOpen.id); }}
             onCopyParts={async (text) => { const ok = await copyText(text); if (ok) setToast(PARTS_COPIED); return ok; }}
+            shareLink={() => shareUrl(platformId, selOf(platformId), communityOpen?.platform === platformId ? communityOpen.id : undefined)}
             onBrowseFeatured={() => go('community')}
             onCompare={() => addToCompare({ kind: 'Current Build', name: openSaved?.name ?? communityOpen?.name ?? `Your ${PLATFORMS.find((p) => p.id === platformId)?.name} build`, platform: platformId, selection: { ...selOf(platformId) } })}
           />
