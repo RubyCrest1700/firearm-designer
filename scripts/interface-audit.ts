@@ -33,7 +33,7 @@ const P320_LEN: Record<string, number> = { subcompact: 1, compact: 2, full: 3 };
 const P320_CALIBERS = ['9mm', '.45 ACP'];
 // AR-9 lowers' last-round hold-open designs (the bolts list which they work with).
 const AR9_LRBHO = ['psa', 'aero', 'nfa', 'fm', 'jp'];
-const AR_GAS =['pistol', 'carbine', 'midlength', 'rifle'];
+const AR_GAS = ['pistol', 'carbine', 'midlength', 'rifle'];
 const AR_TUBES = ['carbine', 'a5', 'rifle'];
 
 export const IFACES: Iface[] = [
