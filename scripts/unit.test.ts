@@ -60,6 +60,7 @@ import * as Builder from '../src/BuilderPage';
 import * as Picking from '../src/Picker';
 import { PHONE_QUERY, useMedia } from '../src/ui';
 import { UNKNOWN_RETAILER_OFFERS } from '../src/data/helpers';
+import * as Chart from '../src/PriceChart';
 import { priceHtml } from '../src/guides/render';
 import { ERROR_MESSAGE, ErrorBoundary } from '../src/ui';
 import { COPY_LINK_LEAD, DRAWER_OPEN, TOAST_CLOSE, TOAST_LINK_ID, TOAST_MS, ToastView, toastAfterChange, toastHideMs } from '../src/ui';
@@ -11564,4 +11565,78 @@ test('the dock shows a Fix badge only with a conflict, and it jumps to the Compa
     if (had) Object.defineProperty(globalThis, 'matchMedia', had);
     else delete (globalThis as { matchMedia?: unknown }).matchMedia;
   }
+});
+
+/* ------------------------------------------------------------------ the low point on the picker's price chart */
+
+/** Fixed points, so nothing here reads tonight's prices: the low ($250) is drawn twice, on Oct 20 and Nov 15. */
+const LOW_POINTS: [string, number][] = [['2026-10-09', 300], ['2026-10-20', 250], ['2026-11-02', 270], ['2026-11-15', 250], ['2026-12-01', 280]];
+const lowChart = (points: [string, number][], showLow = true) =>
+  renderToStaticMarkup(createElement(Chart.PriceChart, { points, label: 'L', showLow }));
+
+test('the low point\'s words are one owner-approved constant', () => {
+  assert.deepEqual(Chart.PRICE_LOW_NOTE, { low: 'Low', on: ' on ' });
+  assert.match(readFileSync('src/PriceChart.tsx', 'utf8'), /\/\*\* Owner-approved wording \(2026-12-11\)\. \*\/\r?\nexport const PRICE_LOW_NOTE = /);
+});
+
+test('the low point is the lowest drawn point, the most recent of a tie, and only when it is below the last price', () => {
+  assert.deepEqual(Chart.lowPoint(LOW_POINTS), ['2026-11-15', 250], 'a tie: the most recent');
+  assert.deepEqual(Chart.lowPoint([['2026-10-09', 200], ['2026-12-01', 300]]), ['2026-10-09', 200], 'the first point counts');
+  // At or above today's (the last) price: no low point.
+  assert.equal(Chart.lowPoint([['2026-10-09', 300], ['2026-12-01', 250]]), null, 'the last is the low');
+  assert.equal(Chart.lowPoint([['2026-10-09', 250], ['2026-11-01', 300], ['2026-12-01', 250]]), null, 'the last ties the low');
+  assert.equal(Chart.lowPoint([['2026-10-09', 250], ['2026-12-01', 250]]), null, 'flat');
+  // Points the chart doesn't draw (fewer than two) give nothing.
+  assert.equal(Chart.lowPoint([['2026-10-09', 250]]), null);
+  assert.equal(Chart.lowPoint([]), null);
+});
+
+test('the picker chart caption adds the low point, with the chart\'s day format and the site\'s money', () => {
+  const html = lowChart(LOW_POINTS);
+  assert.ok(html.includes('<span class="pc-read">$300.00 → <b>$280.00</b> · Low $250.00 on Nov 15</span>'), html);
+  // The screen-reader summary says the same.
+  assert.ok(html.includes('aria-label="L: $300.00 on Oct 9, $280.00 now, Low $250.00 on Nov 15"'), html);
+  assert.equal(html.split('Low $').length - 1, 2, 'once in the caption, once in the summary');
+  // No period claim of its own.
+  assert.doesNotMatch(html, /\d+-day|Lowest/i);
+});
+
+test('the caption has no low point when today\'s price is the low, ties it, or the chart is not the picker\'s', () => {
+  for (const [points, why] of [
+    [[['2026-10-09', 300], ['2026-12-01', 250]], 'the last is the low'],
+    [[['2026-10-09', 250], ['2026-11-01', 300], ['2026-12-01', 250]], 'the last ties the low'],
+    [[['2026-10-09', 250], ['2026-12-01', 250]], 'flat'],
+  ] as const) {
+    const html = lowChart(points as unknown as [string, number][]);
+    assert.doesNotMatch(html, /Low/, why);
+    assert.match(html, /<span class="pc-read">\$[\d,.]+ → <b>\$[\d,.]+<\/b><\/span>/, why);
+  }
+  // The Build Total chart on the saved page (no showLow) reads as before.
+  const saved = lowChart(LOW_POINTS, false);
+  assert.ok(saved.includes('<span class="pc-read">$300.00 → <b>$280.00</b></span>'));
+  assert.ok(saved.includes('aria-label="L: $300.00 on Oct 9, $280.00 now"'));
+  assert.doesNotMatch(saved, /Low/);
+  assert.doesNotMatch(readFileSync('src/SavedPage.tsx', 'utf8'), /showLow/);
+});
+
+test('the picker passes showLow, and its low ignores the points its chart drops (a paused store\'s)', (t) => {
+  assert.ok(readFileSync('src/Picker.tsx', 'utf8').includes('<PriceChart points={partSeries(part, daysAgo(90))} label="Best Price, Last 90 Days" showLow />'));
+  // Days relative to today, since the picker draws the last 90 days. $200 is the lowest recorded, and is before the pause.
+  const SERIES: [string, number][] = [[daysAgo(60), 200], [daysAgo(20), 250], [daysAgo(5), 290]];
+  setPrice(t, liveOffer(290), SERIES);
+  const day = (n: number) => Chart.fmtDay(daysAgo(n));
+  assert.ok(candidate(part(ar15, MOVER)).includes(` · Low $200.00 on ${day(60)}</span>`), 'no pause: the $200 point');
+  // Paused through 30 days ago: the $200 point isn't drawn, so the low is $250, drawn on the chart's first day and on
+  // the day 20 days ago. The most recent of the two is named.
+  part(ar15, MOVER).pausedThrough = daysAgo(30);
+  const html = candidate(part(ar15, MOVER));
+  assert.ok(html.includes(` · Low $250.00 on ${day(20)}</span>`), html);
+  assert.doesNotMatch(html, /\$200\.00/);
+  // Under an estimate there is still no chart, so no low.
+  setPrice(t, estimateOffer(290), SERIES);
+  assert.doesNotMatch(candidate(part(ar15, MOVER)), /Low \$/);
+});
+
+test('a long chart caption can wrap under its label on a phone instead of running off the card', () => {
+  assert.match(readFileSync('src/styles.css', 'utf8'), /\.price-chart figcaption \{ display: flex; flex-wrap: wrap; justify-content: space-between;/);
 });
