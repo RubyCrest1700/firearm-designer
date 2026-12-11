@@ -30,7 +30,10 @@ const GLOCK_FCG: Record<string, string> = { gen3: 'Gen3/4', gen4: 'Gen3/4', gen5
 // P320: the grip module's dust cover length, and the slide lengths in order.
 const P320_DUST: Record<string, string> = { full: 'full', carry: 'compact', compact: 'compact', subcompact: 'subcompact' };
 const P320_LEN: Record<string, number> = { subcompact: 1, compact: 2, full: 3 };
-const AR_GAS = ['pistol', 'carbine', 'midlength', 'rifle'];
+const P320_CALIBERS = ['9mm', '.45 ACP'];
+// AR-9 lowers' last-round hold-open designs (the bolts list which they work with).
+const AR9_LRBHO = ['psa', 'aero', 'nfa', 'fm', 'jp'];
+const AR_GAS =['pistol', 'carbine', 'midlength', 'rifle'];
 const AR_TUBES = ['carbine', 'a5', 'rifle'];
 
 export const IFACES: Iface[] = [
@@ -129,6 +132,8 @@ export const NEEDS: Need[] = [
   oneOf('ar10', 'charging', 'family', AR10_FAMILIES),
   { platform: 'ar10', slot: 'mag', attr: 'family', what: 'a magazine pattern', ok: (v) => typeof v === 'string' && v !== '' },
   isBoolean('ar9', 'lpk', 'epc'),
+  // The EPC-9 rule tests lrbho === 'aero'. A lower with no hold-open of its own (a9-lower-spikes) carries none.
+  { platform: 'ar9', slot: 'lower', attr: 'lrbho', what: `none, or one of ${AR9_LRBHO.join(', ')}`, ok: (v) => v === undefined || AR9_LRBHO.includes(String(v)) },
   { platform: 'ar9', slot: 'buffer', attr: 'oz', what: 'a weight in ounces', ok: (v) => typeof v === 'number' && v > 0 },
   isBoolean('ar15', 'handguard', 'freeFloat'),
   { platform: 'ar15', slot: 'handguard', attr: 'dropIn', what: `on a drop-in handguard, one of ${AR_GAS.join(', ')}`, ok: (v, p) => p.attrs.freeFloat === true || AR_GAS.includes(String(v)) },
@@ -142,6 +147,8 @@ export const NEEDS: Need[] = [
   oneOf('p320', 'grip', 'size', Object.keys(P320_DUST)),
   oneOf('p320', 'grip', 'caliber', ['9', '45']),
   oneOf('p320', 'slide', 'length', Object.keys(P320_LEN)),
+  // The grip rule tests slide caliber === '.45 ACP'; any other spelling would take the 9mm grip.
+  oneOf('p320', 'slide', 'caliber', P320_CALIBERS),
 ];
 
 const samePair = (x: Iface, platform: string, sa: string, sb: string) =>
