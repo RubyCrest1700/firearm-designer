@@ -57,7 +57,7 @@ export function parseBuildLink(text: string): { platform: string; selection: Sel
 }
 
 /** Everything the comparison shows about one build. */
-function factsOf(item: CompareItem) {
+export function factsOf(item: CompareItem) {
   const { platform, build, place } = buildOf(item.platform, item.selection);
   const owned = ownedOf(item.selection);
   const { issues, states } = statesFor(platform, build, place);
@@ -122,23 +122,25 @@ export function ComparePage({ items, onSet, saved, current, lastPlatform, onOpen
       {fa && fb && (
         <>
           <section className="card cmp-table" aria-label="Totals">
-            <h2 className="card-title">At a Glance</h2>
-            <FactRow label={fa.ownedCount || fb.ownedCount ? 'Left to Buy' : 'Total at Best Prices'} a={withNote(fa.toBuy, fa.toBuyNote)} b={withNote(fb.toBuy, fb.toBuyNote)} diff={moneyDiff(fa.toBuy, fb.toBuy)} />
-            {(fa.ownedCount > 0 || fb.ownedCount > 0) && (
-              <FactRow label="Full Price, New" a={withNote(fa.full, fa.fullNote)} b={withNote(fb.full, fb.fullNote)} diff={moneyDiff(fa.full, fb.full)} />
-            )}
-            {(fa.ownedCount > 0 || fb.ownedCount > 0) && <FactRow label="Parts You Own" a={String(fa.ownedCount)} b={String(fb.ownedCount)} />}
-            <FactRow label="Weight, Unloaded" a={weightText(fa, fb)} b={weightText(fb, fa)} diff={weightDiff(fa, fb)} />
-            <FactRow label="Parts" a={`${fa.parts} of ${fa.platform.slots.length}`} b={`${fb.parts} of ${fb.platform.slots.length}`} />
-            <FactRow label="Fit" a={<StatusText f={fa} />} b={<StatusText f={fb} />} />
-            {(fa.issues.length > 0 || fb.issues.length > 0) && (
-              <FactRow label="Fit Notes" a={<IssueList issues={fa.issues} />} b={<IssueList issues={fb.issues} />} />
-            )}
+            <h2 className="card-title" id={GLANCE_TITLE}>At a Glance</h2>
+            <CmpTable title={GLANCE_TITLE} fa={fa} fb={fb}>
+              <FactRow label={fa.ownedCount || fb.ownedCount ? 'Left to Buy' : 'Total at Best Prices'} a={withNote(fa.toBuy, fa.toBuyNote)} b={withNote(fb.toBuy, fb.toBuyNote)} diff={moneyDiff(fa.toBuy, fb.toBuy)} />
+              {(fa.ownedCount > 0 || fb.ownedCount > 0) && (
+                <FactRow label="Full Price, New" a={withNote(fa.full, fa.fullNote)} b={withNote(fb.full, fb.fullNote)} diff={moneyDiff(fa.full, fb.full)} />
+              )}
+              {(fa.ownedCount > 0 || fb.ownedCount > 0) && <FactRow label="Parts You Own" a={String(fa.ownedCount)} b={String(fb.ownedCount)} />}
+              <FactRow label="Weight, Unloaded" a={weightText(fa, fb)} b={weightText(fb, fa)} diff={weightDiff(fa, fb)} />
+              <FactRow label="Parts" a={`${fa.parts} of ${fa.platform.slots.length}`} b={`${fb.parts} of ${fb.platform.slots.length}`} />
+              <FactRow label="Fit" a={<StatusText f={fa} />} b={<StatusText f={fb} />} />
+              {(fa.issues.length > 0 || fb.issues.length > 0) && (
+                <FactRow label="Fit Notes" a={<IssueList issues={fa.issues} />} b={<IssueList issues={fb.issues} />} />
+              )}
+            </CmpTable>
           </section>
 
           <section className="card cmp-table" aria-label="Parts">
             <div className="cmp-table-head">
-              <h2 className="card-title">Part by Part</h2>
+              <h2 className="card-title" id={PARTS_TITLE}>Part by Part</h2>
               <label className="toggle" htmlFor="cmp-diff">
                 <input id="cmp-diff" type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} />
                 <span>Only Show Differences</span>
@@ -148,6 +150,26 @@ export function ComparePage({ items, onSet, saved, current, lastPlatform, onOpen
           </section>
         </>
       )}
+    </div>
+  );
+}
+
+const GLANCE_TITLE = 'cmp-glance-title';
+const PARTS_TITLE = 'cmp-parts-title';
+
+/**
+ * A comparison grid read as a table: a hidden first row names each column for its build, so a screen reader says
+ * which build a figure belongs to. The wrapper has no class, so the card and the rows' grid look as they did.
+ */
+function CmpTable({ title, fa, fb, children }: { title: string; fa: Facts; fb: Facts; children: ReactNode }) {
+  return (
+    <div role="table" aria-labelledby={title}>
+      <div className="sr" role="row">
+        <span role="cell" />
+        <span role="columnheader">{`Build A: ${fa.item.name}`}</span>
+        <span role="columnheader">{`Build B: ${fb.item.name}`}</span>
+      </div>
+      {children}
     </div>
   );
 }
@@ -172,10 +194,10 @@ const withNote = (total: number, note: string): ReactNode => (note ? <>{money(to
 
 function FactRow({ label, a, b, diff }: { label: string; a: ReactNode; b: ReactNode; diff?: [ReactNode, ReactNode] }) {
   return (
-    <div className="cmp-grid cmp-row">
-      <span className="cmp-label">{label}</span>
-      <span className={'cmp-cell' + (diff?.[0] ? ' better' : '')}>{a}{diff?.[0] && <span className="cmp-diff">{diff[0]}</span>}</span>
-      <span className={'cmp-cell' + (diff?.[1] ? ' better' : '')}>{b}{diff?.[1] && <span className="cmp-diff">{diff[1]}</span>}</span>
+    <div className="cmp-grid cmp-row" role="row">
+      <span className="cmp-label" role="rowheader">{label}</span>
+      <span className={'cmp-cell' + (diff?.[0] ? ' better' : '')} role="cell">{a}{diff?.[0] && <span className="cmp-diff">{diff[0]}</span>}</span>
+      <span className={'cmp-cell' + (diff?.[1] ? ' better' : '')} role="cell">{b}{diff?.[1] && <span className="cmp-diff">{diff[1]}</span>}</span>
     </div>
   );
 }
@@ -190,7 +212,7 @@ function IssueList({ issues }: { issues: Issue[] }) {
   return <ul className="cmp-issues">{shown.map((i, n) => <li key={n} className={issueClass('row-issue', i)}>{i.message}</li>)}</ul>;
 }
 
-function PartRows({ fa, fb, onlyDiff }: { fa: Facts; fb: Facts; onlyDiff: boolean }) {
+export function PartRows({ fa, fb, onlyDiff }: { fa: Facts; fb: Facts; onlyDiff: boolean }) {
   // Slots line up by id, so an AR-15 and an AR-10, or two Glocks, compare part for part.
   const slots: Slot[] = [...fa.platform.slots, ...fb.platform.slots.filter((s) => !fa.platform.slots.some((x) => x.id === s.id))];
   const rows = slots.map((slot) => {
@@ -201,15 +223,15 @@ function PartRows({ fa, fb, onlyDiff }: { fa: Facts; fb: Facts; onlyDiff: boolea
   }).filter((r) => !onlyDiff || !r.same);
   if (!rows.length) return <p className="dim cmp-none">These two builds use the same parts.</p>;
   return (
-    <>
+    <CmpTable title={PARTS_TITLE} fa={fa} fb={fb}>
       {rows.map(({ slot, same }) => (
-        <div key={slot.id} className={'cmp-grid cmp-row' + (same ? ' same' : ' differs')}>
-          <span className="cmp-label">{slot.name}</span>
+        <div key={slot.id} className={'cmp-grid cmp-row' + (same ? ' same' : ' differs')} role="row">
+          <span className="cmp-label" role="rowheader">{slot.name}</span>
           <PartCell f={fa} slot={slot} />
           <PartCell f={fb} slot={slot} />
         </div>
       ))}
-    </>
+    </CmpTable>
   );
 }
 
@@ -217,13 +239,13 @@ const FIT_TEXT: Partial<Record<RegionState, string>> = { warn: 'Check', error: '
 
 function PartCell({ f, slot }: { f: Facts; slot: Slot }) {
   const part: Part | undefined = f.build[slot.id];
-  if (!f.platform.slots.some((s) => s.id === slot.id)) return <span className="cmp-cell dim">Not on a {f.platform.name}</span>;
-  if (f.owned.other.has(slot.id)) return <span className="cmp-cell"><span className="dim">Your own part, not in our list</span><span className="cmp-price owned-note">You Own It</span></span>;
-  if (!part) return <span className="cmp-cell dim">{slot.required ? 'Not chosen yet' : 'None'}</span>;
+  if (!f.platform.slots.some((s) => s.id === slot.id)) return <span className="cmp-cell dim" role="cell">Not on a {f.platform.name}</span>;
+  if (f.owned.other.has(slot.id)) return <span className="cmp-cell" role="cell"><span className="dim">Your own part, not in our list</span><span className="cmp-price owned-note">You Own It</span></span>;
+  if (!part) return <span className="cmp-cell dim" role="cell">{slot.required ? 'Not chosen yet' : 'None'}</span>;
   const best = bestOffer(part);
   const fit = FIT_TEXT[f.states[slot.id]];
   return (
-    <span className="cmp-cell">
+    <span className="cmp-cell" role="cell">
       <span><span className="brand-dim">{part.brand}</span> {part.name}</span>
       <span className="cmp-price">
         {f.owned.owned.has(slot.id) ? <span className="owned-note">You Own It</span> : best ? <span>{money(best.price)}{isEstimate(best) && <small className="to-buy"> {ESTIMATE_LABEL}</small>}{isLiveOutOfStock(best) && <>{' '}<small className="to-buy oos">{OUT_OF_STOCK_LABEL}</small></>}</span> : '—'}
