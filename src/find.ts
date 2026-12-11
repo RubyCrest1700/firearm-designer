@@ -234,8 +234,9 @@ function oneOff(a: string, b: string): boolean {
 }
 
 /**
- * True when the word, or a word one letter off it (brase, breace, braec), is one neverWider covers. A query with such a
- * word gets no misspelt read at all, so a mistyped brace can't find anything the typed one doesn't (owner's decision).
+ * True when the word, or a word one letter off it (brase, breace, braec, and also bravo and brake), is one neverWider
+ * covers. Such a word is only ever read as typed, so a mistyped brace can't find anything the typed one doesn't (owner's
+ * decision); the other words beside it may still be misspelt ("bravo compny", "muzle brake").
  */
 function nearNeverWider(w: string): boolean {
   const bare = w.replace(/[^a-z0-9]/g, '');
@@ -256,19 +257,20 @@ function nearNeverWider(w: string): boolean {
 const misspeltTargets = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => misspellable(w) && !w.includes('brac'));
 
 /**
- * The misspelt read of one part: every word carries as typed, or is a misspellable word one letter off a whole word of
- * the part's brand, name (counting double, as typed hits do) or slot name. Specs and part numbers are never read so.
- * A part whose text says brace anywhere (the AR-9 "Stock or brace" slot included) is never found this way.
+ * The misspelt read of one part: every word carries as typed, or is one of the `loose` words (see misspelt) one letter
+ * off a whole word of the part's brand, name (counting double, as typed hits do) or slot name. Specs and part numbers
+ * are never read so. A part marked as a brace, or whose text says brace anywhere (the AR-9 "Stock or brace" slot
+ * included), is never found this way.
  */
-function misspeltScore(platform: Platform, part: Part, t: Text, q: string[]): number {
-  if (t.hay.includes('brac')) return 0;
+function misspeltScore(platform: Platform, part: Part, t: Text, q: string[], loose: Set<string>): number {
+  if (part.attrs.brace || t.hay.includes('brac')) return 0;
   let named: string[] | undefined;
   let slot: string[] | undefined;
   let total = 0;
   for (const w of q) {
     const typed = wordFit(t, w);
     if (typed) { total += typed; continue; }
-    if (!misspellable(w)) return 0;
+    if (!loose.has(w)) return 0;
     named ??= misspeltTargets(t.named);
     slot ??= misspeltTargets(platform.slots.find((s) => s.id === part.slot)?.name ?? '');
     if (named.some((o) => oneOff(w, o))) total += 2;
@@ -338,16 +340,17 @@ export function findParts(query: string, platform: Platform): { here: Found[]; e
 
 /**
  * The last read, only for a query nothing else finds anywhere, so no search that finds something changes. Every word
- * must still match: as typed, or for a word of five letters or more, one letter off a whole word of a part's brand,
- * name or slot name (glcok slide, holosn 507, trjicon rmr). Nothing for a query with a brace word or a word one letter
- * off one (see nearNeverWider).
+ * must still match: as typed, or for a loose word (five letters or more, letters only, not one letter off a brace word:
+ * see nearNeverWider), one letter off a whole word of a part's brand, name or slot name (glcok slide, holosn 507,
+ * trjicon rmr). Nothing at all for a query with a brace word in it (see neverWider).
  */
 function misspelt(s: string, platform: Platform): { here: Found[]; elsewhere: Found[] } {
   const reads = readsOf(s);
-  if (!reads.some((q) => q.some((w) => nearNeverWider(w))))
+  if (!reads.some((q) => q.some(neverWider)))
     for (const q of reads) {
-      if (!q.some(misspellable)) continue;
-      const found = byWords(q, platform, 'misspelt');
+      const loose = new Set(q.filter((w) => misspellable(w) && !nearNeverWider(w)));
+      if (!loose.size) continue;
+      const found = byWords(q, platform, 'misspelt', loose);
       if (found.here.length || found.elsewhere.length) return found;
     }
   return { here: [], elsewhere: [] };
@@ -386,11 +389,14 @@ function search(s: string, platform: Platform): { found: { here: Found[]; elsewh
   return { found: { here: [], elsewhere: [] }, typed: false, wider };
 }
 
-/** Parts carrying the words: as typed; as typed, then the wider read after them; or by the misspelt read alone. */
-function byWords(q: string[], platform: Platform, how: 'typed' | 'wide' | 'misspelt'): { here: Found[]; elsewhere: Found[] } {
+/**
+ * Parts carrying the words: as typed; as typed, then the wider read after them; or by the misspelt read alone, where
+ * only the `loose` words may be one letter off.
+ */
+function byWords(q: string[], platform: Platform, how: 'typed' | 'wide' | 'misspelt', loose = new Set<string>()): { here: Found[]; elsewhere: Found[] } {
   if (!q.length) return { here: [], elsewhere: [] };
   const rank = (p: Platform) => {
-    const read = p.parts.map((part) => { const t = textOf(p, part); return { part, platform: p, byLink: false, t, s: how === 'misspelt' ? misspeltScore(p, part, t, q) : score(t, q) }; });
+    const read = p.parts.map((part) => { const t = textOf(p, part); return { part, platform: p, byLink: false, t, s: how === 'misspelt' ? misspeltScore(p, part, t, q, loose) : score(t, q) }; });
     const best = (list: typeof read) => list.filter((x) => x.s > 0).sort((a, b) => b.s - a.s).map(({ t: _, ...found }) => found);
     const typed = best(read);
     return how === 'wide' ? [...typed, ...best(read.filter((x) => x.s === 0).map((x) => ({ ...x, s: wideScore(p, x.part, x.t, q) })))] : typed;
