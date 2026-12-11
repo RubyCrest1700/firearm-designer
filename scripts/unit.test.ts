@@ -4532,7 +4532,7 @@ function stockSurfaces(offer: Offer) {
   } finally {
     real.offers = kept;
   }
-  const cell = cmp.match(/<span class="cmp-label">Pistol grip<\/span>(<span class="cmp-cell">.*?<\/span><\/span><\/span>)/)![1];
+  const cell = cmp.match(/<span class="cmp-label" role="rowheader">Pistol grip<\/span>(<span class="cmp-cell" role="cell">.*?<\/span><\/span><\/span>)/)![1];
   return { grip, row, buy, cell, line: priceHtml(grip), text: BuyList.partsListText(platform, build, owned, issues), platform, build, owned };
 }
 
@@ -4567,7 +4567,7 @@ test('a live out-of-stock best price says Out of Stock in the parts list, Where 
   // The words themselves, not a colour alone, so a screen reader reads them; in the picker's red (.oos).
   assert.ok(row.includes(`<span class="amt">$100.00</span><span class="src">${link} · <span class="oos">Out of Stock</span></span>`), row);
   assert.equal(buy, `<span class="buy-slot">Pistol grip:</span> <span class="amt">$100.00</span> at ${link} · <span class="oos">Out of Stock</span>`);
-  assert.equal(cell, `<span class="cmp-cell"><span><span class="brand-dim">${part(ar15, grip.id).brand}</span> ${part(ar15, grip.id).name}</span><span class="cmp-price"><span>$100.00 <small class="to-buy oos">Out of Stock</small></span></span></span>`);
+  assert.equal(cell, `<span class="cmp-cell" role="cell"><span><span class="brand-dim">${part(ar15, grip.id).brand}</span> ${part(ar15, grip.id).name}</span><span class="cmp-price"><span>$100.00 <small class="to-buy oos">Out of Stock</small></span></span></span>`);
   // The platform pages use their own date format ("Oct 30, 2026"), as the checked date beside it already does.
   assert.equal(line, `<p class="price"><b>$100.00</b> at <a href="${href}" rel="sponsored nofollow noopener" target="_blank">Search Faxon Firearms<span class="sr"> (opens in a new tab)</span></a> <span class="muted">(out of stock, checked Oct 30, 2026)</span></p>`);
   // Each surface draws the one constant; the builder's two through one tag.
