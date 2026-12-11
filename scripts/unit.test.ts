@@ -35,6 +35,7 @@ import { ChipTotal } from '../src/BuilderPage';
 import { FoundRow } from '../src/OwnedFinder';
 import { FEATURED, estimatedOf } from '../src/store';
 import { ComparePage, PartRows, factsOf } from '../src/Compare';
+import { formatWeight } from '../src/weight';
 import { HomePage } from '../src/HomePage';
 import { FAQ_ALL, FAQ_HEADING, FAQ_PICKS, GUIDE_LINKS, MODEL_NEUTRAL_GUIDES, guideLinksFor } from '../src/guides/picks';
 import { GuideLinks } from '../src/GuideLinks';
@@ -12395,4 +12396,155 @@ test("the FAQ page's description names every platform with a guide, in the owner
   const source = readFileSync('src/guides/render.ts', 'utf8');
   const quoted = FAQ_DESCRIPTION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   assert.match(source, new RegExp(`/\\*\\* Owner-approved wording \\(2026-12-11\\)\\. \\*/\\r?\\n {4}description: '${quoted}',\\r?$`, 'm'));
+});
+
+/* ------------------------------------------------ Compare: fair verdicts and required-part counts (PR 1, 2026-12-11 evening) */
+
+/** At a Glance on the Compare page: each row's label and its two cells, as [text, opening attributes]. */
+function glanceRows(html: string) {
+  const [glance] = compareTables(html);
+  return new Map(glance.rows.slice(1).map((r) => [r.cells[0].text, r.cells.slice(1).map((c) => ({ text: c.text, attrs: c.attrs }))]));
+}
+/** A selection holding only a platform's required slots. */
+const requiredOnly = (p: typeof ar15, sel: Selection): Selection => Object.fromEntries(Object.entries(sel).filter(([k]) => p.slots.some((s) => s.id === k && s.required)));
+const starter = (name: string) => FEATURED.find((f) => f.name === name)!;
+/** The builder page as first drawn, for a build on any platform. */
+const builderOn = (platformId: string, selection: Selection) => strip(renderToStaticMarkup(createElement(Builder.BuilderPage, {
+  platformId, startPart: null, setPlatformId: noop, selection, setSelection: noop, startOver: noop, openSaved: null, communityOpen: null,
+  onSave: noop, onShare: async () => {}, onCopyLink: noop, onBuyClick: noop, onBrowseFeatured: noop, onCompare: noop,
+})));
+const titleBlockParts = (html: string) => html.match(/<figcaption class="title-block">.*?<div><span>Parts<\/span><b>(.*?)<\/b><\/div>/)![1];
+
+test('Compare: a build missing a required part wins nothing: no "less" and no "lighter", though both figures still show', () => {
+  const full = baseSelection(ar15);
+  const { barrel: _barrel, ...half } = full;
+  assert.ok(!factsOf({ kind: 'Saved', name: 'Half', platform: 'ar15', selection: half }).status.complete, 'the half build is missing its barrel');
+  assert.ok(factsOf({ kind: 'Saved', name: 'Full', platform: 'ar15', selection: full }).status.complete, 'the full build is complete');
+  for (const [a, b] of [[half, full], [full, half]]) {
+    const html = comparePair({ name: 'One', selection: a }, { name: 'Two', selection: b });
+    const rows = glanceRows(html);
+    for (const [label, cells] of rows) {
+      for (const c of cells) {
+        assert.doesNotMatch(c.text, / less$| lighter$/, `${label}: ${c.text}`);
+        assert.doesNotMatch(c.attrs, /better/, label);
+      }
+    }
+    assert.doesNotMatch(html, /cmp-diff/);
+    // The figures themselves are still there: both totals and both weights.
+    const total = rows.get('Total at Best Prices')!;
+    for (const c of total) assert.match(c.text, /^\$/);
+    for (const c of rows.get('Weight, Unloaded')!) assert.match(c.text, /lb$/);
+  }
+});
+
+test('Compare: a side with its own unlisted part gets no weight verdict, but the price verdict still shows when both builds are complete', () => {
+  // Side A: the base AR-15 with the builder's own grip, which has no weight here. Side B: the Premium AR-15.
+  const a: Selection = { ...baseSelection(ar15), grip: '', '+grip': 'other' };
+  const b = starter('Premium AR-15').selection;
+  const fa = factsOf({ kind: 'Saved', name: 'Own', platform: 'ar15', selection: a });
+  const fb = factsOf({ kind: 'Saved', name: 'Premium', platform: 'ar15', selection: b });
+  assert.ok(fa.status.complete && fb.status.complete, 'both complete: an own part counts as filled');
+  assert.ok(Math.abs(fa.weight.oz - fb.weight.oz) >= 0.5, 'their weights differ, so a verdict would show today');
+  assert.ok(fa.toBuy < fb.toBuy - 0.5, 'side A costs less to finish');
+  const rows = glanceRows(comparePair({ name: 'Own', selection: a }, { name: 'Premium', selection: b }));
+  const price = rows.get('Left to Buy')!;
+  assert.ok(price[0].text.endsWith(`${money(fb.toBuy - fa.toBuy)} less`), price[0].text);
+  assert.match(price[0].attrs, /^class="cmp-cell better" role="cell"$/);
+  assert.match(price[1].attrs, /^class="cmp-cell" role="cell"$/);
+  for (const c of rows.get('Weight, Unloaded')!) {
+    assert.doesNotMatch(c.text, /lighter/, c.text);
+    assert.match(c.attrs, /^class="cmp-cell" role="cell"$/);
+  }
+  // The other way round too.
+  const flipped = glanceRows(comparePair({ name: 'Premium', selection: b }, { name: 'Own', selection: a }));
+  for (const c of flipped.get('Weight, Unloaded')!) assert.doesNotMatch(c.text, /lighter/, c.text);
+  assert.ok(flipped.get('Left to Buy')![1].text.endsWith(`${money(fb.toBuy - fa.toBuy)} less`));
+});
+
+test('Compare: a chosen part with no weight on either side means no weight verdict', () => {
+  // Every AR-15 part has a weight today, so one loses its weight here, in place, and gets it back after.
+  const a = baseSelection(ar15);
+  const b = starter('Premium AR-15').selection;
+  const grip = part(ar15, a.grip as string);
+  const kept = grip.weight;
+  assert.ok(kept, 'the base grip has a weight to take away');
+  try {
+    grip.weight = undefined;
+    const fa = factsOf({ kind: 'Saved', name: 'A', platform: 'ar15', selection: a });
+    const fb = factsOf({ kind: 'Saved', name: 'B', platform: 'ar15', selection: b });
+    assert.ok(fa.status.complete && fa.weight.missing === 1, 'complete, one part unweighed');
+    assert.ok(fa.weight.counted > 0 && Math.abs(fa.weight.oz - fb.weight.oz) >= 0.5, 'the figures differ, so a verdict would show today');
+    for (const [x, y] of [[a, b], [b, a]]) {
+      const rows = glanceRows(comparePair({ name: 'A', selection: x }, { name: 'B', selection: y }));
+      for (const c of rows.get('Weight, Unloaded')!) assert.doesNotMatch(c.text, /lighter/, c.text);
+      // The price verdict doesn't depend on weights.
+      assert.ok(rows.get('Total at Best Prices')!.some((c) => c.text.endsWith(' less')));
+    }
+  } finally {
+    grip.weight = kept;
+  }
+});
+
+test('Compare: two complete builds keep the verdicts they show today, word for word', () => {
+  const a = baseSelection(ar15);
+  const b = starter('Premium AR-15').selection;
+  const fa = factsOf({ kind: 'Saved', name: 'Base', platform: 'ar15', selection: a });
+  const fb = factsOf({ kind: 'Saved', name: 'Premium', platform: 'ar15', selection: b });
+  assert.ok(fa.status.complete && fb.status.complete);
+  assert.equal(fa.weight.missing + fb.weight.missing, 0, 'every chosen part has a weight');
+  assert.ok(fa.toBuy < fb.toBuy - 0.5 && fa.weight.oz < fb.weight.oz - 0.5, 'the base build is cheaper and lighter');
+  const rows = glanceRows(comparePair({ name: 'Base', selection: a }, { name: 'Premium', selection: b }));
+  const less = `${money(fb.toBuy - fa.toBuy)} less`;
+  const lighter = `${formatWeight(fb.weight.oz - fa.weight.oz, true)} lighter`;
+  const [pa, pb] = rows.get('Total at Best Prices')!;
+  assert.equal(pa.text, `${money(fa.toBuy)}${fa.toBuyNote ? ` ${fa.toBuyNote}` : ''}${less}`);
+  assert.match(pa.attrs, /^class="cmp-cell better" role="cell"$/);
+  assert.doesNotMatch(pb.text, /less/);
+  const [wa, wb] = rows.get('Weight, Unloaded')!;
+  assert.ok(wa.text.endsWith(lighter), wa.text);
+  assert.match(wa.attrs, /^class="cmp-cell better" role="cell"$/);
+  assert.doesNotMatch(wb.text, /lighter/);
+  // Two complete pistols compare the same way: the verdict text is as it was ("N.N oz lighter").
+  const g = factsOf({ kind: 'Saved', name: 'G', platform: glock.id, selection: baseSelection(glock) });
+  const gp = factsOf({ kind: 'Saved', name: 'GP', platform: glock.id, selection: starter('Premium Glock 19').selection });
+  assert.ok(g.status.complete && gp.status.complete);
+  assert.equal(g.weight.missing + gp.weight.missing, 0, 'every chosen Glock part has a weight');
+  const d = gp.weight.oz - g.weight.oz;
+  assert.ok(Math.abs(d) >= 0.5, 'the two Glocks weigh differently');
+  const grows = glanceRows(comparePair({ name: 'G', selection: baseSelection(glock), platform: glock.id }, { name: 'GP', selection: gp.item.selection, platform: glock.id }));
+  const cell = grows.get('Weight, Unloaded')![d > 0 ? 0 : 1];
+  assert.ok(cell.text.endsWith(`${formatWeight(Math.abs(d), false)} lighter`), cell.text);
+});
+
+test('Compare and the drawing count required parts: "<n> of <R> required", plus optional parts when there are any', () => {
+  const g19 = starter('Budget Glock 19');
+  const hc = starter('Premium Springfield Hellcat');
+  const cases: [string, typeof ar15, Selection, string][] = [
+    ['AR-15 base', ar15, baseSelection(ar15), '13 of 13 required'],
+    ['Budget AR-15', ar15, starter('Budget AR-15').selection, '13 of 13 required · 2 optional'],
+    ['AR-15 empty', ar15, {}, '0 of 13 required'],
+    ['AR-15 half, own grip', ar15, (({ barrel: _b, ...rest }) => ({ ...rest, grip: '', '+grip': 'other' }))(baseSelection(ar15)), '12 of 13 required'],
+    ['Glock 19 required only', glock, requiredOnly(glock, g19.selection), '7 of 7 required'],
+    ['Budget Glock 19', glock, g19.selection, '7 of 7 required · 1 optional'],
+    ['Hellcat pistol only', hellcat, requiredOnly(hellcat, hc.selection), '1 of 1 required'],
+    ['Premium Hellcat', hellcat, hc.selection, '1 of 1 required · 4 optional'],
+  ];
+  for (const [label, p, sel, want] of cases) {
+    // Compare: the Parts row, the same text on both sides.
+    const rows = glanceRows(comparePair({ name: 'A', selection: sel, platform: p.id }, { name: 'B', selection: sel, platform: p.id }));
+    assert.deepEqual(rows.get('Parts')!.map((c) => c.text), [want, want], label);
+    // The drawing's title block.
+    assert.equal(titleBlockParts(builderOn(p.id, sel)), want, label);
+  }
+  // Two platforms side by side: each counts its own slots.
+  const mixed = glanceRows(comparePair({ name: 'Rifle', selection: starter('Budget AR-15').selection }, { name: 'Pistol', selection: hc.selection, platform: hellcat.id }));
+  assert.deepEqual(mixed.get('Parts')!.map((c) => c.text), ['13 of 13 required · 2 optional', '1 of 1 required · 4 optional']);
+});
+
+test('the required-parts count is the owner-approved wording, kept in one marked constant', () => {
+  assert.deepEqual(Status.PARTS_COUNT_WORDS, { of: 'of', required: 'required', between: ' · ', optional: 'optional' });
+  assert.match(readFileSync('src/status.ts', 'utf8'), /\/\*\* Owner-approved wording \(2026-12-11\)\. \*\/\r?\nexport const PARTS_COUNT_WORDS = /);
+  // Neither the Compare page nor the builder writes the old "<n> of <all slots>" count any more.
+  assert.doesNotMatch(readFileSync('src/Compare.tsx', 'utf8'), /slots\.length\}`/);
+  assert.doesNotMatch(readFileSync('src/BuilderPage.tsx', 'utf8'), /\{chosen\} of \{platform\.slots\.length\}/);
 });
