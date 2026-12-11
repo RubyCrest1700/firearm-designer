@@ -13,7 +13,7 @@ import { awarenessFor, type Aware } from './awareness';
 import { buildWeight, formatWeight } from './weight';
 import { MOVABLE, SIDE_LABEL, mountsFor, railLength, type Resolved } from './data/addons';
 import { titleCase, withArticle } from './text';
-import { CLEARED_TEXT, startedOverText, switchedText } from './draft';
+import { CLEARED_TEXT, UNSAVED_MARK, startedOverText, switchedText, unsavedEdits } from './draft';
 import type { Build, Issue, Part, Platform, Side, Slot, Tier } from './types';
 import { GuideLinks } from './GuideLinks';
 import { OwnedFinder } from './OwnedFinder';
@@ -116,7 +116,7 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
     <>
       <div className="wrap builder">
         <div className="builder-head">
-          <p className="kicker">{communityOpen ? <>Community Build · {communityOpen.name}</> : openSaved ? <>My Builds · {openSaved.name}</> : <>{platform.family} Build · {platform.maker}</>}</p>
+          <p className="kicker">{communityOpen ? <>Community Build · {communityOpen.name}</> : openSaved ? <>My Builds · {openSaved.name}{unsavedEdits(openSaved, selection) && <> {UNSAVED_MARK}</>}</> : <>{platform.family} Build · {platform.maker}</>}</p>
           <div className="title-row">
             <h1>Build Your {platform.name}</h1>
             <PlatformMenu current={platform} onPick={(id) => { setPlatformId(id); setOpenSlot(null); }} />

@@ -3,7 +3,7 @@ import { PLATFORMS, PRICES_READ_AT } from './data';
 import { ownsAny, partIds, baseSelection, selectionTokens, withoutOwned, type Selection } from './engine';
 import { ComparePage, loadCompare, storeCompare, type CompareItem } from './Compare';
 import { droppedBuilds, linkNamesNoParts, linkedPart, loadSavedBuilds, priceChanges, newId, readSharedLink, savedPrices, selectionFromParts, shareUrl, unlistedNote, checkShareLinks, storeSavedBuilds, SAVED_KEY, type SavedBuild } from './store';
-import { TAB_DRAFT_KEY, draftEntry, keptDraft, keptOpen, openDraft, openedText, replaceDraft, switchPlatform, undoAfter, type Draft, type KeptOpen } from './draft';
+import { TAB_DRAFT_KEY, draftEntry, keptDraft, keptOpen, openDraft, openedText, replaceDraft, switchPlatform, undoAfter, unsavedEdits, type Draft, type KeptOpen } from './draft';
 import { recordBuyClick, shareBuild, type CommunityBuild } from './community';
 import { ALERTS_KEY, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, checkAlertSignup, loadAlertSignup, loadAlertsUnsent, signUpForAlerts, stopAlerts, storeAlertSignup, syncAlertBuilds, type AlertSignup } from './alerts';
 import type { Part } from './types';
@@ -12,7 +12,7 @@ import { CommunityPage, rememberCommunity } from './CommunityPage';
 import { PARTS_COPIED, copyText } from './partsList';
 import { linkSent } from './sendLink';
 import { HomePage } from './HomePage';
-import { MAIN_ID, SKIP_LINK_TEXT, focusHeading, plainClick, skipToMain } from './nav';
+import { MAIN_ID, SKIP_LINK_TEXT, focusHeading, leaveGuard, plainClick, skipToMain } from './nav';
 import { AlertsPanel, SavedPage } from './SavedPage';
 import { DRAWER_OPEN, ToastView, noteDue, priceStatus, toastAfterChange, toastHideMs, useLinkToastFocus, type Toast } from './ui';
 
@@ -306,6 +306,9 @@ export default function App() {
   };
 
   const openSaved = saved.find((s) => s.id === openSavedId && s.platform === platformId) ?? null;
+  /** Edits to the build open from My Builds that aren't saved yet. Only then does closing or reloading the tab ask first (leaveGuard), on every page. */
+  const unsaved = unsavedEdits(openSaved, selOf(platformId));
+  useEffect(() => leaveGuard(unsaved), [unsaved]);
 
   // Each page names itself in the browser tab, history and bookmarks.
   useEffect(() => {

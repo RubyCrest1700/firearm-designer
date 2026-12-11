@@ -9761,7 +9761,7 @@ test('Delete asks with the focus on Keep, both buttons pointing at the build\'s 
   assert.equal(src.match(/setConfirmDelete\(null\)/g)?.length, 2);
   // Rename, saved or left empty (which keeps the old name), hands focus back to the card's Rename button, or its title.
   assert.ok(src.includes('setRenaming(null); focusLater([renameId(s.id), tid]); }}>'));
-  assert.equal(src.match(/setRenaming\(null\)/g)?.length, 1);
+  assert.equal(src.match(/setRenaming\(null\)/g)?.length, 2, 'Save, and Escape (PR 1 unsaved changes)');
 });
 
 test('community and starter cards are named by their titles, and their buttons point at them; a build in both lists gets two ids', () => {
@@ -11668,7 +11668,7 @@ test('hovering shows "date: price" exactly as before, and with no low note nothi
 });
 
 // ---- Unsaved changes to an open saved build (PR 1 fix/unsaved-changes, owner decision Q1 A, 2026-12-11) ----
-import * as SavedView from '../src/SavedPage';
+// (SavedView is the SavedPage module, imported at the top.)
 
 /** A saved AR-15 build with a moved light and an owned lower, for the unsaved-changes tests below. */
 const RANGE_SEL: Selection = { ...baseSelection(ar15), light: 'r-light-hlx', '@light': 'r45', '+lower': 'own' };

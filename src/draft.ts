@@ -1,6 +1,6 @@
 import { PLATFORMS, canonicalPlatform } from './data';
 import { baseSelection, toBuild, type Selection } from './engine';
-import { isRecord, isSelection, isText, storedSelection } from './store';
+import { isRecord, isSelection, isText, storedSelection, type SavedBuild } from './store';
 import type { CommunityBuild } from './community';
 
 /**
@@ -29,6 +29,21 @@ export const switchedText = (model: string) => `Switched to ${model}.`;
 
 /** Whether a selection holds anything a replace would lose: a part or an owned mark. Placements alone are nothing. */
 export const hasBuild = (sel?: Selection) => !!sel && Object.keys(sel).some((k) => !k.startsWith('@'));
+
+/** Owner-approved wording (2026-12-11). Follows "My Builds · <name>" in the builder's heading line while the open saved build has unsaved changes. */
+export const UNSAVED_MARK = '· Unsaved changes';
+
+/** A selection's entries in key order, so two selections compare by what they hold, not the order they were written in. */
+const entriesOf = (sel: Selection) => Object.keys(sel).filter((k) => sel[k] !== undefined).sort().map((k) => [k, sel[k]]);
+
+/** Whether two selections hold the same parts, owned marks and rail positions, in any key order. */
+export const sameSelection = (a: Selection, b: Selection) => JSON.stringify(entriesOf(a)) === JSON.stringify(entriesOf(b));
+
+/**
+ * Whether the builder has changes My Builds doesn't: the build open from My Builds differs from what was saved.
+ * A new build that was never saved has none (it has nothing to differ from).
+ */
+export const unsavedEdits = (openSaved: Pick<SavedBuild, 'selection'> | null, selection: Selection) => !!openSaved && !sameSelection(openSaved.selection, selection);
 
 /**
  * Shows another platform's builder: its build in progress is kept, and nothing is open from My Builds or the Community

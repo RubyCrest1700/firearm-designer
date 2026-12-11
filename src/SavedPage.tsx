@@ -136,7 +136,8 @@ export function SavedPage({ saved, alerts, onOpen, onRename, onDuplicate, onDele
                 title={renaming === s.id ? (
                   <form className="rename" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onRename(s.id, draft.trim()); setRenaming(null); focusLater([renameId(s.id), tid]); }}>
                     <label className="sr" htmlFor={`rename-${s.id}`}>Build Name</label>
-                    <input id={`rename-${s.id}`} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus maxLength={60} />
+                    <input id={`rename-${s.id}`} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus maxLength={60}
+                      onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setRenaming(null); focusLater([renameId(s.id), tid]); } }} />
                     <button className="btn primary" type="submit">Save</button>
                   </form>
                 ) : s.name}
