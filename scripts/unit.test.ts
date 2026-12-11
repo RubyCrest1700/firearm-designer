@@ -12220,9 +12220,12 @@ test('Parts I Own: the misspelt read never finds a part whose text says brace, e
   const ar9 = platform('ar9');
   const braceText = (p: Platform, x: Part) => searchText(p, x).toLowerCase().includes('brac');
   assert.ok(findParts('stock', ar9).here.some((f) => braceText(ar9, f.part)));
-  // One letter off "stock" finds the AR-9 stocks, never a part whose own text or slot name says brace, here or elsewhere.
+  // One letter off "stock" finds the AR-15 stocks, never a part whose own text or slot name says brace, here or elsewhere.
+  // So on the AR-9, where the slot itself says brace, it finds none of that slot's parts there; other platforms' stocks show.
   for (const q of ['stokc', 'sotck', 'stocck']) {
-    assert.ok(findParts(q, ar9).here.length > 0, q);
+    assert.ok(findParts(q, ar15).here.length > 0, q);
+    assert.ok(!findParts(q, ar9).here.some((f) => f.part.slot === 'stock'), q);
+    assert.ok(findParts(q, ar9).elsewhere.length > 0, q);
     for (const p of PLATFORMS) {
       const got = findParts(q, p);
       for (const f of [...got.here, ...got.elsewhere]) assert.ok(!braceText(f.platform, f.part), `${p.id} ${q}: ${f.part.id}`);
