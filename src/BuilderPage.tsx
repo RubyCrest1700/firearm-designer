@@ -197,7 +197,7 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
         </div>
       </div>
 
-      <Dock total={total} status={status} toBuy={ownsSome} noPrice={noPrice} estimates={estimates} next={next} onNext={setOpenSlot} legal={issues.some((i) => i.legal)} />
+      <Dock total={total} status={status} toBuy={ownsSome} noPrice={noPrice} estimates={estimates} next={next} onNext={setOpenSlot} legal={issues.some((i) => i.legal)} fix={issues.some((i) => i.severity === 'error')} />
 
       {openSlotObj && (
         <Picker
@@ -560,12 +560,23 @@ export function Summary({ platform, build, issues, aware, states, status, total,
       </section>
 
       {issues.length > 0 && (
-        <section className="card">
-          <h2 className="card-title">Compatibility</h2>
+        <section className="card" id={SUMMARY_COMPAT_ID} tabIndex={-1} aria-labelledby={`${SUMMARY_COMPAT_ID}-title`}>
+          <h2 className="card-title" id={`${SUMMARY_COMPAT_ID}-title`}>Compatibility</h2>
           <ul className="issues">
-            {issues.map((i, n) => (
-              <li key={n} className={issueClass('issue', i)}><span className="issue-tag">{issueLabel(i)}</span><span>{i.message}</span></li>
-            ))}
+            {issues.map((i, n) => {
+              const fixes = fixSlots(platform, build, owned, i);
+              // Each button names its slot; the issue's text tells two "Change Barrel" buttons apart.
+              const textId = `${SUMMARY_COMPAT_ID}-${n}`;
+              return (
+                <li key={n} className={issueClass('issue', i)}><span className="issue-tag">{issueLabel(i)}</span>
+                  {fixes.length ? (
+                    <span><span id={textId}>{i.message}</span>{fixes.map((f) => (
+                      <Fragment key={f.slot.id}> <button type="button" className="chip" aria-describedby={textId} onClick={() => onOpen(f.slot.id)}>{f.label}</button></Fragment>
+                    ))}</span>
+                  ) : <span>{i.message}</span>}
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
@@ -640,12 +651,43 @@ export function Summary({ platform, build, issues, aware, states, status, total,
   );
 }
 
-/** Scroll to the summary's Legal notice and move focus to it, so a screen reader reads it next. */
-export function toLegalNotice(doc: Pick<Document, 'getElementById'> = document) {
-  const el = doc.getElementById(SUMMARY_LEGAL_ID);
+/** Owner-approved wording (2026-12-11). */
+export const FIX_CHANGE_LABEL = 'Change';
+/** Owner-approved wording (2026-12-11). */
+export const FIX_ADD_LABEL = 'Add';
+/** Owner-approved wording (2026-12-11). */
+export const FIX_BADGE_LABEL = 'Fix';
+
+/** The summary's Compatibility card: the dock's Fix badge scrolls to it and focuses it. */
+export const SUMMARY_COMPAT_ID = 'summary-compat';
+
+/**
+ * The slots a Compatibility item offers to change, in the issue's own order and at most two: "Change <slot>" for a
+ * filled slot (the builder's own unlisted part counts), "Add <slot>" for an empty one. Conflicts and Checks only:
+ * legal points get none (a Change button beside a legal notice reads as advice), and neither do notes.
+ */
+export function fixSlots(platform: Platform, build: Build, owned: Owned, issue: Issue): { slot: Slot; label: string }[] {
+  if (issue.legal || issue.severity === 'info') return [];
+  const slots = [...new Set(issue.slots)].map((id) => platform.slots.find((s) => s.id === id)).filter((s): s is Slot => !!s).slice(0, 2);
+  return slots.map((slot) => ({ slot, label: `${build[slot.id] || owned.other.has(slot.id) ? FIX_CHANGE_LABEL : FIX_ADD_LABEL} ${slot.name}` }));
+}
+
+/** Scroll the element with this id to the middle of the screen and move focus to it, so a screen reader reads it next. */
+function toCard(id: string, doc: Pick<Document, 'getElementById'>) {
+  const el = doc.getElementById(id);
   if (!el) return;
   el.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
   el.focus({ preventScroll: true });
+}
+
+/** Scroll to the summary's Legal notice and move focus to it, so a screen reader reads it next. */
+export function toLegalNotice(doc: Pick<Document, 'getElementById'> = document) {
+  toCard(SUMMARY_LEGAL_ID, doc);
+}
+
+/** Scroll to the summary's Compatibility card and move focus to it (the dock's Fix badge). */
+export function toCompatibility(doc: Pick<Document, 'getElementById'> = document) {
+  toCard(SUMMARY_COMPAT_ID, doc);
 }
 
 /** The CSS variable holding the phone bottom bar's drawn height, so the toast can sit just above it (styles.css `.toast`). */
@@ -684,10 +726,11 @@ export function trackDockHeight(
 /**
  * The phone's bottom bar. `legal`: the build has a Legal notice, so a small badge leads to it in the summary.
  * `next`: the next required part still missing, if any; its button (on a row of its own) opens that part's picker.
+ * `fix`: the build has a conflict, so a Fix badge (before the Legal one) leads to the summary's Compatibility card.
  */
-export function Dock({ total, status, toBuy, noPrice, estimates = '', legal, next, onNext }: {
+export function Dock({ total, status, toBuy, noPrice, estimates = '', legal, fix, next, onNext }: {
   total: number; status: { cls: string; text: string }; toBuy: boolean; noPrice: string; estimates?: string; legal: boolean;
-  next?: Slot | null; onNext?: (slotId: string) => void;
+  fix?: boolean; next?: Slot | null; onNext?: (slotId: string) => void;
 }) {
   const toSummary = () => document.getElementById('summary')?.scrollIntoView({ behavior: scrollBehavior() });
   const bar = useRef<HTMLDivElement>(null);
@@ -696,7 +739,7 @@ export function Dock({ total, status, toBuy, noPrice, estimates = '', legal, nex
     <div className="dock" ref={bar} role="region" aria-label="Build total">
       <div>
         <div className="dock-total"><span className="dock-lead">{money(total)}{toBuy && <small> to buy</small>}{(estimates || noPrice) && <small> ·</small>}</span>{estimates && <> <small className="dock-note">{estimates}{noPrice && ' ·'}</small></>}{noPrice && <> <small className="dock-note">{noPrice}</small></>}</div>
-        <p className={'status ' + status.cls}>{status.text}{legal && <> <button className="dock-legal" aria-label="Legal notice: see the summary" aria-controls={SUMMARY_LEGAL_ID} onClick={() => toLegalNotice()}>Legal</button></>}</p>
+        <p className={'status ' + status.cls}>{status.text}{fix && <> <button className="dock-fix" aria-label={`${FIX_BADGE_LABEL}: see the Compatibility card`} aria-controls={SUMMARY_COMPAT_ID} onClick={() => toCompatibility()}>{FIX_BADGE_LABEL}</button></>}{legal && <> <button className="dock-legal" aria-label="Legal notice: see the summary" aria-controls={SUMMARY_LEGAL_ID} onClick={() => toLegalNotice()}>Legal</button></>}</p>
       </div>
       <button className="btn" onClick={toSummary}>Summary</button>
       <NextPart slot={next} onOpen={onNext} />

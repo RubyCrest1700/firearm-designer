@@ -11481,7 +11481,7 @@ test('the dock shows a Fix badge only with a conflict, and it jumps to the Compa
   assert.ok(both.indexOf('dock-fix') < both.indexOf('dock-legal'));
   // Conflicts only: Checks alone (and legal points, which are Checks) don't show it. The builder works it out from the issues.
   const src = readFileSync('src/BuilderPage.tsx', 'utf8');
-  assert.match(src, /<Dock [^>]*\bfix=\{issues\.some\(\(i\) => i\.severity === 'error'\)\}/);
+  assert.ok(src.match(/<Dock [^\n]*/)?.[0].includes(" fix={issues.some((i) => i.severity === 'error')} "), 'the builder passes fix');
   assert.ok(src.includes('onClick={() => toCompatibility()}'));
   // The badge looks like the Legal badge: the same rule.
   const css = readFileSync('src/styles.css', 'utf8');
