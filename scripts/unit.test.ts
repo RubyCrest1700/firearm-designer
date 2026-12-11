@@ -10267,3 +10267,54 @@ test("the app's main landmark is focusable only once the skip link is used, and 
   // The generated pages have no focus code, so their main keeps tabindex -1 (pinned in the generated-pages test above).
   assert.ok(indexPage().includes('<main id="main" class="wrap" tabindex="-1">'));
 });
+
+// Totals are parts only (owner-approved wording, 2026-12-10; D2 option A): one line under the builder's total and one
+// on every platform page's starter-builds line, from one constant, and nowhere else.
+const TOTAL_EXCLUDES_TEXT = 'Parts only. Shipping, tax and any FFL transfer fee are extra.';
+
+test('the parts-only note is one owner-approved constant with that exact text', () => {
+  assert.equal(Engine.TOTAL_EXCLUDES, TOTAL_EXCLUDES_TEXT);
+  const src = readFileSync('src/engine.ts', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes(`/** Owner-approved wording (2026-12-10). */\nexport const TOTAL_EXCLUDES = '${TOTAL_EXCLUDES_TEXT}';`), 'declared once with its comment');
+  // The words are written once in the site's source (the constant) and used only by the builder and the generated pages.
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? files(`${dir}/${e.name}`) : /\.(tsx?|css|html)$/.test(e.name) ? [`${dir}/${e.name}`] : []);
+  const all = files('src');
+  assert.deepEqual(all.filter((f) => readFileSync(f, 'utf8').includes(TOTAL_EXCLUDES_TEXT)), ['src/engine.ts']);
+  assert.deepEqual(all.filter((f) => readFileSync(f, 'utf8').includes('TOTAL_EXCLUDES')).sort(), ['src/BuilderPage.tsx', 'src/engine.ts', 'src/guides/render.ts']);
+});
+
+test("the builder's total card says once, right under the total line, that the total is parts only", () => {
+  for (const p of PLATFORMS) {
+    for (const sel of [baseSelection(p), {} as Selection]) {
+      const html = summaryHtml(p, sel);
+      assert.equal(html.split(TOTAL_EXCLUDES_TEXT).length - 1, 1, p.id);
+      const card = html.slice(html.indexOf('<section class="card total-card">'));
+      const sub = card.indexOf('<p class="total-sub">');
+      const note = card.indexOf(`<p class="total-sub">${TOTAL_EXCLUDES_TEXT}</p>`);
+      assert.ok(sub >= 0 && note > sub, `${p.id}: a muted line after the parts and retailers line`);
+      assert.ok(note < card.indexOf('<p class="status'), `${p.id}: before the status line`);
+    }
+  }
+});
+
+test('every generated platform page says once, by its starter builds line, that the prices are parts only', () => {
+  assert.equal(PAGE_VIEWS.length, PLATFORMS.reduce((n, p) => n + 1 + (p.models?.length ?? 0), 0));
+  assert.ok(PAGE_VIEWS.length > 0);
+  for (const v of PAGE_VIEWS) {
+    const html = platformPage(v);
+    assert.equal(html.split(TOTAL_EXCLUDES_TEXT).length - 1, 1, v.pageId);
+    const section = html.slice(html.indexOf('<h2>Start from a Complete Build</h2>'), html.indexOf('<div class="starters">'));
+    assert.ok(section.includes(`<p class="muted">${TOTAL_EXCLUDES_TEXT}</p>`), `${v.pageId}: right after the "from $X" line`);
+    assert.ok(section.indexOf('every part already fits, from ') < section.indexOf(TOTAL_EXCLUDES_TEXT), v.pageId);
+  }
+});
+
+test('the parts-only note is not in the share service', () => {
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.name === 'node_modules' ? [] : e.isDirectory() ? files(`${dir}/${e.name}`) : [`${dir}/${e.name}`]);
+  for (const f of files('worker')) {
+    const text = readFileSync(f, 'utf8');
+    assert.ok(!text.includes(TOTAL_EXCLUDES_TEXT) && !text.includes('TOTAL_EXCLUDES') && !/transfer fee/i.test(text), f);
+  }
+});

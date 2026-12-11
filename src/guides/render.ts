@@ -5,7 +5,7 @@
  */
 import { PLATFORMS, PRICES_READ_AT } from '../data';
 import { NEW_TAB_NOTE, buyUrl, retailerName, storeLinkText } from '../data/retailers';
-import { OUT_OF_STOCK_LABEL, bestOffer, estimateNote, estimatedCount, isEstimate, isLiveOutOfStock, money, noPriceNote, partsLabel, presetSelection, priceLabel, priceText, unpricedCount, worst } from '../engine';
+import { OUT_OF_STOCK_LABEL, TOTAL_EXCLUDES, bestOffer, estimateNote, estimatedCount, isEstimate, isLiveOutOfStock, money, noPriceNote, partsLabel, presetSelection, priceLabel, priceText, unpricedCount, worst } from '../engine';
 import type { Part, Platform, Severity, Tier } from '../types';
 import { GUIDES, type AcrossChart, type FitChart, type Guide, type PairChart } from './content';
 import { nameWithArticle, titleCase } from '../text';
@@ -543,6 +543,7 @@ export function platformPage(platform: PageView) {
     <section>
       <h2>Start from a Complete Build</h2>
       <p class="muted">Three ${esc(platform.name)} builds where every part already fits, from ${money(budget)}${budgetNote ? ` (${esc(budgetNote)})` : ''}.${budgetEstimates ? ` ${esc(budgetEstimates)}.` : ''} Open one in the builder and swap anything you like.</p>
+      <p class="muted">${esc(TOTAL_EXCLUDES)}</p>
       <div class="starters">${startersHtml(platform)}</div>
       ${starterListHtml(platform)}
     </section>
