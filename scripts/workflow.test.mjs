@@ -253,3 +253,137 @@ test('the Worker workflow header names the production environment and its five s
   for (const s of SECRETS) assert.ok(header.includes(s), s);
   assert.doesNotMatch(header, /salt/i);
 });
+
+/** Every workflow's text by file name, with Windows line endings evened out. */
+const WORKFLOW_FILES = ['check-links.yml', 'delete-merged-branches.yml', 'deploy-worker.yml', 'deploy.yml', 'read-weights.yml'];
+const workflows = Object.fromEntries(WORKFLOW_FILES.map((f) => [f, readFileSync(new URL(`../.github/workflows/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')]));
+/** Each job's text by name: job names sit at two spaces under `jobs:`, and a job runs to the next one. */
+const jobsOf = (text) => {
+  const body = text.slice(text.indexOf('\njobs:\n') + '\njobs:\n'.length);
+  const names = [...body.matchAll(/^ {2}([\w-]+):$/gm)];
+  return Object.fromEntries(names.map((m, i) => [m[1], body.slice(m.index, names[i + 1]?.index)]));
+};
+const usesIn = (text) => [...text.matchAll(/^\s*(?:- )?uses: (.*)$/gm)].map((m) => m[1]);
+
+test('every workflow file is covered by these checks', async () => {
+  // A new workflow has to be added here, so its actions get pinned too.
+  const { readdirSync } = await import('node:fs');
+  assert.deepEqual(readdirSync(new URL('../.github/workflows/', import.meta.url)).sort(), WORKFLOW_FILES);
+});
+
+test('every action the site workflows use is pinned to a full commit, with its version beside it', () => {
+  // The commit each version tag pointed at on 2026-12-11; the floating major tags pointed at the same commits.
+  const CHECKOUT = 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0';
+  const SETUP_NODE = 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0';
+  assert.deepEqual(usesIn(workflows['deploy.yml']), [
+    CHECKOUT, SETUP_NODE,
+    CHECKOUT, SETUP_NODE,
+    'actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1',
+    'actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5',
+  ]);
+  assert.deepEqual(usesIn(workflows['check-links.yml']), [CHECKOUT, SETUP_NODE]);
+  assert.deepEqual(usesIn(workflows['read-weights.yml']), [CHECKOUT, SETUP_NODE]);
+  // It runs only gh and shell, so there is nothing to pin.
+  assert.deepEqual(usesIn(workflows['delete-merged-branches.yml']), []);
+  for (const f of WORKFLOW_FILES) for (const u of usesIn(workflows[f])) assert.match(u, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, `${f}: ${u}`);
+});
+
+test('one action and version is pinned to the same commit in every workflow', () => {
+  const seen = new Map();
+  for (const f of WORKFLOW_FILES) for (const u of usesIn(workflows[f])) {
+    const m = u.match(/^(\S+)@(\S+) # (\S+)$/);
+    assert.ok(m, `${f}: ${u} has no version comment`);
+    const [, action, sha, version] = m;
+    const key = `${action} ${version}`;
+    assert.equal(seen.get(key) ?? sha, sha, `${f}: ${key}`);
+    seen.set(key, sha);
+  }
+});
+
+test('every job in every workflow has its own time limit', () => {
+  for (const f of WORKFLOW_FILES) {
+    const jobs = jobsOf(workflows[f]);
+    assert.ok(Object.keys(jobs).length >= 1, f);
+    for (const [name, job] of Object.entries(jobs)) assert.match(job, /^ {4}timeout-minutes: \d+$/m, `${f}: ${name}`);
+  }
+});
+
+test('the site deploy jobs stop well past their normal run time', () => {
+  // Early December 2026: prices took 7 to 8 minutes, build at most 85 seconds, deploy at most 15 seconds.
+  // deploy-pages waits up to 10 minutes for Pages by itself, so the deploy job's limit sits above that.
+  const jobs = jobsOf(workflows['deploy.yml']);
+  assert.deepEqual(Object.keys(jobs), ['prices', 'build', 'deploy']);
+  const limit = (job) => Number(job.match(/^ {4}timeout-minutes: (\d+)$/m)[1]);
+  assert.equal(limit(jobs.prices), 45);
+  assert.equal(limit(jobs.build), 20);
+  assert.equal(limit(jobs.deploy), 15);
+  assert.equal(limit(jobsOf(workflows['check-links.yml']).links), 30);
+  assert.equal(limit(jobsOf(workflows['read-weights.yml']).read), 30);
+  assert.equal(limit(jobsOf(workflows['delete-merged-branches.yml']).cleanup), 15);
+});
+
+test('the site workflows keep their triggers, permissions and queues as they were', () => {
+  // Everything from `on:` to `jobs:`, as it stood on 2026-12-11. Pinning the actions changed none of it.
+  const head = (f) => workflows[f].slice(workflows[f].indexOf('\non:\n') + 1, workflows[f].indexOf('\n\njobs:\n') + 1);
+  assert.equal(head('deploy.yml'), `on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 8 * * *' # daily; GitHub often starts it hours late
+  workflow_dispatch:
+    inputs:
+      update_prices:
+        description: 'Refresh prices before building'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-\${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+`);
+  assert.equal(head('check-links.yml'), `on:
+  schedule:
+    - cron: '41 9 * * 1' # Mondays, after the nightly price refresh
+  workflow_dispatch:
+  pull_request:
+    paths: ['data/sources.json', 'src/**', 'scripts/check-links.mjs', '.github/workflows/check-links.yml']
+
+permissions:
+  contents: read
+`);
+  assert.equal(head('read-weights.yml'), `on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['scripts/read-weights.mjs', '.github/workflows/read-weights.yml']
+
+permissions:
+  contents: read
+`);
+  assert.equal(head('delete-merged-branches.yml'), `on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry Run (only list what would be deleted)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: read
+`);
+});
+
+test('the site deploy jobs keep their own permissions as they were', () => {
+  const jobs = jobsOf(workflows['deploy.yml']);
+  const perms = (job) => job.match(/^ {4}permissions:\n((?: {6}.*\n)+)/m)?.[1];
+  assert.equal(perms(jobs.prices), '      contents: write\n');
+  assert.equal(perms(jobs.build), undefined);
+  assert.equal(perms(jobs.deploy), '      pages: write\n      id-token: write\n');
+  for (const f of ['check-links.yml', 'read-weights.yml', 'delete-merged-branches.yml']) {
+    for (const [name, job] of Object.entries(jobsOf(workflows[f]))) assert.doesNotMatch(job, /^ {4}permissions:/m, `${f}: ${name}`);
+  }
+});
