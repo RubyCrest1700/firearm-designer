@@ -11042,3 +11042,53 @@ test('the interface audit reads no nightly file: no data imports, and prices and
   assert.deepEqual(interfaceValueProblems(stripped), interfaceValueProblems(PLATFORMS));
   assert.ok(NEEDS.length > 0);
 });
+
+test('the interface audit still has each of the 29 interfaces it checked before', () => {
+  const ORIGINAL: [string, string, string, string, string][] = [
+    ['ar15', 'barrel', 'thread', 'muzzle', 'thread'], ['ar15', 'barrel', 'journal', 'gasblock', 'journal'],
+    ['ar15', 'barrel', 'gas', 'gastube', 'length'], ['ar15', 'barrel', 'bolt', 'bcg', 'bolt'],
+    ['ar10', 'barrel', 'thread', 'muzzle', 'thread'], ['ar9', 'lower', 'mag', 'mag', 'family'],
+    ['ar10', 'barrel', 'journal', 'gasblock', 'journal'], ['ar10', 'barrel', 'gas', 'gastube', 'length'],
+    ['glock9', 'barrel', 'thread', 'muzzle', 'thread'], ['glock9', 'slide', 'family', 'barrel', 'family'],
+    ['glock9', 'slide', 'bbl', 'barrel', 'len'], ['glock9', 'slide', 'family', 'spk', 'family'],
+    ['glock9', 'slide', 'rsa', 'rsa', 'rsa'], ['glock43x', 'slide', 'len', 'barrel', 'len'],
+    ['p320', 'slide', 'length', 'barrel', 'length'], ['p320', 'slide', 'caliber', 'barrel', 'caliber'],
+    ['p320', 'slide', 'length', 'spring', 'length'], ['glock20', 'barrel', 'thread', 'muzzle', 'thread'],
+    ['glock20', 'slide', 'cal', 'barrel', 'cal'], ['glock20', 'slide', 'rsa', 'rsa', 'rsa'],
+    ['glock20', 'slide', 'cal', 'mag', 'cal'], ['p365', 'slide', 'barrelLen', 'barrel', 'len'],
+    ['p365', 'slide', 'springLen', 'spring', 'len'], ['mp2', 'slide', 'size', 'barrel', 'size'],
+    ['mp2', 'slide', 'size', 'rsa', 'size'], ['mp2', 'barrel', 'thread', 'muzzle', 'thread'],
+    ['hellcat', 'slide', 'size', 'barrel', 'size'], ['hellcat', 'slide', 'size', 'rsa', 'size'],
+    ['hellcat', 'barrel', 'thread', 'muzzle', 'thread'],
+  ];
+  assert.equal(ORIGINAL.length, 29);
+  for (const [id, a, ka, b, kb] of ORIGINAL)
+    assert.ok(IFACES.some((f) => f.platform === id && f.a === a && f.b === b && f.label === `${a}.${ka} = ${b}.${kb}`), `${id} ${a}.${ka} = ${b}.${kb}`);
+});
+
+test('the interface audit checks the remaining fit values: AR-10 patterns and families, P320 slide caliber, AR-9 hold-open', () => {
+  const cases: [string, Part, RegExp][] = [
+    ['ar10', seed('ar10', 'a10-lower-aero', { pattern: 'DPMS-high' }), /a10-lower-aero-seeded has pattern="DPMS-high"/],
+    ['ar10', seed('ar10', 'a10-hg-atlas', { pattern: undefined }), /a10-hg-atlas-seeded has pattern=undefined/],
+    ['ar10', seed('ar10', 'a10-ch-dpms', { family: undefined }), /a10-ch-dpms-seeded has family=undefined/],
+    ['ar10', seed('ar10', 'a10-mag-pmag', { family: undefined }), /a10-mag-pmag-seeded has family=undefined/],
+    // p320.ts tests slide caliber === '.45 ACP', so a slide spelled '45' would take the 9mm grip silently.
+    ['p320', seed('p320', 'p-slide-45', { caliber: '45' }), /p-slide-45-seeded has caliber="45"/],
+    // ar9.ts tests lrbho === 'aero', so a misspelled EPC-9 lower would take a standard parts kit silently.
+    ['ar9', seed('ar9', 'a9-lower-aero', { lrbho: 'Aero' }), /a9-lower-aero-seeded has lrbho="Aero"/],
+  ];
+  for (const [id, part, want] of cases) {
+    const problems = interfaceValueProblems(auditWith(id, withParts(part)));
+    assert.ok(problems.some((l) => want.test(l)), `${part.id}: ${problems.join(' | ') || 'no problems'}`);
+  }
+  // A lower with no hold-open of its own (like the Colt-magazine a9-lower-spikes) is fine.
+  assert.deepEqual(interfaceValueProblems(auditWith('ar9', withParts(seed('ar9', 'a9-lower-psa', { lrbho: undefined })))), []);
+  assert.ok(NEEDS.some((n) => n.platform === 'p320' && n.slot === 'slide' && n.attr === 'caliber'));
+  assert.ok(NEEDS.some((n) => n.platform === 'ar9' && n.slot === 'lower' && n.attr === 'lrbho'));
+});
+
+test('the interface audit reports a checked slot that has no parts left', () => {
+  const cat = auditWith('ar10', (p) => ({ ...p, parts: p.parts.filter((x) => x.slot !== 'charging') }));
+  assert.ok(interfaceValueProblems(cat).includes('ar10: no parts in charging (charging.family)'), interfaceValueProblems(cat).join(' | '));
+  assert.ok(auditInterfaces(cat).problems.some((l) => l.startsWith('ar10: no parts in charging')), auditInterfaces(cat).problems.join(' | '));
+});
