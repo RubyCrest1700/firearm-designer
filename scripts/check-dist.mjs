@@ -9,27 +9,39 @@
 // url() in its <style> blocks and linked stylesheets (fonts) and each og:image on the site's own address is a file in
 // dist. og/c/ cards are skipped: the Worker serves those. External addresses, mailto:, tel:, javascript: and data:
 // are ignored. Then every sitemap URL must be a page in dist whose canonical is that URL and which is not noindex.
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 
 const ROOT_PAGES = ['/', '/404.html', '/feedback/'];
 const SKIPPED = '/og/c/';
 
-const decodeEntities = (s) =>
-  s.replace(/&(#x[0-9a-f]+|#\d+|amp|quot|apos|lt|gt);/gi, (m, e) => {
-    const k = e.toLowerCase();
-    if (k[0] === '#') return String.fromCodePoint(k[1] === 'x' ? parseInt(k.slice(2), 16) : Number(k.slice(1)));
-    return { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' }[k];
-  });
+/** The text with its character references decoded, or null when one names no code point (&#x110000; and up). */
+const decodeEntities = (s) => {
+  try {
+    return s.replace(/&(#x[0-9a-f]+|#\d+|amp|quot|apos|lt|gt);/gi, (m, e) => {
+      const k = e.toLowerCase();
+      if (k[0] === '#') return String.fromCodePoint(k[1] === 'x' ? parseInt(k.slice(2), 16) : Number(k.slice(1)));
+      return { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' }[k];
+    });
+  } catch {
+    return null;
+  }
+};
 
-/** Every tag's name and attributes, outside comments and script bodies. */
+/** Every tag's name and attributes, outside comments and script bodies, plus attributes that wouldn't decode. */
 const tags = (html) => {
   const clean = html.replace(/<!--[\s\S]*?-->/g, '').replace(/(<script\b[^>]*>)[\s\S]*?<\/script>/gi, '$1</script>');
   const out = [];
   for (const t of clean.matchAll(/<([a-zA-Z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g)) {
     const attrs = {};
-    for (const a of t[2].matchAll(/([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) attrs[a[1].toLowerCase()] = decodeEntities(a[2] ?? a[3] ?? a[4]);
-    out.push({ name: t[1].toLowerCase(), attrs });
+    const bad = [];
+    for (const a of t[2].matchAll(/([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
+      const raw = a[2] ?? a[3] ?? a[4];
+      const value = decodeEntities(raw);
+      if (value === null) bad.push(`${a[1].toLowerCase()}="${raw}"`);
+      else attrs[a[1].toLowerCase()] = value;
+    }
+    out.push({ name: t[1].toLowerCase(), attrs, bad });
   }
   return out;
 };
@@ -58,10 +70,26 @@ export function checkDist({ dist, site }) {
     const want = resolve(root, `.${decoded.endsWith('/') ? `${decoded}index.html` : decoded}`);
     if (want !== root && !want.startsWith(root + sep)) return { error: 'points outside dist' };
     const shown = `dist/${relative(root, want).split(sep).join('/')}`;
-    if (existsSync(want) && statSync(want).isFile()) return { file: want, shown };
+    if (isFile(want)) return { file: want, shown };
     const index = join(want, 'index.html');
-    if (existsSync(index) && statSync(index).isFile()) return { file: index, shown };
+    if (isFile(index)) return { file: index, shown };
     return { error: `has no file at ${shown}` };
+  };
+
+  /**
+   * Whether a file under dist is there with every folder and file name in the same letter case. GitHub Pages is case
+   * sensitive, Windows isn't, so the check compares names itself.
+   */
+  const names = new Map();
+  const isFile = (file) => {
+    if (!existsSync(file) || !statSync(file).isFile()) return false;
+    let dir = root;
+    for (const part of relative(root, file).split(sep)) {
+      if (!names.has(dir)) names.set(dir, new Set(readdirSync(dir)));
+      if (!names.get(dir).has(part)) return false;
+      dir = join(dir, part);
+    }
+    return true;
   };
 
   /** The site path a reference points to, or null when it isn't on this site (or is an og/c/ card). */
@@ -77,10 +105,11 @@ export function checkDist({ dist, site }) {
     return { path: url.pathname };
   };
 
-  const visit = (path) => {
-    if (seen.has(path)) return;
-    seen.add(path);
-    queue.push(path);
+  /** Queues a page file (once) for checking. */
+  const visit = (file) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    queue.push(file);
   };
 
   const checkRef = (where, ref, base, follow) => {
@@ -92,7 +121,7 @@ export function checkDist({ dist, site }) {
       problems.push(`Broken link on ${where}: "${ref}" ${found.error}`);
       return;
     }
-    if (follow && found.file.endsWith('.html')) visit(pathOf(found.file));
+    if (follow && found.file.endsWith('.html')) visit(found.file);
   };
 
   const pathOf = (file) => {
@@ -109,31 +138,40 @@ export function checkDist({ dist, site }) {
   };
 
   const sitemapFile = join(root, 'sitemap.xml');
-  const sitemap = existsSync(sitemapFile)
-    ? [...readFileSync(sitemapFile, 'utf8').matchAll(/<loc>\s*([^<]*?)\s*<\/loc>/g)].map((m) => decodeEntities(m[1]))
-    : null;
-  if (!sitemap) problems.push('No dist/sitemap.xml');
+  let sitemap = null;
+  if (existsSync(sitemapFile)) {
+    sitemap = [];
+    for (const m of readFileSync(sitemapFile, 'utf8').matchAll(/<loc>\s*([^<]*?)\s*<\/loc>/g)) {
+      const loc = decodeEntities(m[1]);
+      if (loc === null) problems.push(`Bad character reference in dist/sitemap.xml: "${m[1]}"`);
+      else sitemap.push(loc);
+    }
+  } else problems.push('No dist/sitemap.xml');
 
-  for (const p of ROOT_PAGES) if (!fileFor(p).error) visit(p);
+  for (const p of ROOT_PAGES) {
+    const found = fileFor(p);
+    if (!found.error) visit(found.file);
+  }
   const sitemapPages = new Map();
   for (const loc of sitemap ?? []) {
     const own = ownPath(loc, origin);
     const found = own?.path ? fileFor(own.path) : { error: 'not on this site' };
     if (!found.error) {
       sitemapPages.set(loc, found.file);
-      visit(pathOf(found.file));
+      visit(found.file);
     }
   }
 
   const heads = new Map();
   for (let i = 0; i < queue.length; i += 1) {
-    const path = queue[i];
-    const found = fileFor(path);
-    const html = readFileSync(found.file, 'utf8');
+    const file = queue[i];
+    const path = pathOf(file);
+    const html = readFileSync(file, 'utf8');
     const base = origin + path;
     const head = { canonical: null, noindex: false };
     const images = [];
-    for (const { name, attrs } of tags(html)) {
+    for (const { name, attrs, bad } of tags(html)) {
+      for (const b of bad) problems.push(`Bad character reference on ${path}: ${b}`);
       const rel = (attrs.rel ?? '').toLowerCase().split(/\s+/);
       if (name === 'link' && rel.includes('canonical')) {
         head.canonical = attrs.href ?? '';
@@ -160,7 +198,7 @@ export function checkDist({ dist, site }) {
       const img = own.error ? own : fileFor(own.path);
       if (img.error) problems.push(`Missing og:image on ${path}: "${image}" ${img.error}`);
     }
-    heads.set(found.file, head);
+    heads.set(file, head);
   }
 
   for (const loc of sitemap ?? []) {
@@ -171,14 +209,15 @@ export function checkDist({ dist, site }) {
       else problems.push(`Sitemap URL ${loc} has no page: ${fileFor(own.path).error.replace(/^has /, '')}`);
       continue;
     }
-    const head = heads.get(file);
+    // Every sitemap page was queued above and read in the loop, so its head is there.
+    const head = heads.get(file) ?? { canonical: null, noindex: false };
     if (!head.canonical) problems.push(`Sitemap URL ${loc} has no canonical link`);
     else if (head.canonical !== loc) problems.push(`Sitemap URL ${loc} has canonical ${head.canonical}, not itself`);
     if (head.noindex) problems.push(`Sitemap URL ${loc} is marked noindex`);
   }
 
   // A page that links the same missing file twice (a font preloaded and used in its <style>) lists it once.
-  return { problems: [...new Set(problems)], pages: [...seen].sort(), links, ogImages, sitemapUrls: sitemap?.length ?? 0 };
+  return { problems: [...new Set(problems)], pages: [...seen].map(pathOf).sort(), links, ogImages, sitemapUrls: sitemap?.length ?? 0 };
 }
 
 /** The text to print and the exit code. */
