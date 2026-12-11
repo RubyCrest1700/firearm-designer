@@ -12232,3 +12232,66 @@ test('Parts I Own: the misspelt read never finds a part whose text says brace, e
     }
   }
 });
+
+test('Parts I Own: a word one letter from a brace word is read only as typed, while the other words may still be misspelt', () => {
+  // bravo (braco) and brake (brace) are one letter from a brace word; they now match as typed and the misspelt word beside them is read.
+  assert.ok(hereIds('bravo compny').length > 0);
+  for (const id of hereIds('bravo compny')) assert.equal(part(ar15, id).brand, 'Bravo Company', id);
+  assert.deepEqual(hereIds('bravo compny').slice().sort(), hereIds('bravo company').slice().sort());
+  assert.ok(hereIds('muzle brake').includes('ar-mz-vg6'));
+  assert.deepEqual(hereIds('muzle brake').slice().sort(), hereIds('muzzle brake').slice().sort());
+  // Such a word gets no allowance of its own: brase is one letter from brake but finds nothing, beside a right or a misspelt word.
+  for (const p of PLATFORMS)
+    for (const q of ['muzzle brase', 'muzle brase', 'bravo brase', 'brase brake', 'glcok brase', 'brase', 'breace', 'brack'])
+      assert.deepEqual(findParts(q, p), NOTHING, `${p.id} ${q}`);
+  // A real brace word anywhere in the query still means no misspelt read at all.
+  for (const p of PLATFORMS) for (const q of ['brace compny', 'muzle brace', 'braces glcok', 'brac muzle'])
+    assert.deepEqual(findParts(q, p), NOTHING, `${p.id} ${q}`);
+});
+
+test('Parts I Own: the misspelt read never finds a part marked as a brace, whatever its name and slot say', (t) => {
+  const brace = findPart(t, ar15, 'typo-brace', 'Zzqxy Holder', { attrs: { brace: true } });
+  const plain = findPart(t, ar15, 'typo-plain', 'Zzqxy Holder Two');
+  const run = (q: string) => hereIds(q).filter((id) => id.startsWith('syn-find-typo-'));
+  // Neither name nor slot (Barrel) says brace; as typed both are found.
+  assert.deepEqual(run('zzqxy holder').sort(), [brace.id, plain.id].sort());
+  assert.deepEqual(run('zzqxy holdre'), [plain.id]);
+  assert.deepEqual(run('zzqxy hloder'), [plain.id]);
+});
+
+test('Parts I Own: a quoted query is read misspelt without its quotes', () => {
+  const glock9 = platform('glock9');
+  assert.ok(hereIds('"glcok 19"', glock9).includes('g19-frame-g3'));
+  assert.deepEqual(hereIds('"glcok 19"', glock9), hereIds('glcok 19', glock9));
+  assert.deepEqual(hereIds("'glcok 19'", glock9), hereIds('glcok 19', glock9));
+});
+
+test('Parts I Own: a misspelt word may stand for a slot name word, never for a word only in the specs or part number', (t) => {
+  const slotted = findPart(t, ar15, 'typo-slot', 'Zzqxy Piece', { slot: 'handguard' });
+  const specced = findPart(t, ar15, 'typo-spec', 'Zzqxy Widget', { specs: ['Cerakoted', 'Anodized'], mpn: 'QWERTYU' });
+  const run = (q: string) => hereIds(q).filter((id) => id.startsWith('syn-find-typo-'));
+  // The slot name (Handguard) is not in the part's own name.
+  assert.deepEqual(run('zzqxy handgaurd'), [slotted.id]);
+  assert.deepEqual(run('zzqxy handguard'), [slotted.id]);
+  // Words only in the specs or part number are found as typed, never misspelt.
+  assert.deepEqual(run('zzqxy cerakoted'), [specced.id]);
+  assert.deepEqual(run('zzqxy anodized'), [specced.id]);
+  assert.deepEqual(run('zzqxy qwertyu'), [specced.id]);
+  for (const q of ['zzqxy cerakotd', 'zzqxy anodzied', 'zzqxy qwretyu', 'zzqxy qwertyy']) assert.deepEqual(run(q), [], q);
+});
+
+test('Parts I Own: a word with a digit is never misspelt, even one keystroke from a real model', () => {
+  // SureFire's X300U-A is in the catalog; x300v is one letter off x300u and finds nothing.
+  assert.ok(PLATFORMS.some((p) => p.parts.some((x) => x.brand === 'SureFire' && x.name.startsWith('X300U'))));
+  assert.ok(hereIds('surefire x300u', platform('glock9')).length > 0);
+  for (const p of PLATFORMS) for (const q of ['surefire x300v', 'surefire x3o0u', 'surefre x300v', 'x300v'])
+    assert.deepEqual(findParts(q, p), NOTHING, `${p.id} ${q}`);
+});
+
+test('Parts I Own: a misspelt conversion word finds nothing', () => {
+  // No part says switch or sear; "auto" is in the catalog (an M16 Auto Rated carrier, 10mm Auto), but is too short to be misspelt toward.
+  for (const w of ['switch', 'switches', 'sear']) assert.ok(!anyPartWord(w), w);
+  assert.ok(anyPartWord('auto'));
+  for (const p of PLATFORMS) for (const q of ['swtich', 'swich', 'switchs', 'auto saer', 'autoo sear', 'auto-sear', 'glock swtich', 'drop in auot sear'])
+    assert.deepEqual(findParts(q, p), NOTHING, `${p.id} ${q}`);
+});
