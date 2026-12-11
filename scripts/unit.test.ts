@@ -11649,7 +11649,7 @@ test('hovering the picker chart keeps the low note in the layout, hidden, so the
   assert.equal(read(null, note), '<span class="pc-read">$300.00 → <b>$280.00</b><span class="pc-low"> · Low $250.00 on Nov 15</span></span>');
   // Hovering: the day's price, with the low note still there but hidden (visibility, not display) and kept from screen readers.
   assert.equal(read(['2026-11-15', 1099], note),
-    '<span class="pc-read">Nov 15<!-- -->: <b>$1,099.00</b><span class="pc-low off" aria-hidden="true"> · Low $250.00 on Nov 15</span></span>');
+    '<span class="pc-read">Nov 15: <b>$1,099.00</b><span class="pc-low off" aria-hidden="true"> · Low $250.00 on Nov 15</span></span>');
   const css = readFileSync('src/styles.css', 'utf8');
   assert.match(css, /\.price-chart \.pc-low\.off \{ visibility: hidden; \}/);
   assert.doesNotMatch(css, /\.pc-low[^{]*\{[^}]*display: none/);
@@ -11660,7 +11660,7 @@ test('hovering the picker chart keeps the low note in the layout, hidden, so the
 test('hovering shows "date: price" exactly as before, and with no low note nothing else is added', () => {
   const read = (hover: [string, number] | null) =>
     renderToStaticMarkup(createElement(Chart.ChartReading, { hover, first: 300, last: 280, lowNote: '' }));
-  assert.equal(read(['2026-11-15', 1099]), '<span class="pc-read">Nov 15<!-- -->: <b>$1,099.00</b></span>');
+  assert.equal(read(['2026-11-15', 1099]), '<span class="pc-read">Nov 15: <b>$1,099.00</b></span>');
   assert.equal(read(null), '<span class="pc-read">$300.00 → <b>$280.00</b></span>');
   // The saved page's chart (no showLow) renders its caption exactly as on the base branch.
   assert.ok(lowChart(LOW_POINTS, false).includes('<span class="pc-read">$300.00 → <b>$280.00</b></span>'));

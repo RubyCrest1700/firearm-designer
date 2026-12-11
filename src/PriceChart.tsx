@@ -19,6 +19,19 @@ export function lowPoint(points: Point[]): Point | null {
 }
 
 /**
+ * The caption's reading: the day's price while hovering, else first → last. A low note stays in the layout while
+ * hovering, hidden (visibility, not display), so the caption keeps its height and the plot doesn't jump under a finger.
+ */
+export function ChartReading({ hover, first, last, lowNote }: { hover: Point | null; first: number; last: number; lowNote: string }) {
+  return (
+    <span className="pc-read">
+      {hover ? <>{fmtDay(hover[0])}: <b>{money(hover[1])}</b></> : <>{money(first)} → <b>{money(last)}</b></>}
+      {lowNote && <span className={hover ? 'pc-low off' : 'pc-low'} aria-hidden={hover ? true : undefined}>{` · ${lowNote}`}</span>}
+    </span>
+  );
+}
+
+/**
  * Price over time as a step line: prices hold until the night they change. Hover or touch shows the
  * price on that day. One series, so no legend; the caption names it. With showLow (the picker's chart), the caption
  * and its screen-reader summary also name the lowest point drawn, when it is below today's price.
@@ -60,7 +73,7 @@ export function PriceChart({ points, label, height = 56, showLow = false }: { po
     <figure className={'price-chart ' + trend}>
       <figcaption>
         <span>{label}</span>
-        <span className="pc-read">{h ? <>{fmtDay(h[0])}: <b>{money(h[1])}</b></> : <>{money(first)} → <b>{money(last)}</b>{lowNote && ` · ${lowNote}`}</>}</span>
+        <ChartReading hover={h} first={first} last={last} lowNote={lowNote} />
       </figcaption>
       <div className="pc-plot">
       <svg ref={ref} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img"
