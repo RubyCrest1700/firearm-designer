@@ -164,7 +164,7 @@ export function Candidate({ part, open, issues, sev, selected, owned, onChoose, 
       {showPrices && part.offers.length > 0 && (
         <div className="offers-wrap">
           {/* Only under a live price: the chart ends at the last live low, which an estimate shown instead may not match. */}
-          {hasHistory(part) && best && !isEstimate(best) && <PriceChart points={partSeries(part, daysAgo(90))} label="Best Price, Last 90 Days" />}
+          {hasHistory(part) && best && !isEstimate(best) && <PriceChart points={partSeries(part, daysAgo(90))} label="Best Price, Last 90 Days" showLow />}
           <table className="offers">
             <thead><tr><th>Retailer</th><th className="num">Price</th><th>Stock</th><th>Checked</th><th><span className="sr">Link</span></th></tr></thead>
             <tbody>
