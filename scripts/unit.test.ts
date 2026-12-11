@@ -10923,3 +10923,122 @@ test('the part is honoured only on the bare builder links the site writes, never
     else delete (globalThis as { location?: unknown }).location;
   }
 });
+
+// Interface audit coverage (check-data, scripts/interface-audit.ts): the fit rules it used to skip.
+import { IFACES, NEEDS, auditInterfaces, interfaceValueProblems } from './interface-audit';
+
+/** The catalog with `id`'s builder changed by `change`. */
+const auditWith = (id: string, change: (p: Platform) => Platform) => PLATFORMS.map((p) => (p.id === id ? change(p) : p));
+/** A builder with extra parts added. */
+const withParts = (...extra: Part[]) => (p: Platform): Platform => ({ ...p, parts: [...p.parts, ...extra] });
+/** A builder whose rules have lost their hard conflicts between two slots. */
+const losingRule = (sa: string, sb: string) => (p: Platform): Platform =>
+  ({ ...p, rules: (b, place) => p.rules(b, place).filter((i) => !(i.severity === 'error' && i.slots.includes(sa) && i.slots.includes(sb))) });
+/** A copy of one of the builder's parts under a new id, with some attrs changed (undefined removes one). */
+const seed = (id: string, from: string, attrs: Record<string, unknown>): Part => {
+  const base = PLATFORMS.find((p) => p.id === id)!.parts.find((x) => x.id === from)!;
+  const next = { ...base.attrs, ...attrs } as Record<string, unknown>;
+  for (const [k, v] of Object.entries(attrs)) if (v === undefined) delete next[k];
+  return { ...base, id: `${from}-seeded`, sameAs: undefined, attrs: next as Part['attrs'] };
+};
+
+// Each newly covered rule: [builder, slot a, slot b, a seeded part that makes the catalog hold a conflicting pair
+// (none where the catalog already has one)].
+const NEW_RULES: [string, string, string, Part[]][] = [
+  ['ar10', 'lower', 'upper', [seed('ar10', 'a10-upper-aero', { pattern: 'armalite' })]],
+  ['ar10', 'lower', 'lpk', []],
+  ['ar10', 'upper', 'handguard', [seed('ar10', 'a10-hg-atlas', { pattern: 'armalite' })]],
+  ['ar10', 'upper', 'barrel', [seed('ar10', 'a10-bbl-psa18', { family: 'Armalite' })]],
+  ['ar10', 'upper', 'bcg', []],
+  ['ar10', 'upper', 'gastube', [seed('ar10', 'a10-gt-mid', { family: 'Armalite' })]],
+  ['ar10', 'upper', 'charging', [seed('ar10', 'a10-ch-dpms', { family: 'Armalite' })]],
+  ['ar10', 'lower', 'mag', [seed('ar10', 'a10-mag-pmag', { family: 'M14' })]],
+  ['ar9', 'lower', 'lpk', []],
+  ['ar9', 'barrel', 'muzzle', [seed('ar9', 'a9-mz-kak', { thread: '5/8x24' })]],
+  ['ar15', 'handguard', 'gasblock', []],
+  ['ar15', 'handguard', 'barrel', []],
+  ['ar15', 'stock', 'buffer', []],
+  ['glock9', 'frame', 'fcg', []],
+  ['glock20', 'frame', 'slide', []],
+  ['p320', 'grip', 'slide', []],
+  ['p320', 'slide', 'mag', []],
+];
+
+test('the interface audit covers the AR-10, AR-9, AR-15, Glock, G20/21 and P320 rules it used to skip', () => {
+  for (const [id, sa, sb] of NEW_RULES)
+    assert.ok(IFACES.some((f) => f.platform === id && ((f.a === sa && f.b === sb) || (f.a === sb && f.b === sa))), `${id} ${sa}/${sb}`);
+  // The 29 interfaces it checked before are all still there.
+  assert.ok(IFACES.length >= 29 + NEW_RULES.length);
+});
+
+test('the interface audit passes on the catalog, also with each seeded part added', () => {
+  assert.deepEqual(auditInterfaces(PLATFORMS).problems, []);
+  assert.deepEqual(interfaceValueProblems(PLATFORMS), []);
+  for (const [id, sa, sb, extra] of NEW_RULES) {
+    if (!extra.length) continue;
+    const cat = auditWith(id, withParts(...extra));
+    assert.deepEqual(auditInterfaces(cat).problems, [], `${id} ${sa}/${sb}`);
+    assert.deepEqual(interfaceValueProblems(cat), [], `${id} ${sa}/${sb}`);
+  }
+});
+
+test('the interface audit catches each newly covered rule going missing', () => {
+  for (const [id, sa, sb, extra] of NEW_RULES) {
+    const { problems } = auditInterfaces(auditWith(id, (p) => losingRule(sa, sb)(withParts(...extra)(p))));
+    const hit = problems.filter((l) => l.startsWith(`${id}: `) && l.includes('NOT flagged'));
+    assert.ok(hit.length > 0, `${id} ${sa}/${sb}: ${problems.join(' | ') || 'no problems'}`);
+  }
+});
+
+test('the interface audit catches a part missing the value its rules read, or carrying an unknown one', () => {
+  const cases: [string, Part, RegExp][] = [
+    // ar10.ts reads `part.attrs.family &&`: an AR-10 barrel, BCG or gas tube with no family would fit every upper.
+    ['ar10', seed('ar10', 'a10-bbl-psa18', { family: undefined }), /a10-bbl-psa18-seeded has family=undefined/],
+    ['ar10', seed('ar10', 'a10-bcg-psa', { family: undefined }), /a10-bcg-psa-seeded has family=undefined/],
+    ['ar10', seed('ar10', 'a10-gt-mid', { family: undefined }), /a10-gt-mid-seeded has family=undefined/],
+    ['ar10', seed('ar10', 'a10-upper-aero', { pattern: 'Armalite' }), /a10-upper-aero-seeded has pattern="Armalite"/],
+    ['ar10', seed('ar10', 'a10-lpk-dpms', { family: 'dpms' }), /a10-lpk-dpms-seeded has family="dpms"/],
+    ['ar9', seed('ar9', 'a9-lpk-psa', { epc: undefined }), /a9-lpk-psa-seeded has epc=undefined/],
+    ['ar9', seed('ar9', 'a9-buf-std', { oz: undefined }), /a9-buf-std-seeded has oz=undefined/],
+    ['ar15', seed('ar15', 'ar-gb-aero750', { profile: undefined }), /ar-gb-aero750-seeded has profile=undefined/],
+    ['ar15', seed('ar15', 'ar-hg-moe', { dropIn: undefined }), /ar-hg-moe-seeded has dropIn=undefined/],
+    ['ar15', seed('ar15', 'ar-hg-psa', { freeFloat: undefined }), /ar-hg-psa-seeded has freeFloat=undefined/],
+    ['ar15', seed('ar15', 'ar-stock-psa', { fits: ['carbine', 'A5'] }), /ar-stock-psa-seeded has fits=\["carbine","A5"\]/],
+    ['ar15', seed('ar15', 'ar-buf-psa', { tube: undefined }), /ar-buf-psa-seeded has tube=undefined/],
+    ['glock9', seed('glock9', 'g19-frame-g5', { gen: 'Gen5' }), /g19-frame-g5-seeded has gen="Gen5"/],
+    ['glock9', seed('glock9', 'g-fcg-oem5', { family: 'gen5' }), /g-fcg-oem5-seeded has family="gen5"/],
+    ['glock20', seed('glock20', 'gl-slide-20g4', { gen: undefined }), /gl-slide-20g4-seeded has gen=undefined/],
+    ['glock20', seed('glock20', 'gl-frame-g3', { gen: 'Gen3' }), /gl-frame-g3-seeded has gen="Gen3"/],
+    ['p320', seed('p320', 'p-grip-45', { caliber: '.45 ACP' }), /p-grip-45-seeded has caliber="\.45 ACP"/],
+    ['p320', seed('p320', 'p-grip-carry', { size: 'xcarry' }), /p-grip-carry-seeded has size="xcarry"/],
+    ['p320', seed('p320', 'p-slide-compact', { length: 'carry' }), /p-slide-compact-seeded has length="carry"/],
+  ];
+  for (const [id, part, want] of cases) {
+    const problems = interfaceValueProblems(auditWith(id, withParts(part)));
+    assert.ok(problems.some((l) => want.test(l)), `${part.id}: ${problems.join(' | ') || 'no problems'}`);
+  }
+  // The silent pass itself: with no family the AR-10 rules let the barrel onto an upper; the pairing audit reports it.
+  const { problems } = auditInterfaces(auditWith('ar10', withParts(seed('ar10', 'a10-bbl-psa18', { family: undefined }))));
+  assert.ok(problems.some((l) => l.includes('a10-bbl-psa18-seeded') && l.includes('NOT flagged')), problems.join(' | '));
+  // A broken stock list makes the AR-15 rule throw; the audit reports it instead of stopping.
+  const thrown = auditInterfaces(auditWith('ar15', withParts(seed('ar15', 'ar-stock-psa', { fits: undefined })))).problems;
+  assert.ok(thrown.some((l) => l.includes('ar-stock-psa-seeded') && l.includes('the rules failed')), thrown.join(' | '));
+});
+
+test('the interface audit reads no nightly file: no data imports, and prices and weights change nothing', () => {
+  const src = readFileSync('scripts/interface-audit.ts', 'utf8');
+  const imports = [...src.matchAll(/^import\b[^;]*?from\s+'([^']+)'/gm)].map((m) => m[1]);
+  assert.deepEqual(imports.sort(), ['../src/engine', '../src/types']);
+  assert.ok(!/readFileSync|require\(|data\/|\.json/.test(src.replace(/^\/\/.*$/gm, '')), 'the audit reads a file');
+  // The engine it uses imports only types.
+  const engine = readFileSync('src/engine.ts', 'utf8');
+  for (const m of engine.matchAll(/^import\b([^;]*?)from\s+'([^']+)'/gm)) assert.ok(/^\s*type\b/.test(m[1]), `src/engine.ts imports ${m[2]}`);
+  // Same result with every price and weight gone, or every price changed.
+  const stripped = PLATFORMS.map((p) => ({ ...p, parts: p.parts.map((x) => ({ ...x, offers: [], weight: undefined, pausedThrough: undefined })) }));
+  const doubled = PLATFORMS.map((p) => ({ ...p, parts: p.parts.map((x) => ({ ...x, offers: x.offers.map((o) => ({ ...o, price: o.price * 2, inStock: !o.inStock })) })) }));
+  const real = auditInterfaces(PLATFORMS);
+  assert.deepEqual(auditInterfaces(stripped), real);
+  assert.deepEqual(auditInterfaces(doubled), real);
+  assert.deepEqual(interfaceValueProblems(stripped), interfaceValueProblems(PLATFORMS));
+  assert.ok(NEEDS.length > 0);
+});
