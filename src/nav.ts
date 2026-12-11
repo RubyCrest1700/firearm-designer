@@ -70,3 +70,73 @@ export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 export function scrollBehavior(win: { matchMedia?: (query: string) => { matches: boolean } } = globalThis): ScrollBehavior {
   return win.matchMedia?.(REDUCED_MOTION_QUERY).matches ? 'auto' : 'smooth';
 }
+
+/** A link on the page, as much of it as leavesForOwnPage reads. */
+type LinkLike = { getAttribute(name: string): string | null; hasAttribute(name: string): boolean };
+/** A click, as much of it as leavesForOwnPage reads. */
+type ClickLike = Parameters<typeof plainClick>[0] & { defaultPrevented: boolean; target: unknown };
+
+/**
+ * Whether a click is about to load another of the site's own pages in this tab (a guide, the FAQ, the Privacy Policy):
+ * a plain click (plainClick) the app didn't handle itself (its header links call preventDefault), on a same-site link
+ * that doesn't open a new tab or a download and isn't only a #place on this page. The build in progress is kept for
+ * the tab (sessionStorage), so it is still there when the visitor comes back: no warning is needed for these.
+ */
+export function leavesForOwnPage(e: ClickLike, here: { href: string }): boolean {
+  if (e.defaultPrevented || !plainClick(e)) return false;
+  const target = e.target as { closest?: (selector: string) => LinkLike | null } | null;
+  const a = target?.closest?.('a[href]');
+  if (!a || a.hasAttribute('download')) return false;
+  const opensIn = a.getAttribute('target');
+  if (opensIn && opensIn !== '_self') return false;
+  try {
+    const from = new URL(here.href);
+    const to = new URL(a.getAttribute('href') ?? '', from);
+    if (to.origin !== from.origin) return false;
+    // Only the #place changes: the page stays, so nothing unloads.
+    return !(to.pathname === from.pathname && to.search === from.search && to.hash !== '');
+  } catch {
+    return false;
+  }
+}
+
+/** How long after a click on one of the site's own links (leavesForOwnPage) the page's unload is taken to be that link's. */
+export const LEAVE_GRACE_MS = 1000;
+
+/** The window, as much of it as the leave prompt uses. */
+type LeaveWindow = {
+  location: { href: string };
+  addEventListener(type: 'click' | 'beforeunload', listener: (e: Event) => void): void;
+  removeEventListener(type: 'click' | 'beforeunload', listener: (e: Event) => void): void;
+};
+
+/**
+ * The browser's own "Leave site?" prompt, for edits to an open saved build that aren't saved yet: closing the tab or
+ * reloading it asks first, in the browser's words (we add none). It stays quiet when the page unloads because of a
+ * plain click on one of the site's own links (leavesForOwnPage), within LEAVE_GRACE_MS of that click: the build is
+ * kept for the tab, so following those loses nothing. The app's in-page moves (Home, Build, My Builds, Community,
+ * Compare) never unload the page, so they never prompt. The click listener is on the window, below every other
+ * listener, so it sees whether the app handled the click. Returns the clean-up, which removes both listeners.
+ */
+export function guardLeave(win: LeaveWindow, now: () => number = Date.now): () => void {
+  let ownLinkAt = -Infinity;
+  const onClick = (e: Event) => { ownLinkAt = leavesForOwnPage(e as unknown as ClickLike, win.location) ? now() : -Infinity; };
+  const onLeave = (event: Event) => {
+    const e = event as unknown as { preventDefault(): void; returnValue: unknown };
+    if (now() - ownLinkAt < LEAVE_GRACE_MS) return;
+    e.preventDefault();
+    e.returnValue = ''; // older browsers ask only when this is set
+  };
+  win.addEventListener('click', onClick);
+  win.addEventListener('beforeunload', onLeave);
+  return () => { win.removeEventListener('click', onClick); win.removeEventListener('beforeunload', onLeave); };
+}
+
+/**
+ * The app's effect for the leave prompt: listening only while there are unsaved changes (`unsaved`), and nothing at
+ * all otherwise. The clean-up it returns is what React calls when `unsaved` changes (after Save, or edits undone).
+ */
+export function leaveGuard(unsaved: boolean, win?: LeaveWindow, now?: () => number): (() => void) | undefined {
+  if (!unsaved) return undefined;
+  return guardLeave(win ?? window, now);
+}

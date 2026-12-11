@@ -9761,7 +9761,7 @@ test('Delete asks with the focus on Keep, both buttons pointing at the build\'s 
   assert.equal(src.match(/setConfirmDelete\(null\)/g)?.length, 2);
   // Rename, saved or left empty (which keeps the old name), hands focus back to the card's Rename button, or its title.
   assert.ok(src.includes('setRenaming(null); focusLater([renameId(s.id), tid]); }}>'));
-  assert.equal(src.match(/setRenaming\(null\)/g)?.length, 1);
+  assert.equal(src.match(/setRenaming\(null\)/g)?.length, 2, 'Save, and Escape (PR 1 unsaved changes)');
 });
 
 test('community and starter cards are named by their titles, and their buttons point at them; a build in both lists gets two ids', () => {
@@ -11665,4 +11665,310 @@ test('hovering shows "date: price" exactly as before, and with no low note nothi
   // The saved page's chart (no showLow) renders its caption exactly as on the base branch.
   assert.ok(lowChart(LOW_POINTS, false).includes('<span class="pc-read">$300.00 → <b>$280.00</b></span>'));
   assert.doesNotMatch(lowChart(LOW_POINTS, false), /pc-low/);
+});
+
+// ---- Unsaved changes to an open saved build (PR 1 fix/unsaved-changes, owner decision Q1 A, 2026-12-11) ----
+// (SavedView is the SavedPage module, imported at the top.)
+
+/** A saved AR-15 build with a moved light and an owned lower, for the unsaved-changes tests below. */
+const RANGE_SEL: Selection = { ...baseSelection(ar15), light: 'r-light-hlx', '@light': 'r45', '+lower': 'own' };
+const rangeBuild = (selection: Selection = RANGE_SEL): SavedBuild => ({ id: 'range-1', name: 'Range AR', platform: 'ar15', selection: { ...selection }, savedAt: '2026-12-01T12:00:00.000Z' });
+/** The same keys and values, written in the reverse order. */
+const reversed = (sel: Selection): Selection => Object.fromEntries(Object.entries(sel).reverse());
+
+test('unsaved changes: the same parts in another order are saved; a moved light, an owned mark or a part change is not', () => {
+  const same = reversed(RANGE_SEL);
+  assert.notEqual(JSON.stringify(same), JSON.stringify(RANGE_SEL), 'really a different key order');
+  assert.equal(Drafts.sameSelection(RANGE_SEL, same), true);
+  assert.equal(Drafts.sameSelection(RANGE_SEL, { ...RANGE_SEL }), true);
+  // A light moved along the rail (its placement) is a change.
+  assert.equal(Drafts.sameSelection(RANGE_SEL, { ...RANGE_SEL, '@light': 'r60' }), false);
+  const unplaced = { ...RANGE_SEL };
+  delete unplaced['@light'];
+  assert.equal(Drafts.sameSelection(RANGE_SEL, unplaced), false, 'placement dropped');
+  // An owned mark toggled either way is a change.
+  const unowned = { ...RANGE_SEL };
+  delete unowned['+lower'];
+  assert.equal(Drafts.sameSelection(RANGE_SEL, unowned), false, 'owned mark removed');
+  assert.equal(Drafts.sameSelection(RANGE_SEL, { ...RANGE_SEL, '+upper': 'own' }), false, 'owned mark added');
+  assert.equal(Drafts.sameSelection(RANGE_SEL, { ...RANGE_SEL, '+lower': 'other' }), false, 'own part not in the catalog instead');
+  // A part swapped, added or removed is a change.
+  assert.equal(Drafts.sameSelection(RANGE_SEL, { ...RANGE_SEL, light: 'r-light-other' }), false);
+  const noLight = { ...RANGE_SEL };
+  delete noLight.light;
+  assert.equal(Drafts.sameSelection(RANGE_SEL, noLight), false);
+  // Both ways round.
+  assert.equal(Drafts.sameSelection(noLight, RANGE_SEL), false);
+  assert.equal(Drafts.sameSelection({}, {}), true);
+
+  // unsavedEdits: only an open saved build can have unsaved changes.
+  const s = rangeBuild();
+  assert.equal(Drafts.unsavedEdits(s, same), false);
+  assert.equal(Drafts.unsavedEdits(s, { ...RANGE_SEL, '@light': 'r60' }), true);
+  assert.equal(Drafts.unsavedEdits(s, unowned), true);
+  assert.equal(Drafts.unsavedEdits(null, { ...RANGE_SEL, '@light': 'r60' }), false, 'a new build that was never saved');
+  assert.equal(Drafts.unsavedEdits(null, {}), false);
+  // Edits undone by hand (the light moved back) are saved again.
+  assert.equal(Drafts.unsavedEdits(s, reversed({ ...RANGE_SEL, '@light': 'r45' })), false);
+  // Save Changes writes the builder's selection into the saved build (App.tsx saveBuild), after which nothing is unsaved.
+  const edited = { ...RANGE_SEL, '@light': 'r60', '+upper': 'own' };
+  const [after] = [s].map((x) => (x.id === s.id ? { ...x, name: x.name, selection: { ...edited } } : x));
+  assert.equal(Drafts.unsavedEdits(after, edited), false);
+});
+
+test('unsaved changes: the builder heading line shows the marker only while an open saved build differs from what is saved', () => {
+  assert.equal(Drafts.UNSAVED_MARK, '· Unsaved changes');
+  assert.match(readFileSync('src/draft.ts', 'utf8').replace(/\r\n/g, '\n'), /\/\*\* Owner-approved wording \(2026-12-11\)\.[^\n]*\*\/\nexport const UNSAVED_MARK = '· Unsaved changes';/);
+  const kicker = (openSaved: SavedBuild | null, selection: Selection) => {
+    const html = strip(renderToStaticMarkup(createElement(Builder.BuilderPage, {
+      platformId: 'ar15', startPart: null, setPlatformId: noop, selection, setSelection: noop, startOver: noop, openSaved, communityOpen: null,
+      onSave: noop, onShare: async () => {}, onCopyLink: noop, onBuyClick: noop, onBrowseFeatured: noop, onCompare: noop,
+    })));
+    return { kicker: html.match(/<p class="kicker">[^<]*<\/p>/)![0], html };
+  };
+  // Just opened (or saved): no marker, in any key order.
+  assert.equal(kicker(rangeBuild(), RANGE_SEL).kicker, '<p class="kicker">My Builds · Range AR</p>');
+  assert.equal(kicker(rangeBuild(), reversed(RANGE_SEL)).kicker, '<p class="kicker">My Builds · Range AR</p>');
+  // Edited: a moved light, an owned mark, a part.
+  const marked = '<p class="kicker">My Builds · Range AR · Unsaved changes</p>';
+  assert.equal(kicker(rangeBuild(), { ...RANGE_SEL, '@light': 'r60' }).kicker, marked);
+  const unowned = { ...RANGE_SEL };
+  delete unowned['+lower'];
+  assert.equal(kicker(rangeBuild(), unowned).kicker, marked);
+  const noLight = { ...RANGE_SEL };
+  delete noLight.light;
+  delete noLight['@light'];
+  assert.equal(kicker(rangeBuild(), noLight).kicker, marked);
+  // A new build (never saved) has no marker, however much it has.
+  for (const sel of [{}, RANGE_SEL, { ...RANGE_SEL, '@light': 'r60' }]) assert.doesNotMatch(kicker(null, sel).html, /Unsaved changes/);
+  // The Save Changes button reads the same either way (its own pin, above, stays as it was).
+  assert.match(kicker(rangeBuild(), RANGE_SEL).html, /<button class="btn primary">Save Changes<\/button>/);
+  assert.match(kicker(rangeBuild(), { ...RANGE_SEL, '@light': 'r60' }).html, /<button class="btn primary">Save Changes<\/button>/);
+});
+
+/** A stand-in window for the leave prompt: its listeners by type, and the page's address. */
+const leaveWindow = (href = 'https://site.example.test/') => {
+  const on: Record<string, ((e: never) => void)[]> = {};
+  return {
+    location: { href }, on,
+    addEventListener: (type: string, f: (e: never) => void) => { (on[type] ??= []).push(f); },
+    removeEventListener: (type: string, f: (e: never) => void) => { on[type] = (on[type] ?? []).filter((g) => g !== f); },
+    count: () => Object.values(on).reduce((n, list) => n + list.length, 0),
+  };
+};
+/** A link on the page, as the click listener sees it (closest('a[href]')). */
+const fakeLink = (href: string, attrs: Record<string, string> = {}) => {
+  const all: Record<string, string> = { href, ...attrs };
+  const a = { getAttribute: (k: string) => all[k] ?? null, hasAttribute: (k: string) => k in all, closest: (sel: string) => (sel === 'a[href]' ? a : null) };
+  return a;
+};
+/** A click event: a plain main-button click on `target` unless told otherwise. */
+const fakeClick = (target: unknown, over: Record<string, unknown> = {}) => ({ target, defaultPrevented: false, button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...over });
+/** A beforeunload event that records whether it asked the browser to warn. */
+const fakeUnload = () => {
+  const e = { prevented: false, returnValue: undefined as unknown, preventDefault() { e.prevented = true; } };
+  return e;
+};
+
+test('leave prompt: a plain click on one of the site\'s own links that loads another page is told apart from everything else', () => {
+  const here = { href: 'https://site.example.test/#build' };
+  const own = (href: string, attrs?: Record<string, string>, over?: Record<string, unknown>) => Nav.leavesForOwnPage(fakeClick(fakeLink(href, attrs), over) as never, here);
+  // The site's own pages that load in this tab (guides, FAQ, footer pages): the draft survives those.
+  assert.equal(own('./faq/'), true);
+  assert.equal(own('/faq/glock-19-build/'), true);
+  assert.equal(own('/privacy/'), true);
+  assert.equal(own('https://site.example.test/terms/'), true);
+  assert.equal(own('/?b=ar15~'), true, 'another address on the same page loads it again');
+  // A click inside the link (its text or icon) counts as the link's.
+  const link = fakeLink('/faq/');
+  assert.equal(Nav.leavesForOwnPage(fakeClick({ closest: (sel: string) => (sel === 'a[href]' ? link : null) }) as never, here), true);
+  // Not a page load in this tab: another site, a new tab, a download, a key held or another button, a hash on this page,
+  // or a link the app handled itself (its header links call preventDefault).
+  assert.equal(own('https://store.example.com/part'), false);
+  assert.equal(own('/faq/', { target: '_blank' }), false);
+  assert.equal(own('/faq/', { target: '_self' }), true);
+  assert.equal(own('/faq/', { download: '' }), false);
+  for (const key of ['metaKey', 'ctrlKey', 'shiftKey', 'altKey']) assert.equal(own('/faq/', {}, { [key]: true }), false, key);
+  assert.equal(own('/faq/', {}, { button: 1 }), false);
+  assert.equal(own('#saved'), false);
+  assert.equal(own('/#community'), false);
+  assert.equal(own('/faq/', {}, { defaultPrevented: true }), false);
+  // A click on no link at all, or on nothing.
+  assert.equal(Nav.leavesForOwnPage(fakeClick({ closest: () => null }) as never, here), false);
+  assert.equal(Nav.leavesForOwnPage(fakeClick(null) as never, here), false);
+  assert.equal(own('http://[bad'), false, 'an address that does not parse');
+});
+
+test('leave prompt: added only while there are unsaved changes, quiet for the site\'s own links, and gone after Save or Undo', () => {
+  const win = leaveWindow();
+  // No unsaved changes: nothing is added at all.
+  assert.equal(Nav.leaveGuard(false, win as never), undefined);
+  assert.equal(win.count(), 0);
+  // Unsaved changes: one click listener and one beforeunload listener.
+  let t = 1000;
+  const stop = Nav.leaveGuard(true, win as never, () => t)!;
+  assert.equal(typeof stop, 'function');
+  assert.equal(win.on.beforeunload.length, 1);
+  assert.equal(win.on.click.length, 1);
+  const unload = () => { const e = fakeUnload(); for (const f of win.on.beforeunload) f(e as never); return e; };
+  const click = (e: unknown) => { for (const f of win.on.click) f(e as never); };
+  // Closing the tab or reloading asks the browser for its own warning (preventDefault, and returnValue for older browsers).
+  const closing = unload();
+  assert.equal(closing.prevented, true);
+  assert.equal(closing.returnValue, '');
+  // A plain click on one of the site's own links that loads another page: the unload right after it is let through.
+  click(fakeClick(fakeLink('/faq/')));
+  t += 50;
+  const viaLink = unload();
+  assert.equal(viaLink.prevented, false);
+  assert.equal(viaLink.returnValue, undefined);
+  // Only right after the click: a later close warns again.
+  t += Nav.LEAVE_GRACE_MS;
+  assert.equal(unload().prevented, true);
+  // A click on another site's link, a new-tab click or a click on no link: the next close still warns.
+  for (const e of [fakeClick(fakeLink('https://store.example.com/p')), fakeClick(fakeLink('/faq/'), { ctrlKey: true }), fakeClick({ closest: () => null })]) {
+    click(fakeClick(fakeLink('/faq/')));
+    click(e);
+    t += 10;
+    assert.equal(unload().prevented, true);
+  }
+  // Removed on cleanup: the same two listeners go.
+  stop();
+  assert.equal(win.count(), 0);
+
+  // As the app runs it: the effect runs again only when "unsaved" changes, and React calls the cleanup first.
+  const runs = (states: boolean[]) => {
+    const w = leaveWindow();
+    const seen: number[] = [];
+    let prev: boolean | undefined;
+    let cleanup: (() => void) | undefined;
+    for (const unsaved of states) {
+      if (unsaved !== prev) { cleanup?.(); cleanup = Nav.leaveGuard(unsaved, w as never); prev = unsaved; }
+      seen.push(w.on.beforeunload?.length ?? 0);
+    }
+    return seen;
+  };
+  // Open a saved build, edit it twice, Save Changes: listening only between the first edit and the save.
+  assert.deepEqual(runs([false, true, true, false]), [0, 1, 1, 0]);
+  // Edit, then put it back by hand (or Undo): gone again.
+  assert.deepEqual(runs([false, true, false, true, false]), [0, 1, 0, 1, 0]);
+  // The app wires it to the open saved build and the builder's selection, for every page (closing the tab from My Builds
+  // loses the edits too), and the builder heading reads the same helper.
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(app.includes('  const unsaved = unsavedEdits(openSaved, selOf(platformId));\n'));
+  assert.ok(app.includes('  useEffect(() => leaveGuard(unsaved), [unsaved]);\n'));
+  assert.equal(app.match(/beforeunload/g), null, 'only nav.ts adds the listener');
+  assert.equal(readFileSync('src/nav.ts', 'utf8').match(/addEventListener\('beforeunload'/g)?.length, 1);
+  const builder = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.ok(builder.includes('<>My Builds · {openSaved.name}{unsavedEdits(openSaved, selection) && <> {UNSAVED_MARK}</>}</>'));
+});
+
+test('Rename on My Builds: Escape cancels it, keeps the old name and gives focus back to the Rename button', () => {
+  const renamed: string[] = [];
+  const props = { saved: [rangeBuild()], alerts: null, onOpen: noop, onRename: (id: string, name: string) => renamed.push(`${id} ${name}`), onDuplicate: noop, onDelete: noop, onCopyLink: noop, onCompare: noop, onCompareAll: noop, onStart: noop, onBrowse: noop };
+  // A card's name and buttons are BuildCard props (title, actions), so they are walked too.
+  const flat = (tree: ReactElement[]) => tree.flatMap((e) => (e.type === BuildCard ? [e, ...elementsIn(e.props.title), ...elementsIn(e.props.actions)] : [e]));
+  const card = (tree: ReactElement[]) => tree.find((e) => e.type === BuildCard)!;
+  const button = (tree: ReactElement[], text: string) => flat(tree).find((e) => e.type === 'button' && e.props.children === text);
+  const input = (tree: ReactElement[]) => flat(tree).find((e) => e.type === 'input' && e.props.id === 'rename-range-1');
+  const pressRename = (tree: ReactElement[]) => button(tree, 'Rename')!.props.onClick();
+  const type = (text: string) => (tree: ReactElement[]) => input(tree)!.props.onChange({ target: { value: text } });
+  const keys: string[] = [];
+  const key = (k: string) => (tree: ReactElement[]) => input(tree)!.props.onKeyDown({ key: k, nativeEvent: { isComposing: false }, preventDefault: () => keys.push(`prevent ${k}`) });
+  // Another key leaves the rename open.
+  const typing = treeAfter(SavedView.SavedPage, props, [pressRename, type('Range AR mk2'), key('a')]);
+  assert.equal(input(typing)!.props.value, 'Range AR mk2');
+  assert.deepEqual(keys, []);
+  // Escape: the form goes, the card shows its old name, nothing is renamed, and the Rename button is back.
+  const after = treeAfter(SavedView.SavedPage, props, [pressRename, type('Range AR mk2'), key('Escape')]);
+  assert.equal(input(after), undefined);
+  assert.ok(button(after, 'Rename'));
+  assert.deepEqual(renamed, []);
+  assert.deepEqual(keys, ['prevent Escape']);
+  assert.equal(card(after).props.title, 'Range AR', 'the old name');
+  // Renaming again starts from the old name, not the cancelled text.
+  const again = treeAfter(SavedView.SavedPage, props, [pressRename, type('Range AR mk2'), key('Escape'), pressRename]);
+  assert.equal(input(again)!.props.value, 'Range AR');
+  // Focus goes back to the Rename button the same way Save sends it there.
+  const src = readFileSync('src/SavedPage.tsx', 'utf8');
+  assert.ok(src.includes(`onKeyDown={(e) => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); setRenaming(null); focusLater([renameId(s.id), tid]); } }}`));
+  assert.ok(src.includes(`if (draft.trim()) onRename(s.id, draft.trim()); setRenaming(null); focusLater([renameId(s.id), tid]); }}>`), 'Save as before');
+});
+
+// ---- Fix round for PR 1 (reviewer S1-S3, 2026-12-11) ----
+
+test('unsaved changes: re-picking the light\'s side or dragging it back to its spot writes nothing, so no marker appears', () => {
+  const unplaced = { ...RANGE_SEL };
+  delete unplaced['@light'];
+  for (const sel of [unplaced, RANGE_SEL]) {
+    const writes: Selection[] = [];
+    const page = { platformId: 'ar15', startPart: null, setPlatformId: noop, selection: sel, setSelection: (s: Selection) => writes.push(s), startOver: noop, openSaved: rangeBuild(sel), communityOpen: null,
+      onSave: noop, onShare: async () => {}, onCopyLink: noop, onBuyClick: noop, onBrowseFeatured: noop, onCompare: noop };
+    const label = '@light' in sel ? 'placed' : 'default spot';
+    treeAfter(Builder.BuilderPage, page, [(tree) => {
+      const list = tree.find((e) => typeof e.props.onMount === 'function' && e.props.mounts)!;
+      const drawing = tree.find((e) => typeof e.props.onMove === 'function')!;
+      const m = list.props.mounts.light;
+      assert.ok(m, label);
+      // The side already picked, at the spot it already has: from the side buttons, the range input and the drawing.
+      list.props.onMount('light', m.side, m.at);
+      drawing.props.onMove('light', m.at);
+      // A drag that lets go a little off the spot snaps back to the same spot.
+      drawing.props.onMove('light', m.at + m.step / 4);
+      assert.deepEqual(writes, [], label);
+      // A real move still writes: another side, or another spot.
+      list.props.onMount('light', 'left', m.at);
+      drawing.props.onMove('light', m.at - 2 * m.step);
+      assert.equal(writes.length, 2, label);
+      assert.match(writes[0]['@light'], /^l\d+$/, label);
+      assert.equal(Drafts.unsavedEdits(rangeBuild(sel), writes[0]), true, label);
+      assert.equal(Drafts.unsavedEdits(rangeBuild(sel), writes[1]), true, label);
+    }]);
+  }
+});
+
+test('unsaved changes: a saved build with a retired id, a part in the wrong slot, a placement and an owned mark stays saved through open, tab keep and reload', () => {
+  const stored = [{ id: 'old-43x', name: 'Old 43X', platform: 'glock43x', savedAt: '2026-11-01T12:00:00.000Z',
+    selection: { ...baseSelection(slim), rsa: OLD_SLIM_SPRING, barrel: 'gs-slide-48', '+slide': 'own', '@light': 'r45' } }];
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  let raw = JSON.stringify(stored);
+  Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (k: string) => (k === Store.SAVED_KEY ? raw : null), setItem: noop, removeItem: noop }, configurable: true });
+  try {
+    // Loaded from My Builds: the retired spring is its stand-in and the misplaced part is gone, as the loader always did.
+    const [s] = loadSavedBuilds(new Set());
+    assert.equal(s.selection.rsa, SLIM_SPRING);
+    assert.equal(s.selection.barrel, undefined);
+    assert.equal(s.selection['+slide'], 'own');
+    assert.equal(s.selection['@light'], 'r45');
+    // Opened in the builder (Open on My Builds).
+    const empty: Draft = { platform: 'ar15', selections: {}, openSavedId: null, community: null };
+    const opened = replaceDraft(empty, s.platform, s.selection, s.id).next;
+    assert.equal(Drafts.unsavedEdits(s, opened.selections.glock43x), false, 'just opened');
+    // Kept for the tab, then read back on a reload.
+    const back = Drafts.keptDraft(JSON.parse(JSON.stringify(draftEntry(opened))))!;
+    assert.equal(Drafts.unsavedEdits(s, back.selections.glock43x), false, 'after the tab kept it');
+    // My Builds is read again on the reload too, from what it stored.
+    raw = JSON.stringify([s]);
+    const [again] = loadSavedBuilds(new Set());
+    assert.equal(Drafts.unsavedEdits(again, back.selections.glock43x), false, 'after the reload');
+    assert.equal(Drafts.unsavedEdits(again, opened.selections.glock43x), false);
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'localStorage', had); else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});
+
+test('Rename on My Builds: Escape while an input method is still composing text leaves the rename open', () => {
+  const props = { saved: [rangeBuild()], alerts: null, onOpen: noop, onRename: noop, onDuplicate: noop, onDelete: noop, onCopyLink: noop, onCompare: noop, onCompareAll: noop, onStart: noop, onBrowse: noop };
+  const flat = (tree: ReactElement[]) => tree.flatMap((e) => (e.type === BuildCard ? [e, ...elementsIn(e.props.title), ...elementsIn(e.props.actions)] : [e]));
+  const input = (tree: ReactElement[]) => flat(tree).find((e) => e.type === 'input' && e.props.id === 'rename-range-1');
+  const pressRename = (tree: ReactElement[]) => flat(tree).find((e) => e.type === 'button' && e.props.children === 'Rename')!.props.onClick();
+  let prevented = 0;
+  const escape = (isComposing: boolean) => (tree: ReactElement[]) => input(tree)!.props.onKeyDown({ key: 'Escape', nativeEvent: { isComposing }, preventDefault: () => { prevented++; } });
+  const composing = treeAfter(SavedView.SavedPage, props, [pressRename, escape(true)]);
+  assert.ok(input(composing), 'still open');
+  assert.equal(prevented, 0);
+  const done = treeAfter(SavedView.SavedPage, props, [pressRename, escape(false)]);
+  assert.equal(input(done), undefined);
+  assert.equal(prevented, 1);
+  assert.ok(readFileSync('src/SavedPage.tsx', 'utf8').includes(`onKeyDown={(e) => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); setRenaming(null); focusLater([renameId(s.id), tid]); } }}`));
 });

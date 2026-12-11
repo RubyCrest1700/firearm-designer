@@ -13,7 +13,7 @@ import { awarenessFor, type Aware } from './awareness';
 import { buildWeight, formatWeight } from './weight';
 import { MOVABLE, SIDE_LABEL, mountsFor, railLength, type Resolved } from './data/addons';
 import { titleCase, withArticle } from './text';
-import { CLEARED_TEXT, startedOverText, switchedText } from './draft';
+import { CLEARED_TEXT, UNSAVED_MARK, startedOverText, switchedText, unsavedEdits } from './draft';
 import type { Build, Issue, Part, Platform, Side, Slot, Tier } from './types';
 import { GuideLinks } from './GuideLinks';
 import { OwnedFinder } from './OwnedFinder';
@@ -67,8 +67,19 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
   const { issues, states } = statesFor(platform, build, place);
   const drawings = useDrawings();
   const spec = drawings ? drawings.sceneFor(platform, build, place).spec : '';
-  const mounts = platform.family === 'Rifle' ? mountsFor(build, place, railLength(build, platform.id === 'ar10')) : {};
-  const setMount = (slot: string, side: Side, at: number) => setSelection({ ...selection, ['@' + slot]: encodeMount(side, at) });
+  const railLen = railLength(build, platform.id === 'ar10');
+  const mounts = platform.family === 'Rifle' ? mountsFor(build, place, railLen) : {};
+  /**
+   * Moves a light, laser or grip. A move that leaves it where it already sits (its side picked again, or a drag that
+   * snaps back to its spot, its default spot included) writes nothing, so an open saved build isn't marked as changed.
+   */
+  const setMount = (slot: string, side: Side, at: number) => {
+    const next = { ...selection, ['@' + slot]: encodeMount(side, at) };
+    const now = mounts[slot];
+    const after = mountsFor(build, placementOf(next), railLen)[slot];
+    if (now && after && now.side === after.side && now.at === after.at) return;
+    setSelection(next);
+  };
   const owned = ownedOf(selection);
   const status = buildStatus(platform, build, issues, owned.other);
   const next = nextRequired(platform, build, owned.other);
@@ -116,7 +127,7 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
     <>
       <div className="wrap builder">
         <div className="builder-head">
-          <p className="kicker">{communityOpen ? <>Community Build · {communityOpen.name}</> : openSaved ? <>My Builds · {openSaved.name}</> : <>{platform.family} Build · {platform.maker}</>}</p>
+          <p className="kicker">{communityOpen ? <>Community Build · {communityOpen.name}</> : openSaved ? <>My Builds · {openSaved.name}{unsavedEdits(openSaved, selection) && <> {UNSAVED_MARK}</>}</> : <>{platform.family} Build · {platform.maker}</>}</p>
           <div className="title-row">
             <h1>Build Your {platform.name}</h1>
             <PlatformMenu current={platform} onPick={(id) => { setPlatformId(id); setOpenSlot(null); }} />
