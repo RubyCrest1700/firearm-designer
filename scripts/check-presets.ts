@@ -1,7 +1,7 @@
 // Verifies every preset build is complete and free of compatibility errors.
 import { existsSync, readFileSync } from 'node:fs';
 import { awarenessFor } from '../src/awareness';
-import { PLATFORMS, canonicalPlatform } from '../src/data/index';
+import { PLATFORMS, RETIRED_IDS, canonicalPlatform } from '../src/data/index';
 import { INLINE_OFFERS, PAUSED, SBR_MESSAGE, UNKNOWN_RETAILER_OFFERS, VERTICAL_GRIP_MESSAGE } from '../src/data/helpers';
 import { RETAILERS } from '../src/data/retailers';
 import { baseSelection, issuesFor, ownedOf, placementOf, presetSelection, selectionTokens, toBuild, toBuyIds } from '../src/engine';
@@ -18,6 +18,7 @@ import APPROVALS from '../data/price-approvals.json';
 import LIST_PRICES from '../data/list-prices.json';
 import WEIGHTS from '../data/weights.json';
 import SAME_NAME from '../data/same-name-parts.json';
+import PART_IDS from '../data/part-ids.json';
 import { approvalProblems } from './first-read-guard.mjs';
 import { IFACES, NEEDS, auditInterfaces, interfaceValueProblems } from './interface-audit';
 import { pausedPriceProblems } from './pause-guard.mjs';
@@ -25,6 +26,7 @@ import { unknownRetailerProblems } from './retailer-id-guard.mjs';
 import { advanceChecks, renderRetailerList, retailerListProblems } from './retailer-list.mjs';
 import { missingWeightProblem, sameProductLeftovers, sameProductProblems } from './same-product-guard.mjs';
 import { sameNameCounts, sameNameProblems } from './same-name-guard.mjs';
+import { partIdProblems } from './part-ids-guard.mjs';
 import { LIVE_ONLY_STARTERS, starterPriceProblems } from './starter-price-guard.mjs';
 
 const SOURCES = sources as unknown as { parts?: Record<string, Record<string, string>>; paused?: Record<string, { since: string; reason: string }>; linksOnly?: Record<string, { since: string; reason: string }> };
@@ -315,6 +317,14 @@ for (const problem of approvalProblems(APPROVALS, { partIds: new Set(PLATFORMS.f
   for (const problem of sameNameProblems(catalog, SOURCES, SAME_NAME)) { console.log(problem); bad++; }
   const listed = sameNameCounts(SAME_NAME);
   console.log(`Same-name sets listed in data/same-name-parts.json: ${listed.unchecked} unchecked, ${listed.different} different.`);
+}
+// Every part id the catalog has had stays in data/part-ids.json, and one that left the catalog has a RETIRED_IDS
+// stand-in, so saved builds, links and alerts that carry it still work (scripts/part-ids-guard.mjs). Reads only
+// src/data, RETIRED_IDS and that list, so a nightly price run can't trip it.
+{
+  const problems = partIdProblems(PLATFORMS.flatMap((p) => p.parts.map((part) => part.id)), PART_IDS, RETIRED_IDS);
+  for (const problem of problems) { console.log(problem); bad++; }
+  console.log(`Part ids kept in data/part-ids.json: ${PART_IDS.length} (${Object.keys(RETIRED_IDS).length} retired).`);
 }
 // The home page's FAQ links keep their own copy of each guide's question.
 for (const pick of FAQ_PICKS) {
