@@ -1,9 +1,10 @@
-// The check-data guard for kept part ids (scripts/part-ids-guard.mjs): every part id the catalog has ever had is in
+// The check-data guard for kept part ids (scripts/part-ids-guard.mjs): every current part id, plus retired ones, is in
 // data/part-ids.json, and an id that leaves the catalog needs a stand-in in RETIRED_IDS (src/data/index.ts), because
 // saved builds, share links, community builds and price alerts still carry it. The ids here are made up;
 // `npm run check-data` runs the same guard over the real catalog, list and RETIRED_IDS.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { partIdProblems, withNewIds } from './part-ids-guard.mjs';
 
 const CATALOG = ['a-grip', 'b-light', 'c-slide'];
@@ -17,7 +18,7 @@ test('a list that matches the catalog passes', () => {
 
 test('a listed id the catalog dropped fails, saying to add a RETIRED_IDS stand-in or restore it', () => {
   assert.deepEqual(partIdProblems(['a-grip', 'c-slide'], LIST, {}), [
-    "Part id 'b-light' is in data/part-ids.json but no longer in the catalog (src/data). Saved builds, share links and price alerts may still carry it: add a RETIRED_IDS entry for it in src/data/index.ts pointing to its replacement, or restore the part. Keep it in data/part-ids.json either way, so the id is never reused for a different part.",
+    "Part id 'b-light' is in data/part-ids.json but no longer in the catalog (src/data). Saved builds, share links and price alerts may still carry it: add a RETIRED_IDS entry for it in src/data/index.ts pointing to its replacement, or restore the part, or ask the owner. Keep it in data/part-ids.json either way, so the id is never reused for a different part.",
   ]);
 });
 
@@ -68,4 +69,21 @@ test('withNewIds adds new catalog ids and RETIRED_IDS keys in order and never re
   // Duplicates and order in the old list are tidied; every id it had is kept.
   assert.deepEqual(withNewIds(['c-slide', 'a-grip', 'a-grip'], [], {}), ['a-grip', 'c-slide']);
   assert.throws(() => withNewIds({}, CATALOG, {}), /data\/part-ids\.json must be a JSON array of part id strings/);
+});
+
+test('check-data runs the guard on the real catalog, list and RETIRED_IDS, and the nightly job never names the list', () => {
+  const check = readFileSync('scripts/check-presets.ts', 'utf8');
+  assert.ok(check.includes("import PART_IDS from '../data/part-ids.json';"));
+  assert.ok(check.includes("import { PLATFORMS, RETIRED_IDS, canonicalPlatform } from '../src/data/index';"));
+  assert.match(check, /const problems = partIdProblems\(PLATFORMS\.flatMap\(\(p\) => p\.parts\.map\(\(part\) => part\.id\)\), PART_IDS, RETIRED_IDS\);\r?\n  for \(const problem of problems\) \{ console\.log\(problem\); bad\+\+; \}/);
+  // The real list is a JSON array of strings (its contents are checked by check-data, not here, so a stale list can't
+  // stop the nightly job's first npm test).
+  const real = JSON.parse(readFileSync('data/part-ids.json', 'utf8'));
+  assert.ok(Array.isArray(real) && real.length > 0 && real.every((id) => typeof id === 'string'));
+  // The scripts the nightly job runs don't name the file.
+  for (const script of ['scripts/update-prices.mjs', 'scripts/retailer-list.mjs', 'scripts/estimates.mjs', 'scripts/price-history.mjs'])
+    assert.ok(!readFileSync(script, 'utf8').includes('part-ids'), script);
+  assert.ok(!readFileSync('.github/workflows/deploy.yml', 'utf8').includes('part-ids'));
+  // The README lists the command.
+  assert.match(readFileSync('README.md', 'utf8'), /npm run part-ids +# /);
 });

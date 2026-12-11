@@ -11666,17 +11666,3 @@ test('hovering shows "date: price" exactly as before, and with no low note nothi
   assert.ok(lowChart(LOW_POINTS, false).includes('<span class="pc-read">$300.00 → <b>$280.00</b></span>'));
   assert.doesNotMatch(lowChart(LOW_POINTS, false), /pc-low/);
 });
-
-// Kept part ids (scripts/part-ids-guard.mjs): data/part-ids.json holds every part id the catalog has had, so check-data
-// can catch an id that leaves the catalog without a RETIRED_IDS stand-in. Built from today's catalog.
-import { partIdProblems } from './part-ids-guard.mjs';
-import PART_IDS from '../data/part-ids.json';
-
-test('data/part-ids.json is every catalog id plus every retired id, in order, and passes the check-data guard', () => {
-  const catalog = PLATFORMS.flatMap((p) => p.parts.map((x) => x.id));
-  const want = [...new Set([...catalog, ...Object.keys(RETIRED_IDS)])].sort();
-  assert.deepEqual(PART_IDS, want);
-  assert.deepEqual(partIdProblems(catalog, PART_IDS, RETIRED_IDS), []);
-  // The one retired id today stays listed, so it can never be reused for a different part.
-  assert.ok(PART_IDS.includes(OLD_SLIM_SPRING));
-});
