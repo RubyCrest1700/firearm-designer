@@ -12,7 +12,7 @@ import { type CommunityBuild } from './community';
 import { awarenessFor, type Aware } from './awareness';
 import { buildWeight, formatWeight } from './weight';
 import { MOVABLE, SIDE_LABEL, mountsFor, railLength, type Resolved } from './data/addons';
-import { withArticle } from './text';
+import { titleCase, withArticle } from './text';
 import { CLEARED_TEXT, startedOverText, switchedText } from './draft';
 import type { Build, Issue, Part, Platform, Side, Slot, Tier } from './types';
 import { GuideLinks } from './GuideLinks';
@@ -20,7 +20,7 @@ import { OwnedFinder } from './OwnedFinder';
 import { Picker } from './Picker';
 import { useLinkLabel } from './sendLink';
 import { scrollBehavior } from './nav';
-import { ChangeChip, FitTag, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
+import { ChangeChip, FitTag, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, focusById, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
 
 export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts, shareLink }: {
   platformId: string; startPart: Part | null; setPlatformId: (id: string) => void; selection: Selection; setSelection: (s: Selection) => void;
@@ -38,6 +38,16 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
   shareLink?: () => string;
 }) {
   const [openSlot, setOpenSlot] = useState<string | null>(startPart?.slot ?? null);
+  /** The slot whose picker a Compatibility button opened, for focus to come back to when it closes (returnFromFix). */
+  const fixFor = useRef<string | null>(null);
+  const openFromFix = (id: string) => { fixFor.current = id; setOpenSlot(id); };
+  // Runs after the picker's own clean-up (useDrawer), which gives focus back to the button if it's still there.
+  useEffect(() => {
+    if (openSlot !== null || !fixFor.current) return;
+    const slot = fixFor.current;
+    fixFor.current = null;
+    returnFromFix(document, slot);
+  }, [openSlot]);
   const [finding, setFinding] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
   const [zoom, setZoom] = useState(false);
@@ -191,7 +201,7 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
           <Summary
             key={platform.id}
             platform={platform} build={build} issues={issues} aware={awarenessFor(platform, build)} states={states} status={status} total={total}
-            owned={owned} openSaved={openSaved} onSave={onSave} onShare={onShare} onCopyLink={onCopyLink} onOpen={setOpenSlot} onCompare={onCompare}
+            owned={owned} openSaved={openSaved} onSave={onSave} onShare={onShare} onCopyLink={onCopyLink} onOpen={setOpenSlot} onFix={openFromFix} onCompare={onCompare}
             onFindOwned={() => setFinding(true)} onBuyClick={onBuyClick} onCopyParts={onCopyParts} shareLink={shareLink} next={next}
           />
         </div>
@@ -359,7 +369,7 @@ export function PartsList({ platform, build, issues, states, hover, onHover, onO
                 <li key={slot.id} className={'part-row ' + (other ? 'other' : states[slot.id]) + (own ? ' owned' : '') + (hover === slot.id ? ' hover' : '')}
                   onMouseEnter={() => onHover(slot.id)} onMouseLeave={() => onHover(null)}>
                   <span className="part-no">{platform.slots.indexOf(slot) + 1}</span>
-                  <button className="part-main" onClick={() => onOpen(slot.id)}>
+                  <button className="part-main" id={rowOpenId(slot.id)} onClick={() => onOpen(slot.id)}>
                     <span className="part-slot">{slot.name}{!slot.required && <span className="opt">Optional</span>}</span>
                     {part ? (
                       <span className="part-name picked"><span className="part-text" id={titleId('row', slot.id)}><span className="brand-dim">{part.brand}</span> {part.name}</span><FflTag part={part} /><span className="sr">. Change</span></span>
@@ -438,10 +448,12 @@ function MountControl({ slot, m, onMount }: { slot: Slot; m: Resolved; onMount: 
   );
 }
 
-export function Summary({ platform, build, issues, aware, states, status, total, owned, openSaved, onSave, onShare, onCopyLink, onOpen, onCompare, onFindOwned, onBuyClick, onCopyParts, shareLink, next }: {
+export function Summary({ platform, build, issues, aware, states, status, total, owned, openSaved, onSave, onShare, onCopyLink, onOpen, onFix, onCompare, onFindOwned, onBuyClick, onCopyParts, shareLink, next }: {
   platform: Platform; build: Build; issues: Issue[]; aware: Aware[]; states: Record<string, RegionState>; status: { cls: string; text: string; complete: boolean }; total: number;
   owned: Owned; openSaved: SavedBuild | null; onSave: (name: string, asNew: boolean) => void; onShare: (name: string, note: string) => Promise<void>;
   onCopyLink: () => void; onOpen: (s: string) => void; onCompare: () => void; onFindOwned: () => void;
+  /** A Compatibility item's Change or Add button: opens that slot's picker (onOpen when not given). */
+  onFix?: (s: string) => void;
   onBuyClick?: () => void; onCopyParts?: (text: string) => Promise<boolean>; shareLink?: () => string;
   /** The next required part still missing, if any: a button under the status line opens its picker. */
   next?: Slot | null;
@@ -570,9 +582,9 @@ export function Summary({ platform, build, issues, aware, states, status, total,
               return (
                 <li key={n} className={issueClass('issue', i)}><span className="issue-tag">{issueLabel(i)}</span>
                   {fixes.length ? (
-                    <span><span id={textId}>{i.message}</span>{fixes.map((f) => (
-                      <Fragment key={f.slot.id}> <button type="button" className="chip" aria-describedby={textId} onClick={() => onOpen(f.slot.id)}>{f.label}</button></Fragment>
-                    ))}</span>
+                    <span><span id={textId}>{i.message}</span><span className="issue-fixes">{fixes.map((f) => (
+                      <button key={f.slot.id} type="button" className="chip" aria-describedby={textId} onClick={() => (onFix ?? onOpen)(f.slot.id)}>{f.label}</button>
+                    ))}</span></span>
                   ) : <span>{i.message}</span>}
                 </li>
               );
@@ -668,8 +680,23 @@ export const SUMMARY_COMPAT_ID = 'summary-compat';
  */
 export function fixSlots(platform: Platform, build: Build, owned: Owned, issue: Issue): { slot: Slot; label: string }[] {
   if (issue.legal || issue.severity === 'info') return [];
-  const slots = [...new Set(issue.slots)].map((id) => platform.slots.find((s) => s.id === id)).filter((s): s is Slot => !!s).slice(0, 2);
-  return slots.map((slot) => ({ slot, label: `${build[slot.id] || owned.other.has(slot.id) ? FIX_CHANGE_LABEL : FIX_ADD_LABEL} ${slot.name}` }));
+  const filled = (slot: Slot) => !!build[slot.id] || owned.other.has(slot.id);
+  let slots = [...new Set(issue.slots)].map((id) => platform.slots.find((s) => s.id === id)).filter((s): s is Slot => !!s);
+  // Past two, the empty slots first (the missing part is often the fix, as with an MOS slide's plate), the rest in order.
+  if (slots.length > 2) slots = [...slots.filter((s) => !filled(s)), ...slots.filter(filled)];
+  return slots.slice(0, 2).map((slot) => ({ slot, label: `${filled(slot) ? FIX_CHANGE_LABEL : FIX_ADD_LABEL} ${titleCase(slot.name)}` }));
+}
+
+/** The id of a slot's row button in the parts list, for focus to come back to. */
+export const rowOpenId = (slotId: string) => `row-open-${slotId}`;
+
+/**
+ * After a picker a Compatibility button opened has closed: if focus is on nothing (the button went with the problem it
+ * fixed), it goes to the Compatibility card if that's still there, else to the slot's row in the parts list.
+ */
+export function returnFromFix(doc: Pick<Document, 'activeElement' | 'body' | 'getElementById'>, slotId: string) {
+  if (doc.activeElement && doc.activeElement !== doc.body) return;
+  focusById(doc, [SUMMARY_COMPAT_ID, rowOpenId(slotId)]);
 }
 
 /** Scroll the element with this id to the middle of the screen and move focus to it, so a screen reader reads it next. */
@@ -739,7 +766,7 @@ export function Dock({ total, status, toBuy, noPrice, estimates = '', legal, fix
     <div className="dock" ref={bar} role="region" aria-label="Build total">
       <div>
         <div className="dock-total"><span className="dock-lead">{money(total)}{toBuy && <small> to buy</small>}{(estimates || noPrice) && <small> ·</small>}</span>{estimates && <> <small className="dock-note">{estimates}{noPrice && ' ·'}</small></>}{noPrice && <> <small className="dock-note">{noPrice}</small></>}</div>
-        <p className={'status ' + status.cls}>{status.text}{fix && <> <button className="dock-fix" aria-label={`${FIX_BADGE_LABEL}: see the Compatibility card`} aria-controls={SUMMARY_COMPAT_ID} onClick={() => toCompatibility()}>{FIX_BADGE_LABEL}</button></>}{legal && <> <button className="dock-legal" aria-label="Legal notice: see the summary" aria-controls={SUMMARY_LEGAL_ID} onClick={() => toLegalNotice()}>Legal</button></>}</p>
+        <p className={'status ' + status.cls}>{status.text}{fix && <> <button className="dock-fix" aria-controls={SUMMARY_COMPAT_ID} aria-describedby={`${SUMMARY_COMPAT_ID}-title`} onClick={() => toCompatibility()}>{FIX_BADGE_LABEL}</button></>}{legal && <> <button className="dock-legal" aria-label="Legal notice: see the summary" aria-controls={SUMMARY_LEGAL_ID} onClick={() => toLegalNotice()}>Legal</button></>}</p>
       </div>
       <button className="btn" onClick={toSummary}>Summary</button>
       <NextPart slot={next} onOpen={onNext} />
