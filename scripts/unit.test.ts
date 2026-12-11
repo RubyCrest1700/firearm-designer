@@ -12214,3 +12214,18 @@ test('Parts I Own: the misspelt read is the Parts I Own search alone; the part p
   assert.deepEqual(users, ['src/OwnedFinder.tsx']);
   assert.doesNotMatch(readFileSync('src/Picker.tsx', 'utf8'), /find'|findParts/);
 });
+
+test('Parts I Own: the misspelt read never finds a part whose text says brace, even through its slot name', () => {
+  // The AR-9 slot is "Stock or brace": "stock" as typed finds the braces there, as it always has.
+  const ar9 = platform('ar9');
+  const braceText = (p: Platform, x: Part) => searchText(p, x).toLowerCase().includes('brac');
+  assert.ok(findParts('stock', ar9).here.some((f) => braceText(ar9, f.part)));
+  // One letter off "stock" finds the AR-9 stocks, never a part whose own text or slot name says brace, here or elsewhere.
+  for (const q of ['stokc', 'sotck', 'stocck']) {
+    assert.ok(findParts(q, ar9).here.length > 0, q);
+    for (const p of PLATFORMS) {
+      const got = findParts(q, p);
+      for (const f of [...got.here, ...got.elsewhere]) assert.ok(!braceText(f.platform, f.part), `${p.id} ${q}: ${f.part.id}`);
+    }
+  }
+});
