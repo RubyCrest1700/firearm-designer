@@ -33,7 +33,8 @@ export function Picker({ platform, slot, focusId: focusProp, number, model, buil
 }) {
   const [sort, setSort] = useState<SortKey>(() => pickerChoice().sort);
   const [hideConflicts, setHideConflicts] = useState(() => pickerChoice().hideConflicts);
-  // A part opened from a home page price drop is listed first, with its prices open, even if it's for another model.
+  // A part opened from a home page price drop, or from a guide or platform page's Open in Builder link, is listed
+  // first, with its prices open, even if it's for another model.
   const [focusId] = useState(focusProp);
   const [allModels, setAllModels] = useState(!!focusId && !!model?.parts && !model.parts(platform.parts.find((p) => p.id === focusId)!));
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -47,9 +48,10 @@ export function Picker({ platform, slot, focusId: focusProp, number, model, buil
     return { part: p, issues: iss, sev: worst(iss) ?? ('ok' as const), price: bestOffer(p)?.price ?? Infinity };
   });
   // "Hide conflicts" never hides the part already in the build: on a phone the picker is the one place its
-  // I Own This button is. So the box counts, and hides, only the other parts that conflict.
-  const conflicts = all.filter((c) => c.sev === 'error' && c.part.id !== selectedId).length;
-  const candidates = sortCandidates(all.filter((c) => !hideConflicts || c.sev !== 'error' || c.part.id === selectedId), sort, focusId, selectedId);
+  // I Own This button is. Nor the part the picker was opened on, which the visitor came to see. So the box counts,
+  // and hides, only the other parts that conflict.
+  const conflicts = all.filter((c) => c.sev === 'error' && c.part.id !== selectedId && c.part.id !== focusId).length;
+  const candidates = sortCandidates(all.filter((c) => !hideConflicts || c.sev !== 'error' || c.part.id === selectedId || c.part.id === focusId), sort, focusId, selectedId);
 
   return createPortal(
     <div className="drawer-wrap">
