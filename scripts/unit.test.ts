@@ -11874,7 +11874,7 @@ test('Rename on My Builds: Escape cancels it, keeps the old name and gives focus
   const pressRename = (tree: ReactElement[]) => button(tree, 'Rename')!.props.onClick();
   const type = (text: string) => (tree: ReactElement[]) => input(tree)!.props.onChange({ target: { value: text } });
   const keys: string[] = [];
-  const key = (k: string) => (tree: ReactElement[]) => input(tree)!.props.onKeyDown({ key: k, preventDefault: () => keys.push(`prevent ${k}`) });
+  const key = (k: string) => (tree: ReactElement[]) => input(tree)!.props.onKeyDown({ key: k, nativeEvent: { isComposing: false }, preventDefault: () => keys.push(`prevent ${k}`) });
   // Another key leaves the rename open.
   const typing = treeAfter(SavedView.SavedPage, props, [pressRename, type('Range AR mk2'), key('a')]);
   assert.equal(input(typing)!.props.value, 'Range AR mk2');
@@ -11891,6 +11891,84 @@ test('Rename on My Builds: Escape cancels it, keeps the old name and gives focus
   assert.equal(input(again)!.props.value, 'Range AR');
   // Focus goes back to the Rename button the same way Save sends it there.
   const src = readFileSync('src/SavedPage.tsx', 'utf8');
-  assert.ok(src.includes(`onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setRenaming(null); focusLater([renameId(s.id), tid]); } }}`));
+  assert.ok(src.includes(`onKeyDown={(e) => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); setRenaming(null); focusLater([renameId(s.id), tid]); } }}`));
   assert.ok(src.includes(`if (draft.trim()) onRename(s.id, draft.trim()); setRenaming(null); focusLater([renameId(s.id), tid]); }}>`), 'Save as before');
+});
+
+// ---- Fix round for PR 1 (reviewer S1-S3, 2026-12-11) ----
+
+test('unsaved changes: re-picking the light\'s side or dragging it back to its spot writes nothing, so no marker appears', () => {
+  const unplaced = { ...RANGE_SEL };
+  delete unplaced['@light'];
+  for (const sel of [unplaced, RANGE_SEL]) {
+    const writes: Selection[] = [];
+    const page = { platformId: 'ar15', startPart: null, setPlatformId: noop, selection: sel, setSelection: (s: Selection) => writes.push(s), startOver: noop, openSaved: rangeBuild(sel), communityOpen: null,
+      onSave: noop, onShare: async () => {}, onCopyLink: noop, onBuyClick: noop, onBrowseFeatured: noop, onCompare: noop };
+    const label = '@light' in sel ? 'placed' : 'default spot';
+    treeAfter(Builder.BuilderPage, page, [(tree) => {
+      const list = tree.find((e) => typeof e.props.onMount === 'function' && e.props.mounts)!;
+      const drawing = tree.find((e) => typeof e.props.onMove === 'function')!;
+      const m = list.props.mounts.light;
+      assert.ok(m, label);
+      // The side already picked, at the spot it already has: from the side buttons, the range input and the drawing.
+      list.props.onMount('light', m.side, m.at);
+      drawing.props.onMove('light', m.at);
+      // A drag that lets go a little off the spot snaps back to the same spot.
+      drawing.props.onMove('light', m.at + m.step / 4);
+      assert.deepEqual(writes, [], label);
+      // A real move still writes: another side, or another spot.
+      list.props.onMount('light', 'left', m.at);
+      drawing.props.onMove('light', m.at - 2 * m.step);
+      assert.equal(writes.length, 2, label);
+      assert.match(writes[0]['@light'], /^l\d+$/, label);
+      assert.equal(Drafts.unsavedEdits(rangeBuild(sel), writes[0]), true, label);
+      assert.equal(Drafts.unsavedEdits(rangeBuild(sel), writes[1]), true, label);
+    }]);
+  }
+});
+
+test('unsaved changes: a saved build with a retired id, a part in the wrong slot, a placement and an owned mark stays saved through open, tab keep and reload', () => {
+  const stored = [{ id: 'old-43x', name: 'Old 43X', platform: 'glock43x', savedAt: '2026-11-01T12:00:00.000Z',
+    selection: { ...baseSelection(slim), rsa: OLD_SLIM_SPRING, barrel: 'gs-slide-48', '+slide': 'own', '@light': 'r45' } }];
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  let raw = JSON.stringify(stored);
+  Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (k: string) => (k === Store.SAVED_KEY ? raw : null), setItem: noop, removeItem: noop }, configurable: true });
+  try {
+    // Loaded from My Builds: the retired spring is its stand-in and the misplaced part is gone, as the loader always did.
+    const [s] = loadSavedBuilds(new Set());
+    assert.equal(s.selection.rsa, SLIM_SPRING);
+    assert.equal(s.selection.barrel, undefined);
+    assert.equal(s.selection['+slide'], 'own');
+    assert.equal(s.selection['@light'], 'r45');
+    // Opened in the builder (Open on My Builds).
+    const empty: Draft = { platform: 'ar15', selections: {}, openSavedId: null, community: null };
+    const opened = replaceDraft(empty, s.platform, s.selection, s.id).next;
+    assert.equal(Drafts.unsavedEdits(s, opened.selections.glock43x), false, 'just opened');
+    // Kept for the tab, then read back on a reload.
+    const back = Drafts.keptDraft(JSON.parse(JSON.stringify(draftEntry(opened))))!;
+    assert.equal(Drafts.unsavedEdits(s, back.selections.glock43x), false, 'after the tab kept it');
+    // My Builds is read again on the reload too, from what it stored.
+    raw = JSON.stringify([s]);
+    const [again] = loadSavedBuilds(new Set());
+    assert.equal(Drafts.unsavedEdits(again, back.selections.glock43x), false, 'after the reload');
+    assert.equal(Drafts.unsavedEdits(again, opened.selections.glock43x), false);
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'localStorage', had); else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});
+
+test('Rename on My Builds: Escape while an input method is still composing text leaves the rename open', () => {
+  const props = { saved: [rangeBuild()], alerts: null, onOpen: noop, onRename: noop, onDuplicate: noop, onDelete: noop, onCopyLink: noop, onCompare: noop, onCompareAll: noop, onStart: noop, onBrowse: noop };
+  const flat = (tree: ReactElement[]) => tree.flatMap((e) => (e.type === BuildCard ? [e, ...elementsIn(e.props.title), ...elementsIn(e.props.actions)] : [e]));
+  const input = (tree: ReactElement[]) => flat(tree).find((e) => e.type === 'input' && e.props.id === 'rename-range-1');
+  const pressRename = (tree: ReactElement[]) => flat(tree).find((e) => e.type === 'button' && e.props.children === 'Rename')!.props.onClick();
+  let prevented = 0;
+  const escape = (isComposing: boolean) => (tree: ReactElement[]) => input(tree)!.props.onKeyDown({ key: 'Escape', nativeEvent: { isComposing }, preventDefault: () => { prevented++; } });
+  const composing = treeAfter(SavedView.SavedPage, props, [pressRename, escape(true)]);
+  assert.ok(input(composing), 'still open');
+  assert.equal(prevented, 0);
+  const done = treeAfter(SavedView.SavedPage, props, [pressRename, escape(false)]);
+  assert.equal(input(done), undefined);
+  assert.equal(prevented, 1);
+  assert.ok(readFileSync('src/SavedPage.tsx', 'utf8').includes(`onKeyDown={(e) => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); setRenaming(null); focusLater([renameId(s.id), tid]); } }}`));
 });
