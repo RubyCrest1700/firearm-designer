@@ -10073,3 +10073,13 @@ test('every link button takes its label from the one hook; on a phone the first 
   }
   assert.equal(typeof (globalThis as { matchMedia?: unknown }).matchMedia, 'undefined');
 });
+
+// One maker, one name: the catalog listed Faxon as "Faxon" and "Faxon Firearms", and Apex as "Apex" and "Apex Tactical",
+// so search, the cross-platform part counts and store-search links saw two makers. Each now goes by its more common form.
+test('each maker in the catalog goes by one brand name', () => {
+  const brands = new Set(PLATFORMS.flatMap((p) => p.parts.map((part) => part.brand)));
+  for (const [alias, name] of [['Faxon Firearms', 'Faxon'], ['Apex', 'Apex Tactical']]) {
+    assert.ok(!brands.has(alias), `"${alias}" should be "${name}"`);
+    assert.ok(brands.has(name), `"${name}" is in the catalog`);
+  }
+});
