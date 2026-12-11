@@ -19,6 +19,7 @@ ${canonical ? `<link rel="canonical" href="${canonical}" />` : ''}
 ${image ? `<meta property="og:image" content="${image}" />` : ''}
 <link rel="icon" href="/favicon.svg" />
 <link rel="stylesheet" href="/assets/style.css" />
+<link rel="preload" href="/fonts/a.woff2" as="font" type="font/woff2" crossorigin />
 <style>@font-face{font-family:A;src:url(/fonts/a.woff2) format("woff2")}</style>
 ${head}
 </head><body>
@@ -27,7 +28,11 @@ ${head}
 <script src="/feedback.js"></script>
 </body></html>`;
 
-/** A good dist: every link resolves, the sitemap lists /, /build/ and /faq/, and a stale folder nothing links to. */
+/**
+ * A good dist: every link resolves, the sitemap lists /, /build/, /faq/ and /privacy/, and a stale folder nothing links
+ * to. Nothing links to /404.html, /feedback/ or /privacy/: the check reaches the first two as start pages and /privacy/
+ * through the sitemap.
+ */
 const goodFiles = () => ({
   'index.html': page({
     canonical: `${SITE}/`,
@@ -39,8 +44,11 @@ const goodFiles = () => ({
       '<a href="/#community">Community</a>',
       '<a href="/build?from=home#top">Builders, no slash</a>',
       '<a href="/faq/a%2Db/">Encoded</a>',
-      '<a href="/feedback/">Feedback</a>',
-      '<a href="/404.html">Lost</a>',
+      '<a href="/faq&#47;a-b/">Entity-encoded</a>',
+      "<a href='/build/'>Single quotes</a>",
+      '<!-- <a href="/nope/">An old link, commented out</a> -->',
+      '<script>document.body.insertAdjacentHTML("beforeend", \'<a href="/nope/">Made in the browser</a>\');</script>',
+      '<div style="background:url(\'/images/drawing.svg\')"></div>',
       `<a href="${SITE}/faq/">Absolute own link</a>`,
       '<a href="mailto:someone@example.com">Mail</a>',
       '<a href="tel:5550100">Call</a>',
@@ -57,11 +65,13 @@ const goodFiles = () => ({
   'faq/a-b/index.html': page({ canonical: `${SITE}/faq/a-b/`, image: `${SITE}/og/site.png`, body: '<a href="../">FAQ</a>' }),
   'feedback/index.html': page({ canonical: `${SITE}/feedback/`, noindex: true }),
   '404.html': page({ canonical: `${SITE}/404.html`, noindex: true }),
+  'privacy/index.html': page({ canonical: `${SITE}/privacy/`, image: `${SITE}/og/site.png` }),
   'sitemap.xml': `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>${SITE}/</loc></url>
   <url><loc>${SITE}/build/</loc></url>
   <url><loc>${SITE}/faq/</loc></url>
+  <url><loc>${SITE}/privacy/</loc></url>
 </urlset>
 `,
   'og/site.png': 'png',
@@ -98,14 +108,63 @@ const problemsFor = (change) => {
 test('a good dist passes and reports what it checked', () => {
   const result = checkDist({ dist: makeDist(goodFiles()), site: SITE });
   assert.deepEqual(result.problems, []);
-  // index.html, 404.html, feedback/, the three sitemap pages and faq/a-b/ (linked from faq/); never the stale guides/ page.
-  assert.deepEqual(result.pages, ['/', '/404.html', '/build/', '/faq/', '/faq/a-b/', '/feedback/']);
-  assert.equal(result.sitemapUrls, 3);
-  assert.equal(result.ogImages, 3); // site.png on / and faq/a-b/, plus the og/c/ card skipped on /build/
+  // index.html, 404.html, feedback/, the four sitemap pages and faq/a-b/ (linked from faq/); never the stale guides/ page.
+  assert.deepEqual(result.pages, ['/', '/404.html', '/build/', '/faq/', '/faq/a-b/', '/feedback/', '/privacy/']);
+  assert.equal(result.sitemapUrls, 4);
+  assert.equal(result.ogImages, 4); // site.png on /, faq/a-b/ and privacy/, plus the og/c/ card skipped on /build/
   assert.ok(result.links > 20);
   const { code, text } = report(result);
   assert.equal(code, 0);
-  assert.match(text, /^check-dist: OK, 6 pages, \d+ links, 3 og:images, 3 sitemap URLs$/);
+  assert.match(text, /^check-dist: OK, 7 pages, \d+ links, 4 og:images, 4 sitemap URLs$/);
+});
+
+test('the start pages and sitemap-only pages are checked even though nothing links to them', () => {
+  const broken = (name) => (f) => { f[name] = f[name].replace('<main id="main">', '<main id="main"><a href="/nope/">x</a>'); };
+  assert.deepEqual(problemsFor(broken('404.html')), ['Broken link on /404.html: "/nope/" has no file at dist/nope/index.html']);
+  assert.deepEqual(problemsFor(broken('feedback/index.html')), ['Broken link on /feedback/: "/nope/" has no file at dist/nope/index.html']);
+  assert.deepEqual(problemsFor(broken('privacy/index.html')), ['Broken link on /privacy/: "/nope/" has no file at dist/nope/index.html']);
+  // A sitemap page nothing links to, with no canonical, is reported, not a crash.
+  assert.deepEqual(problemsFor((f) => { f['privacy/index.html'] = f['privacy/index.html'].replace(/<link rel="canonical"[^>]*>/, ''); }), [
+    `Sitemap URL ${SITE}/privacy/ has no canonical link`,
+  ]);
+});
+
+test('commented-out links and links inside script text are not checked; single-quoted and entity-encoded ones are', () => {
+  // The good dist has <a href="/nope/"> in a comment and in a script string, and passes (above). These are real links:
+  assert.deepEqual(problemsFor((f) => { f['index.html'] = f['index.html'].replace("<a href='/build/'>", "<a href='/missing/'>"); }), [
+    'Broken link on /: "/missing/" has no file at dist/missing/index.html',
+  ]);
+  assert.deepEqual(problemsFor((f) => { f['index.html'] = f['index.html'].replace('/faq&#47;a-b/', '/faq&#47;a&#45;c/'); }), [
+    'Broken link on /: "/faq/a-c/" has no file at dist/faq/a-c/index.html',
+  ]);
+  assert.deepEqual(problemsFor((f) => { f['index.html'] = f['index.html'].replace("url('/images/drawing.svg')", "url('/images/gone.svg')"); }), [
+    'Broken link on /: "/images/gone.svg" has no file at dist/images/gone.svg',
+  ]);
+});
+
+test('a character reference no code point has is reported, not thrown', () => {
+  assert.deepEqual(problemsFor((f) => { f['index.html'] = f['index.html'].replace('<a href="/build/">', '<a href="/build&#x110000;/">'); }), [
+    'Bad character reference on /: href="/build&#x110000;/"',
+  ]);
+  assert.deepEqual(problemsFor((f) => { f['sitemap.xml'] = f['sitemap.xml'].replace('</urlset>', `  <url><loc>${SITE}/x&#99999999;/</loc></url>\n</urlset>`); }), [
+    `Bad character reference in dist/sitemap.xml: "${SITE}/x&#99999999;/"`,
+  ]);
+});
+
+test('a link in the wrong letter case fails, as it would on GitHub Pages, on every system', () => {
+  assert.deepEqual(problemsFor((f) => { f['index.html'] = f['index.html'].replace('<a href="/build/">', '<a href="/Build/">'); }), [
+    'Broken link on /: "/Build/" has no file at dist/Build/index.html',
+  ]);
+  assert.deepEqual(problemsFor((f) => { f['index.html'] = f['index.html'].replace('src="/images/drawing.svg"', 'src="/images/Drawing.svg"'); }), [
+    'Broken link on /: "/images/Drawing.svg" has no file at dist/images/Drawing.svg',
+  ]);
+});
+
+test('a page that links the same missing file twice lists it once', () => {
+  // Every page preloads the font and uses it in its <style>.
+  const problems = problemsFor((f) => { delete f['fonts/a.woff2']; });
+  assert.deepEqual(problems.filter((p) => p.startsWith('Broken link on /: ')), ['Broken link on /: "/fonts/a.woff2" has no file at dist/fonts/a.woff2']);
+  assert.equal(problems.length, 7, 'once on each of the seven pages');
 });
 
 test('a broken internal link fails, naming the page and the link', () => {
@@ -115,7 +174,7 @@ test('a broken internal link fails, naming the page and the link', () => {
 });
 
 test('a missing script, stylesheet, font or image fails too', () => {
-  assert.deepEqual(problemsFor((f) => { delete f['feedback.js']; }).length, 6, 'feedback.js is on all six pages');
+  assert.deepEqual(problemsFor((f) => { delete f['feedback.js']; }).length, 7, 'feedback.js is on all seven pages');
   assert.ok(problemsFor((f) => { delete f['fonts/a.woff2']; }).includes('Broken link on /: "/fonts/a.woff2" has no file at dist/fonts/a.woff2'));
   assert.ok(problemsFor((f) => { delete f['images/drawing.svg']; }).includes('Broken link on /assets/style.css: "../images/drawing.svg" has no file at dist/images/drawing.svg'));
   assert.ok(problemsFor((f) => { delete f['assets/style.css']; }).includes('Broken link on /: "/assets/style.css" has no file at dist/assets/style.css'));
