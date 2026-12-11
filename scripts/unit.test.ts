@@ -12549,3 +12549,82 @@ test('the required-parts count is the owner-approved wording, kept in one marked
   assert.doesNotMatch(readFileSync('src/Compare.tsx', 'utf8'), /slots\.length\}`/);
   assert.doesNotMatch(readFileSync('src/BuilderPage.tsx', 'utf8'), /\{chosen\} of \{platform\.slots\.length\}/);
 });
+
+/* Fix round (2026-12-11): verdicts held back on full prices with own parts, conflicts and mixed platforms. */
+
+/** No "less" or "lighter", and no green cell, anywhere in At a Glance. */
+function assertNoVerdicts(rows: ReturnType<typeof glanceRows>, label: string) {
+  for (const [row, cells] of rows) for (const c of cells) {
+    assert.doesNotMatch(c.text, / less$| lighter$/, `${label}, ${row}: ${c.text}`);
+    assert.doesNotMatch(c.attrs, /better/, `${label}, ${row}`);
+  }
+}
+
+test('Compare: Full Price, New names no cheaper build when either side holds its own unlisted part; Left to Buy keeps its verdict', () => {
+  const a: Selection = { ...baseSelection(ar15), grip: '', '+grip': 'other' };
+  const b = starter('Premium AR-15').selection;
+  const fa = factsOf({ kind: 'Saved', name: 'Own', platform: 'ar15', selection: a });
+  const fb = factsOf({ kind: 'Saved', name: 'Premium', platform: 'ar15', selection: b });
+  assert.ok(fa.full < fb.full - 0.5, 'the full prices differ, so a verdict would show today');
+  for (const [x, y] of [[a, b], [b, a]]) {
+    const rows = glanceRows(comparePair({ name: 'X', selection: x }, { name: 'Y', selection: y }));
+    for (const c of rows.get('Full Price, New')!) {
+      assert.doesNotMatch(c.text, /less/, c.text);
+      assert.match(c.attrs, /^class="cmp-cell" role="cell"$/);
+      assert.match(c.text, /^\$/, 'the figure still shows');
+    }
+    assert.ok(rows.get('Left to Buy')!.some((c) => c.text.endsWith(`${money(fb.toBuy - fa.toBuy)} less`)));
+  }
+});
+
+test('Compare: a build with a conflict wins nothing, though a warning alone does not hold the verdicts back', () => {
+  // The Gen5 base Glock with a Gen3/4 trigger kit: every required part in, one conflict.
+  const clash: Selection = { ...baseSelection(glock), fcg: 'g-fcg-oem34' };
+  const other = starter('Premium Glock 19').selection;
+  const fa = factsOf({ kind: 'Saved', name: 'Clash', platform: glock.id, selection: clash });
+  const fb = factsOf({ kind: 'Saved', name: 'Premium', platform: glock.id, selection: other });
+  assert.ok(fa.allRequired && fa.errors > 0, 'complete but in conflict');
+  assert.equal(fb.errors, 0);
+  assert.equal(fa.weight.missing + fb.weight.missing, 0, 'weights for every part');
+  assert.ok(Math.abs(fa.toBuy - fb.toBuy) >= 0.5 && Math.abs(fa.weight.oz - fb.weight.oz) >= 0.5, 'a verdict would show today');
+  for (const [x, y] of [[clash, other], [other, clash]]) {
+    assertNoVerdicts(glanceRows(comparePair({ name: 'X', selection: x, platform: glock.id }, { name: 'Y', selection: y, platform: glock.id })), 'conflict');
+  }
+  // The same pair without the conflict shows its verdicts.
+  const clean = glanceRows(comparePair({ name: 'X', selection: baseSelection(glock), platform: glock.id }, { name: 'Y', selection: other, platform: glock.id }));
+  assert.ok(clean.get('Total at Best Prices')!.some((c) => c.text.endsWith(' less')));
+  assert.ok(clean.get('Weight, Unloaded')!.some((c) => c.text.endsWith(' lighter')));
+  // A short-barrel AR-15 carries only a warning (the Legal notice): its verdicts still show.
+  const short = { ...baseSelection(ar15), ...CLEAN_SHORT_AR15['ar-bbl-ba115'] };
+  const fs = factsOf({ kind: 'Saved', name: 'Short', platform: 'ar15', selection: short });
+  assert.ok(fs.errors === 0 && fs.checks > 0, 'warnings only');
+  const warned = glanceRows(comparePair({ name: 'Short', selection: short }, { name: 'Premium', selection: starter('Premium AR-15').selection }));
+  assert.ok(warned.get('Total at Best Prices')!.some((c) => c.text.endsWith(' less')));
+});
+
+test('Compare: builds on two different platforms get no verdicts; their figures and Parts rows still show', () => {
+  const rifle = starter('Budget AR-15').selection;
+  const pistol = starter('Premium Springfield Hellcat').selection;
+  const rows = glanceRows(comparePair({ name: 'Rifle', selection: rifle }, { name: 'Pistol', selection: pistol, platform: hellcat.id }));
+  assertNoVerdicts(rows, 'AR-15 vs Hellcat');
+  for (const c of rows.get('Total at Best Prices')!) assert.match(c.text, /^\$/);
+  for (const c of rows.get('Weight, Unloaded')!) assert.match(c.text, / (lb|oz)$/);
+  assert.deepEqual(rows.get('Parts')!.map((c) => c.text), ['13 of 13 required · 2 optional', '1 of 1 required · 4 optional']);
+  // Two Glock models share one builder (one platform id), so they still compare.
+  const g17 = starter('Budget Glock 17');
+  const g19 = starter('Premium Glock 19');
+  assert.equal(g17.platform.id, g19.platform.id);
+  const glocks = glanceRows(comparePair({ name: 'G17', selection: g17.selection, platform: glock.id }, { name: 'G19', selection: g19.selection, platform: glock.id }));
+  assert.ok(glocks.get('Total at Best Prices')!.some((c) => c.text.endsWith(' less')));
+});
+
+test('Compare: an own-part mark for a slot the platform does not have holds back no weight verdict', () => {
+  const a: Selection = { ...baseSelection(ar15), '+x': 'other' };
+  const b = starter('Premium AR-15').selection;
+  const fa = factsOf({ kind: 'Saved', name: 'A', platform: 'ar15', selection: a });
+  const fb = factsOf({ kind: 'Saved', name: 'B', platform: 'ar15', selection: b });
+  assert.ok(fa.owned.other.has('x'), 'the stray mark is read');
+  const rows = glanceRows(comparePair({ name: 'A', selection: a }, { name: 'B', selection: b }));
+  assert.ok(rows.get('Weight, Unloaded')![0].text.endsWith(`${formatWeight(fb.weight.oz - fa.weight.oz, true)} lighter`), rows.get('Weight, Unloaded')![0].text);
+  assert.ok(rows.get('Full Price, New')![0].text.endsWith(`${money(fb.full - fa.full)} less`), rows.get('Full Price, New')![0].text);
+});
