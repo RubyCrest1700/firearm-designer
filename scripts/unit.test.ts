@@ -33,8 +33,7 @@ import { Dock, PartsList, Summary, toLegalNotice } from '../src/BuilderPage';
 import { ChipTotal } from '../src/BuilderPage';
 import { FoundRow } from '../src/OwnedFinder';
 import { FEATURED, estimatedOf } from '../src/store';
-import { ComparePage } from '../src/Compare';
-import * as CompareModule from '../src/Compare';
+import { ComparePage, PartRows, factsOf } from '../src/Compare';
 import { HomePage } from '../src/HomePage';
 import { FAQ_ALL, FAQ_HEADING, FAQ_PICKS, GUIDE_LINKS, MODEL_NEUTRAL_GUIDES, guideLinksFor } from '../src/guides/picks';
 import { GuideLinks } from '../src/GuideLinks';
@@ -11173,16 +11172,13 @@ test('Compare: the table semantics add no visible words and leave the visible ma
 });
 
 test('Compare: Only Show Differences keeps the table whole, and two identical builds show the plain sentence, not an empty table', () => {
-  const PartRows = (CompareModule as unknown as { PartRows?: unknown }).PartRows;
-  assert.equal(typeof PartRows, 'function', 'PartRows is exported for this test');
   // The facts the page builds, through the page itself: one changed slot.
   const a = baseSelection(ar15);
   const other = ar15.parts.find((p) => p.slot === 'grip' && p.id !== a.grip)!;
   const b: Selection = { ...a, grip: other.id };
-  const facts = (CompareModule as unknown as { factsOf?: (i: unknown) => unknown }).factsOf!;
-  assert.equal(typeof facts, 'function', 'factsOf is exported for this test');
-  const item = (name: string, selection: Selection) => facts({ kind: 'Saved', name, platform: 'ar15', selection });
-  const rows = (fa: unknown, fb: unknown, onlyDiff: boolean) => strip(renderToStaticMarkup(createElement(PartRows as never, { fa, fb, onlyDiff } as never)));
+  const item = (name: string, selection: Selection) => factsOf({ kind: 'Saved', name, platform: 'ar15', selection });
+  type Facts = ReturnType<typeof factsOf>;
+  const rows = (fa: Facts, fb: Facts, onlyDiff: boolean) => strip(renderToStaticMarkup(createElement(PartRows, { fa, fb, onlyDiff })));
   const diff = rows(item('One', a), item('Two', b), true);
   const [t] = compareTables(`<div role="table"${diff.slice('<div role="table"'.length)}</section>`);
   assert.ok(diff.startsWith('<div role="table" aria-labelledby="'), diff.slice(0, 80));
