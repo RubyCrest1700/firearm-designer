@@ -9270,8 +9270,10 @@ test('a card or page redrawn around a drawing leaves the drawing alone unless so
   const src = readFileSync('src/drawings.tsx', 'utf8');
   assert.ok(src.includes('export const Blueprint = memo(function Blueprint(props: DrawingProps) {'));
   assert.ok(src.includes('}, sameDrawing);'));
-  for (const file of ['ui.tsx', 'Compare.tsx', 'HomePage.tsx', 'BuilderPage.tsx']) assert.match(readFileSync(`src/${file}`, 'utf8'), /import \{ Blueprint(, useDrawings)? \} from '\.\/drawings';/, file);
-  assert.ok(readFileSync('src/ui.tsx', 'utf8').includes('        <Blueprint platform={platform} build={build} place={place} states={states} compact />'));
+  for (const file of ['Compare.tsx', 'HomePage.tsx', 'BuilderPage.tsx']) assert.match(readFileSync(`src/${file}`, 'utf8'), /import \{ Blueprint(, useDrawings)? \} from '\.\/drawings';/, file);
+  // A card draws through it too, by way of LazyBlueprint, which hands the drawing to this same piece.
+  assert.ok(readFileSync('src/ui.tsx', 'utf8').includes("import { LazyBlueprint } from './drawings';"));
+  assert.ok(readFileSync('src/ui.tsx', 'utf8').includes('        <LazyBlueprint platform={platform} build={build} place={place} states={states} compact />'));
   // The scene is built in one place, behind the kept ones; the builder's Spec line and its drawing ask for the same one.
   const bp = readFileSync('src/Blueprint.tsx', 'utf8');
   assert.equal(bp.match(/\bdrawScene\(/g)?.length, 2, 'where it is written and the one place that calls it');
@@ -11347,7 +11349,7 @@ test('card drawings: watchNear draws a card once it comes within 600px of the sc
   assert.deepEqual(left, []);
 
   // No IntersectionObserver: nothing to watch with, so the card draws at once (null), and nothing is listened for.
-  page = fakePage(undefined);
+  page = fakePage(null);
   assert.equal(watchNear(el, () => assert.fail('not called'), page), null);
   assert.equal(page.listeners.size, 0);
 });
