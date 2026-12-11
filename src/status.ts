@@ -39,6 +39,26 @@ export function nextRequired(platform: Platform, build: Build, other?: Set<strin
   return platform.slots.find((s) => s.required && !build[s.id] && !other?.has(s.id)) ?? null;
 }
 
+/**
+ * How many of the platform's required slots are filled (`filled` of `required`), and how many optional ones.
+ * A slot filled with the builder's own unlisted part (`other`) counts as filled, as it does in buildStatus.
+ */
+export function partsCount(platform: Platform, build: Build, other?: Set<string>) {
+  const has = (s: Slot) => !!build[s.id] || !!other?.has(s.id);
+  const required = platform.slots.filter((s) => s.required);
+  return { filled: required.filter(has).length, required: required.length, optional: platform.slots.filter((s) => !s.required && has(s)).length };
+}
+
+/** Owner-approved wording (2026-12-11). */
+export const PARTS_COUNT_WORDS = { of: 'of', required: 'required', between: ' · ', optional: 'optional' } as const;
+
+/** "13 of 13 required", or "13 of 13 required · 2 optional" when optional parts are chosen. */
+export function partsCountText(platform: Platform, build: Build, other?: Set<string>): string {
+  const { filled, required, optional } = partsCount(platform, build, other);
+  const w = PARTS_COUNT_WORDS;
+  return `${filled} ${w.of} ${required} ${w.required}${optional ? `${w.between}${optional} ${w.optional}` : ''}`;
+}
+
 /** Owner-approved wording (2026-11-27). */
 export const NEXT_PART_LEAD = 'Next: choose';
 /** The button that opens the next required part's picker: "Next: choose a barrel", "Next: choose an optic plate". */

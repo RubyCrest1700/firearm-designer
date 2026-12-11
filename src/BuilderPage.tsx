@@ -6,7 +6,7 @@ import { CONFIRM_PRICE_NOTE, COPY_BY_HAND_LABEL, COPY_PARTS_LABEL, WHERE_TO_BUY_
 import type { Offer } from './types';
 import type { RegionState } from './Blueprint';
 import { Blueprint, useDrawings } from './drawings';
-import { buildStatus, nextPartLabel, nextRequired, statesFor } from './status';
+import { buildStatus, nextPartLabel, nextRequired, partsCountText, statesFor } from './status';
 import { TIER_LABEL, estimatedOf, totalOf, unpricedOf, type SavedBuild } from './store';
 import { type CommunityBuild } from './community';
 import { awarenessFor, type Aware } from './awareness';
@@ -212,7 +212,7 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
               <figcaption className="title-block">
                 <div>{platform.models ? <><span>Model</span><b>{made?.name ?? '—'}</b></> : <><span>Platform</span><b>{platform.name}</b></>}</div>
                 <div><span>Spec</span><b>{spec}</b></div>
-                <div><span>Parts</span><b>{chosen} of {platform.slots.length}</b></div>
+                <div><span>Parts</span><b>{partsCountText(platform, build, owned.other)}</b></div>
                 <div><span>Status</span><b className={'tb-' + status.cls}>{status.text}</b></div>
                 <div><span>Weight</span><b title={weightTitle}>{chosen ? `${weight.estimated ? '≈ ' : ''}${formatWeight(weight.oz, rifle)}` : '—'}</b></div>
                 <div><span>{ownsSome ? 'To Buy' : 'Total'}</span><b title={totalNotes(estimates, noPrice) || undefined}>{money(total)}</b></div>
