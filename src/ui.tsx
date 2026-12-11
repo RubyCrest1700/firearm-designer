@@ -2,7 +2,7 @@ import { Component, useEffect, useId, useRef, useState, type ReactNode, type Ref
 import { PLATFORMS } from './data';
 import { estimateNote, money, noPriceNote, ownedOf, type Selection } from './engine';
 import type { RegionState } from './Blueprint';
-import { Blueprint } from './drawings';
+import { LazyBlueprint } from './drawings';
 import { buildStatus, statesFor } from './status';
 import { buildOf, estimatedOf, totalOf, unpricedOf } from './store';
 import { recentChange } from './data/history';
@@ -457,7 +457,7 @@ export function BuildCard({ platformId, selection, badge, title, titleId: tid, f
   return (
     <article className={'build-card card' + (className ? ' ' + className : '')} aria-labelledby={tid}>
       <div className="thumb">
-        <Blueprint platform={platform} build={build} place={place} states={states} compact />
+        <LazyBlueprint platform={platform} build={build} place={place} states={states} compact />
         {badge}
       </div>
       <div className="build-card-body">

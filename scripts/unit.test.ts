@@ -9270,8 +9270,10 @@ test('a card or page redrawn around a drawing leaves the drawing alone unless so
   const src = readFileSync('src/drawings.tsx', 'utf8');
   assert.ok(src.includes('export const Blueprint = memo(function Blueprint(props: DrawingProps) {'));
   assert.ok(src.includes('}, sameDrawing);'));
-  for (const file of ['ui.tsx', 'Compare.tsx', 'HomePage.tsx', 'BuilderPage.tsx']) assert.match(readFileSync(`src/${file}`, 'utf8'), /import \{ Blueprint(, useDrawings)? \} from '\.\/drawings';/, file);
-  assert.ok(readFileSync('src/ui.tsx', 'utf8').includes('        <Blueprint platform={platform} build={build} place={place} states={states} compact />'));
+  for (const file of ['Compare.tsx', 'HomePage.tsx', 'BuilderPage.tsx']) assert.match(readFileSync(`src/${file}`, 'utf8'), /import \{ Blueprint(, useDrawings)? \} from '\.\/drawings';/, file);
+  // A card draws through it too, by way of LazyBlueprint, which hands the drawing to this same piece.
+  assert.ok(readFileSync('src/ui.tsx', 'utf8').includes("import { LazyBlueprint } from './drawings';"));
+  assert.ok(readFileSync('src/ui.tsx', 'utf8').includes('        <LazyBlueprint platform={platform} build={build} place={place} states={states} compact />'));
   // The scene is built in one place, behind the kept ones; the builder's Spec line and its drawing ask for the same one.
   const bp = readFileSync('src/Blueprint.tsx', 'utf8');
   assert.equal(bp.match(/\bdrawScene\(/g)?.length, 2, 'where it is written and the one place that calls it');
@@ -11209,4 +11211,168 @@ test('Compare: a slot one platform lacks and an own part not in our list still f
   assert.ok(rows.some((r) => r.cells[1].text === notOnAr && r.cells[1].attrs === 'class="cmp-cell dim" role="cell"'), notOnAr);
   assert.ok(html.includes(`<span class="cmp-cell dim" role="cell">${notOnGlock}</span>`));
   assert.ok(html.includes('<span class="cmp-cell" role="cell"><span class="dim">Your own part, not in our list</span>'));
+});
+
+/* ------------------------------------------------------------------ card drawings wait until the card comes near the screen */
+
+/** A stand-in IntersectionObserver: it keeps what it was handed, so a test can say when a card comes near. */
+class FakeObserver {
+  static made: FakeObserver[] = [];
+  watched: Element[] = [];
+  disconnected = 0;
+  constructor(readonly call: (entries: { isIntersecting: boolean }[]) => void, readonly options: { rootMargin?: string }) { FakeObserver.made.push(this); }
+  observe(el: Element) { this.watched.push(el); }
+  disconnect() { this.disconnected += 1; }
+}
+/** A stand-in page for watchNear: the observer above, and the beforeprint listeners it was given. */
+const fakePage = (observer: unknown = FakeObserver) => {
+  const listeners = new Set<() => void>();
+  return {
+    IntersectionObserver: observer, listeners,
+    addEventListener: (type: string, f: () => void) => { assert.equal(type, 'beforeprint'); listeners.add(f); },
+    removeEventListener: (type: string, f: () => void) => { assert.equal(type, 'beforeprint'); listeners.delete(f); },
+  };
+};
+/** Waits (a few turns at most) for the drawing code, which every card test below needs drawn. */
+async function drawingsReady() {
+  for (let i = 0; i < 50; i++) {
+    if (!renderToStaticMarkup(createElement(Drawings.Blueprint, { platform: ar15, build: toBuild(ar15, baseSelection(ar15)), place: {}, states: {}, compact: true })).includes('bp-loading')) return;
+    await new Promise((done) => setTimeout(done, 10));
+  }
+  assert.fail('the drawings never loaded');
+}
+/** A card's thumbnail box, as drawn. */
+const thumbOf = (card: string) => card.match(/<div class="thumb">(.*?)<\/div><div class="build-card-body">/)![1];
+const lazyCard = (p: Platform, sel: Selection) => strip(renderToStaticMarkup(createElement(BuildCard, { platformId: p.id, selection: sel, title: 'A build', titleId: 'card-a', meta: 'meta', actions: null })));
+const PLACEHOLDER = '<svg class="bp bp-loading bp-thumb" aria-hidden="true"></svg>';
+
+test('card drawings: with no IntersectionObserver (these tests, old browsers, the pre-built page) every card draws at once, as before', async () => {
+  await drawingsReady();
+  assert.equal(typeof (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver, 'undefined');
+  for (const { p, sel } of DRAWN_BUILDS) {
+    const build = toBuild(p, sel);
+    const place = placementOf(sel);
+    // The card's thumbnail is exactly the drawing every page drew before.
+    const drawn = renderToStaticMarkup(createElement(Drawings.Blueprint, { platform: p, build, place, states: statesFor(p, build, place).states, compact: true }));
+    assert.ok(drawn.startsWith('<svg class="bp bp-thumb"'), drawn.slice(0, 60));
+    assert.equal(thumbOf(lazyCard(p, sel)), drawn, `${p.id} ${JSON.stringify(sel)}`);
+  }
+  // The whole Community page, All, with shared builds: every card drawn, none left waiting.
+  forgetPlace();
+  try {
+    const shared = PLATFORMS.map((p, i) => sharedBuild(`lazy${i}`, p.id, `Shared ${i}`));
+    CommunityView.rememberCommunity({ builds: shared });
+    const html = communityHtml();
+    const cards = drawnCards(html).length;
+    assert.ok(cards >= FEATURED.length + shared.length, String(cards));
+    assert.equal(html.match(/<svg class="bp bp-thumb"/g)?.length, cards);
+    assert.doesNotMatch(html, /bp-loading/);
+  } finally { forgetPlace(); }
+});
+
+test('card drawings: where the browser can watch, a card shows the same-size placeholder until it comes near, with the same name', async (t) => {
+  await drawingsReady();
+  const g = globalThis as { IntersectionObserver?: unknown };
+  const sel = presetSelection(ar15, 'value');
+  const eager = lazyCard(ar15, sel);
+  g.IntersectionObserver = FakeObserver;
+  t.after(() => { delete g.IntersectionObserver; });
+  const lazy = lazyCard(ar15, sel);
+  // Only the drawing differs: the placeholder the drawings already show while they load, in the same thumbnail box
+  // (bp-thumb fills it, so nothing moves when the drawing arrives), hidden from screen readers.
+  assert.equal(thumbOf(lazy), PLACEHOLDER);
+  assert.equal(lazy.replace(PLACEHOLDER, thumbOf(eager)), eager);
+  // The card is named by its title in both, and the placeholder adds no name or role of its own.
+  for (const html of [eager, lazy]) {
+    assert.ok(html.startsWith('<article class="build-card card" aria-labelledby="card-a">'), html.slice(0, 80));
+    assert.ok(html.includes('<h3 id="card-a">A build</h3>'));
+  }
+  assert.doesNotMatch(thumbOf(lazy), /role=|aria-label=/);
+  assert.match(thumbOf(eager), /^<svg class="bp bp-thumb" viewBox="[^"]+" role="img" aria-label="AR-15 build drawing">/);
+  // The home page's tiles and Compare's heads are not cards: they draw at once even here, so the pre-built home is unchanged.
+  const home = renderToStaticMarkup(createElement(HomePage, { onPick: noop, onStart: noop, onBrowse: noop }));
+  assert.ok(home.includes('<svg class="bp bp-thumb"'));
+  assert.doesNotMatch(home, /bp-loading/);
+  for (const file of ['Compare.tsx', 'HomePage.tsx', 'BuilderPage.tsx']) assert.doesNotMatch(readFileSync(`src/${file}`, 'utf8'), /LazyBlueprint/, file);
+  assert.doesNotMatch(readFileSync('scripts/prerender-home.tsx', 'utf8'), /BuildCard|LazyBlueprint/);
+});
+
+test('card drawings: watchNear draws a card once it comes within 600px of the screen, then stops watching, so it stays drawn', () => {
+  const watchNear = (Drawings as unknown as { watchNear: (el: Element, near: (printing: boolean) => void, page: unknown) => (() => void) | null }).watchNear;
+  assert.equal(typeof watchNear, 'function');
+  assert.equal((Drawings as unknown as { NEAR_SCREEN: string }).NEAR_SCREEN, '600px');
+  const el = {} as Element;
+  // Coming near.
+  FakeObserver.made = [];
+  let page = fakePage();
+  const calls: boolean[] = [];
+  const stop = watchNear(el, (printing) => calls.push(printing), page);
+  assert.equal(typeof stop, 'function');
+  assert.equal(FakeObserver.made.length, 1);
+  const [seen] = FakeObserver.made;
+  assert.deepEqual(seen.options, { rootMargin: '600px' });
+  assert.deepEqual(seen.watched, [el]);
+  assert.equal(page.listeners.size, 1, 'it listens for printing');
+  seen.call([{ isIntersecting: false }]);
+  assert.deepEqual(calls, [], 'still far off');
+  seen.call([{ isIntersecting: false }, { isIntersecting: true }]);
+  assert.deepEqual(calls, [false]);
+  assert.equal(seen.disconnected, 1);
+  assert.equal(page.listeners.size, 0);
+  // Once drawn, nothing takes it back or draws it again: scrolling away, coming back, printing.
+  seen.call([{ isIntersecting: false }]);
+  seen.call([{ isIntersecting: true }]);
+  assert.deepEqual(calls, [false]);
+  stop!();
+  assert.deepEqual(calls, [false]);
+
+  // Printing first: drawn at once, said to be for printing, and watching stops.
+  FakeObserver.made = [];
+  page = fakePage();
+  const printed: boolean[] = [];
+  watchNear(el, (printing) => printed.push(printing), page);
+  [...page.listeners][0]();
+  assert.deepEqual(printed, [true]);
+  assert.equal(FakeObserver.made[0].disconnected, 1);
+  assert.equal(page.listeners.size, 0);
+  FakeObserver.made[0].call([{ isIntersecting: true }]);
+  assert.deepEqual(printed, [true]);
+
+  // A card that leaves the page first stops watching and is never drawn.
+  FakeObserver.made = [];
+  page = fakePage();
+  const left: boolean[] = [];
+  watchNear(el, (printing) => left.push(printing), page)!();
+  assert.equal(FakeObserver.made[0].disconnected, 1);
+  assert.equal(page.listeners.size, 0);
+  FakeObserver.made[0].call([{ isIntersecting: true }]);
+  assert.deepEqual(left, []);
+
+  // No IntersectionObserver: nothing to watch with, so the card draws at once (null), and nothing is listened for.
+  page = fakePage(null);
+  assert.equal(watchNear(el, () => assert.fail('not called'), page), null);
+  assert.equal(page.listeners.size, 0);
+});
+
+test('card drawings: the card asks for its drawing through LazyBlueprint, which starts drawn where nothing can watch and never goes back', () => {
+  const ui = readFileSync('src/ui.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(ui.includes("import { LazyBlueprint } from './drawings';"));
+  assert.ok(ui.includes('        <LazyBlueprint platform={platform} build={build} place={place} states={states} compact />'));
+  assert.doesNotMatch(ui, /<Blueprint /);
+  const src = readFileSync('src/drawings.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes(`export function LazyBlueprint(props: DrawingProps) {
+  const [near, setNear] = useState(() => typeof IntersectionObserver !== 'function');
+  const box = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    if (near || !box.current) return;
+    const stop = watchNear(box.current, (printing) => (printing ? flushSync(() => setNear(true)) : startTransition(() => setNear(true))));
+    if (!stop) setNear(true);
+    return stop ?? undefined;
+  }, [near]);
+  return near ? <Blueprint {...props} /> : <Placeholder platform={props.platform} compact={props.compact} box={box} />;
+}
+`));
+  // The placeholder is the one the drawings show while they load: written once, used by both.
+  assert.equal(src.match(/bp-loading/g)?.length, 1);
+  assert.ok(src.includes('  if (drawings) return <drawings.Blueprint {...props} />;\n  return <Placeholder platform={props.platform} compact={props.compact} />;\n'));
 });
