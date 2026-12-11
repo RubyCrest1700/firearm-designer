@@ -2,6 +2,7 @@
 // Runs after `vite build` and writes into dist/og/:
 //   site.png              the site-wide card (index.html points at it)
 //   <platform>.png        one per platform, for shared builds that don't have their own picture yet
+//   <model>.png           one per model inside a builder (glock19.png), for the model's page and its guides
 //   c/<id>.png            one per community build, with its own drawing, name and best-price total
 //   index.json            part names and best prices, so the share service can describe any build
 // Everything is drawn from our own blueprint drawings and rasterized locally; nothing is uploaded.
@@ -136,6 +137,9 @@ async function communityBuilds(): Promise<Shared[]> {
 mkdirSync(`${OUT}/c`, { recursive: true });
 png(siteCard(), `${OUT}/site.png`);
 for (const p of PLATFORMS) png(platformCard(p), `${OUT}/${p.id}.png`);
+// One per model inside a builder (og/glock19.png, "Glock 19 build"), for the model's own page and its guides.
+for (const p of PLATFORMS) for (const m of p.models ?? []) png(platformCard({ ...p, name: m.name, base: m.base, presets: m.presets }), `${OUT}/${m.id}.png`);
+const models = PLATFORMS.reduce((n, p) => n + (p.models?.length ?? 0), 0);
 
 const shared = await communityBuilds();
 for (const b of shared) {
@@ -145,4 +149,4 @@ for (const b of shared) {
 
 const index = publishedIndex(PLATFORMS);
 writeFileSync(`${OUT}/index.json`, JSON.stringify(index));
-console.log(`Link previews: site, ${PLATFORMS.length} platforms, ${shared.length} community builds (${(readFileSync(`${OUT}/index.json`).length / 1024).toFixed(0)} KB index)`);
+console.log(`Link previews: site, ${PLATFORMS.length} platforms, ${models} models, ${shared.length} community builds (${(readFileSync(`${OUT}/index.json`).length / 1024).toFixed(0)} KB index)`);

@@ -12391,7 +12391,7 @@ test("the FAQ page's description names every platform with a guide, in the owner
   const escaped = FAQ_DESCRIPTION.replace(/&/g, '&amp;');
   assert.ok(html.includes(`<meta name="description" content="${escaped}" />`));
   assert.ok(html.includes(`<meta property="og:description" content="${escaped}" />`));
-  assert.ok(html.includes('<title>FAQ: Glock, Sig, M&amp;P, Hellcat and AR-15 Parts Compatibility | Drop-In Builds</title>'));
+  assert.ok(html.includes('<title>FAQ: Glock, Sig, M&amp;P, Hellcat and AR-15 Parts Compatibility</title>'));
   const source = readFileSync('src/guides/render.ts', 'utf8');
   const quoted = FAQ_DESCRIPTION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   assert.match(source, new RegExp(`/\\*\\* Owner-approved wording \\(2026-12-11\\)\\. \\*/\\r?\\n {4}description: '${quoted}',\\r?$`, 'm'));
