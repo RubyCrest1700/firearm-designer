@@ -3,18 +3,18 @@ import { PLATFORMS, PRICES_READ_AT } from './data';
 import { ownsAny, partIds, baseSelection, selectionTokens, withoutOwned, type Selection } from './engine';
 import { ComparePage, loadCompare, storeCompare, type CompareItem } from './Compare';
 import { droppedBuilds, linkNamesNoParts, linkedPart, loadSavedBuilds, priceChanges, newId, readSharedLink, savedPrices, selectionFromParts, shareUrl, unlistedNote, checkShareLinks, storeSavedBuilds, SAVED_KEY, type SavedBuild } from './store';
-import { TAB_DRAFT_KEY, draftEntry, keptDraft, keptOpen, openDraft, openedText, replaceDraft, switchPlatform, undoAfter, unsavedEdits, type Draft, type KeptOpen } from './draft';
+import { TAB_DRAFT_KEY, draftEntry, keptDraft, keptOpen, openDraft, openedText, replaceDraft, slotPutBack, switchPlatform, undoAfter, unsavedEdits, type Draft, type KeptOpen } from './draft';
 import { recordBuyClick, shareBuild, type CommunityBuild } from './community';
 import { ALERTS_KEY, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, checkAlertSignup, loadAlertSignup, loadAlertsUnsent, signUpForAlerts, stopAlerts, storeAlertSignup, syncAlertBuilds, type AlertSignup } from './alerts';
 import type { Part } from './types';
-import { BuilderPage } from './BuilderPage';
+import { BuilderPage, rowOpenId } from './BuilderPage';
 import { CommunityPage, rememberCommunity } from './CommunityPage';
 import { PARTS_COPIED, copyText } from './partsList';
 import { linkSent } from './sendLink';
 import { HomePage } from './HomePage';
 import { MAIN_ID, SKIP_LINK_TEXT, focusHeading, leaveGuard, plainClick, skipToMain } from './nav';
 import { AlertsPanel, SavedPage } from './SavedPage';
-import { DRAWER_OPEN, ToastView, noteDue, priceStatus, toastAfterChange, toastHideMs, useLinkToastFocus, type Toast } from './ui';
+import { DRAWER_OPEN, ToastView, noteDue, priceStatus, toastAfterChange, toastHideMs, useFocusLater, useLinkToastFocus, type Toast } from './ui';
 
 const STORE_KEY = TAB_DRAFT_KEY;
 /** The home page's title, the same as the <title> in index.html. */
@@ -268,6 +268,13 @@ export default function App() {
     setDraft(next);
     if (back) offerUndo(said, next, back);
   };
+  const focusLater = useFocusLater();
+  /**
+   * The Undo toast after a part was removed from a slot, or the slot marked as the builder's own. Undo puts back that
+   * slot on that platform as it was in `before` (its part, rail position and owned mark), nothing else, and focus goes
+   * to the slot's row in the parts list. It goes like every Undo toast (toastAfterChange), and isn't a replace's offer.
+   */
+  const slotUndo = (said: string, pid: string, slot: string, before: Selection): Toast => ({ text: said, undo: () => { setSelections((s) => ({ ...s, [pid]: slotPutBack(s[pid] ?? {}, before, slot) })); setToast(null); focusLater([rowOpenId(slot)]); } });
   const saveCopy = (name: string, pid: string, sel: Selection) => {
     setSaved((list) => [{ id: newId(), name, platform: pid, selection: { ...sel }, ...savedPrices(pid, sel) }, ...list]);
     setToast(`Saved "${name}" to My Builds`);
@@ -373,6 +380,7 @@ export default function App() {
             onBuyClick={() => { if (communityOpen) void recordBuyClick(communityOpen.id); }}
             onCopyParts={async (text) => { const ok = await copyText(text); if (ok) setToast(PARTS_COPIED); return ok; }}
             shareLink={() => shareUrl(platformId, selOf(platformId), communityOpen?.platform === platformId ? communityOpen.id : undefined)}
+            onSlotUndo={(said, slot, before) => setToast(slotUndo(said, platformId, slot, before))}
             onBrowseFeatured={() => go('community')}
             onCompare={() => addToCompare({ kind: 'Current Build', name: openSaved?.name ?? communityOpen?.name ?? `Your ${PLATFORMS.find((p) => p.id === platformId)?.name} build`, platform: platformId, selection: { ...selOf(platformId) } })}
           />
