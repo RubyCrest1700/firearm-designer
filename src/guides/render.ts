@@ -12,6 +12,7 @@ import { nameWithArticle, titleCase } from '../text';
 import { COMMUNITY_API, CONTENT_SECURITY_POLICY } from '../config';
 import { fontTags } from '../fonts';
 import { SBR_MESSAGE } from '../data/helpers';
+import { MAIN_ID, SKIP_LINK_TEXT } from '../nav';
 import { PRIVACY_MD, TERMS_MD, legalHtml, legalTitle } from './legal';
 
 export const SITE = 'https://dropinbuilds.com';
@@ -276,11 +277,12 @@ ${o.image ? `<meta property="og:image" content="${SITE}${o.image}" />\n<meta pro
 ${o.jsonLd.map((j) => `<script type="application/ld+json">${JSON.stringify(j).replace(/</g, '\\u003c')}</script>`).join('\n')}
 </head>
 <body>
+<a class="skip-link" href="#${MAIN_ID}">${SKIP_LINK_TEXT}</a>
 <header class="site-header"><div class="wrap header-row">
   <a class="brand" href="/">${MARK}<span class="brand-name">Drop-In <b>Builds</b></span></a>
   <nav aria-label="Main"><a href="/">Home</a><a href="/#build"${current === 'build' ? ' aria-current="page"' : ''}>Build</a><a href="/#saved">My Builds</a><a href="/#community">Community</a><a href="/faq/"${current === 'faq' ? ' aria-current="page"' : ''}>FAQ</a></nav>
 </div></header>
-<main class="wrap">${o.body}</main>
+<main id="${MAIN_ID}" class="wrap" tabindex="-1">${o.body}</main>
 <footer class="site-footer"><div class="wrap">
   <p class="brand-name small">Drop-In <b>Builds</b></p>
   <p>Plan a build part by part, check that everything fits, and see where each part costs least. We don't sell anything.</p>
@@ -719,6 +721,10 @@ h3{font:700 19px/1.2 var(--f-head);margin:20px 0 8px}
 .includes{font-weight:700;color:var(--blue);margin:-6px 0 16px}
 .muted{color:var(--muted);font-size:15px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip-link:not(:focus){position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip-link:focus{position:absolute;top:8px;left:8px;z-index:10;background:var(--cta);color:var(--cta-ink);font-weight:700;padding:10px 18px;border-radius:8px;text-decoration:none}
+.skip-link:focus-visible{outline:2px solid var(--cta-on-navy);outline-offset:2px}
+main:focus{outline:none}
 section{margin:0}
 .legal-notice{margin:0 0 16px;background:var(--warn-soft);color:var(--ink);border:1px solid var(--warn);border-left-width:4px;border-radius:8px;padding:10px 12px;font-size:15px;line-height:1.45}
 .legal-notice p{margin:0;overflow-wrap:anywhere}

@@ -113,6 +113,7 @@ import { myVotes } from '../src/community';
 import * as Drawing from '../src/Blueprint';
 import * as Drawings from '../src/drawings';
 import { SIG_MODULE_PHOTOS } from '../src/data/sigModulePhotos';
+import * as Nav from '../src/nav';
 
 /** The catalog's offers from stores missing from RETAILERS, as noted while it was built: taken before any test adds its own. */
 const CATALOG_UNKNOWN_AT_LOAD = [...UNKNOWN_RETAILER_OFFERS];
@@ -3797,13 +3798,13 @@ test('the builder rows, Compare cells and the owned finder label an estimate; sa
   // Since 2026-11-27 the store name is a link (P3), so the label follows the link's closing tag.
   // Since 2026-12-10 (PR C) a link to the store's search (every one here: none has a product page) says so, and ends
   // with the screen-reader-only new-tab words.
-  assert.match(rows(allPriced([SAMPLE])), /<span class="src"><a [^>]*>Search Brownells ↗<span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· Estimate<\/span>/);
-  assert.match(rows(allPriced([LIST])), /<span class="src"><a [^>]*>Search Faxon Firearms ↗<span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· List Price<\/span>/);
-  assert.match(rows(allPriced([FACTORY_DATED])), /<span class="src"><a [^>]*>Search Faxon Firearms ↗<span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· Factory Part<\/span>/);
-  assert.match(rows(allPriced([FACTORY_UNDATED])), /<span class="src"><a [^>]*>Search Faxon Firearms ↗<span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· Factory Part, Estimate<\/span>/);
+  assert.match(rows(allPriced([SAMPLE])), /<span class="src"><a [^>]*>Search Brownells<span aria-hidden="true"> ↗<\/span><span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· Estimate<\/span>/);
+  assert.match(rows(allPriced([LIST])), /<span class="src"><a [^>]*>Search Faxon Firearms<span aria-hidden="true"> ↗<\/span><span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· List Price<\/span>/);
+  assert.match(rows(allPriced([FACTORY_DATED])), /<span class="src"><a [^>]*>Search Faxon Firearms<span aria-hidden="true"> ↗<\/span><span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· Factory Part<\/span>/);
+  assert.match(rows(allPriced([FACTORY_UNDATED])), /<span class="src"><a [^>]*>Search Faxon Firearms<span aria-hidden="true"> ↗<\/span><span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· Factory Part, Estimate<\/span>/);
   // The link's own screen-reader words sit inside it, so the skipped link takes them too.
-  assert.doesNotMatch(rows(allPriced([LIVE])), /<span class="src">(?:<a [^>]*>[^<]*<span class="sr">[^<]*<\/span><\/a>)?[^<]*\s· /);
-  assert.doesNotMatch(rows(allPriced([SAMPLE])), /<span class="src">(?:<a [^>]*>[^<]*<span class="sr">[^<]*<\/span><\/a>)?[^<]* · /);
+  assert.doesNotMatch(rows(allPriced([LIVE])), /<span class="src">(?:<a [^>]*>[^<]*<span aria-hidden="true"> ↗<\/span><span class="sr">[^<]*<\/span><\/a>)?[^<]*\s· /);
+  assert.doesNotMatch(rows(allPriced([SAMPLE])), /<span class="src">(?:<a [^>]*>[^<]*<span aria-hidden="true"> ↗<\/span><span class="sr">[^<]*<\/span><\/a>)?[^<]* · /);
 
   const barrel = part(ar15, baseSelection(ar15).barrel);
   const found = (p: Part) => strip(renderToStaticMarkup(createElement(FoundRow, { f: { part: p, platform: ar15 } as never, build: {}, owned: ownedOf({}), onOwn: noop })));
@@ -4417,7 +4418,7 @@ test('Where to Buy lists each part still to buy with its best price and a link t
   const card = html.match(/<section class="card where-to-buy">.*?<\/section>/)?.[0] ?? '';
   assert.ok(card.includes('<h2 class="card-title">Where to Buy</h2>'), card);
   const rows = [...card.matchAll(/<li>(.*?)<\/li>/g)].map((m) => m[1]);
-  const link = (o: Offer, x: Part, text: string) => `<a href="${amp(buyUrl(o, `${x.brand} ${x.name}`)!)}" target="_blank" rel="sponsored noopener">${text} ↗<span class="sr"> (opens in a new tab)</span></a>`;
+  const link = (o: Offer, x: Part, text: string) => `<a href="${amp(buyUrl(o, `${x.brand} ${x.name}`)!)}" target="_blank" rel="sponsored noopener">${text}<span aria-hidden="true"> ↗</span><span class="sr"> (opens in a new tab)</span></a>`;
   // In build order, the owned stock left out. A product page links to that page, a price without one to the store's
   // search; an unknown store is plain text; a part with no price shows the dash the rows show.
   assert.deepEqual(rows, [
@@ -4476,7 +4477,7 @@ test('each parts-list row links its store name the same way, and an owned or unk
   const build = toBuild(platform, sel);
   const { issues, states } = statesFor(platform, build);
   const list = strip(renderToStaticMarkup(createElement(PartsList, { platform, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf(sel), onToggleOwn: noop, onBuyClick: noop })));
-  const link = (slot: string, text: string) => `<a href="${amp(buyUrl(bestOffer(at(slot))!, `${at(slot).brand} ${at(slot).name}`)!)}" target="_blank" rel="sponsored noopener">${text} ↗<span class="sr"> (opens in a new tab)</span></a>`;
+  const link = (slot: string, text: string) => `<a href="${amp(buyUrl(bestOffer(at(slot))!, `${at(slot).brand} ${at(slot).name}`)!)}" target="_blank" rel="sponsored noopener">${text}<span aria-hidden="true"> ↗</span><span class="sr"> (opens in a new tab)</span></a>`;
   assert.ok(list.includes(`<span class="amt">$100.00</span><span class="src">${link('trigger', 'Faxon Firearms')}</span>`), list);
   assert.ok(list.includes(`<span class="amt">$90.00</span><span class="src">${link('barrel', 'Search Brownells')}\u00a0· Estimate</span>`));
   assert.ok(list.includes('<span class="amt">$20.00</span><span class="src">NOPE</span>'));
@@ -4557,7 +4558,7 @@ test('a live out-of-stock best price says Out of Stock in the parts list, Where 
   assert.equal(bestOffer(grip), o);
   const href = amp(buyUrl(o, 'Acme Test grip')!);
   // LIVE has no product page, so its link is the store's search and says so (PR C, 2026-12-10).
-  const link = `<a href="${href}" target="_blank" rel="sponsored noopener">Search Faxon Firearms ↗<span class="sr"> (opens in a new tab)</span></a>`;
+  const link = `<a href="${href}" target="_blank" rel="sponsored noopener">Search Faxon Firearms<span aria-hidden="true"> ↗</span><span class="sr"> (opens in a new tab)</span></a>`;
   // The words themselves, not a colour alone, so a screen reader reads them; in the picker's red (.oos).
   assert.ok(row.includes(`<span class="amt">$100.00</span><span class="src">${link} · <span class="oos">Out of Stock</span></span>`), row);
   assert.equal(buy, `<span class="buy-slot">Pistol grip:</span> <span class="amt">$100.00</span> at ${link} · <span class="oos">Out of Stock</span>`);
@@ -4646,7 +4647,7 @@ test('a live in-stock price, an Estimate, a List Price or a Factory Part out of 
   }
   // The live in-stock row exactly: no tag (its link the store's search, as PR C draws it).
   const { buy, line } = stockSurfaces(LIVE);
-  assert.equal(buy, `<span class="buy-slot">Pistol grip:</span> <span class="amt">$100.00</span> at <a href="${amp(buyUrl(LIVE, 'Acme Test grip')!)}" target="_blank" rel="sponsored noopener">Search Faxon Firearms ↗<span class="sr"> (opens in a new tab)</span></a>`);
+  assert.equal(buy, `<span class="buy-slot">Pistol grip:</span> <span class="amt">$100.00</span> at <a href="${amp(buyUrl(LIVE, 'Acme Test grip')!)}" target="_blank" rel="sponsored noopener">Search Faxon Firearms<span aria-hidden="true"> ↗</span><span class="sr"> (opens in a new tab)</span></a>`);
   assert.ok(line.endsWith(' <span class="muted">(checked Oct 30, 2026)</span></p>'), line);
 });
 
@@ -4940,7 +4941,7 @@ test('each one-store cart opens to the parts that store carries, with links, and
   assert.equal(BuyList.NOT_LISTED_PREFIX, 'Not listed here:');
 
   const detail = strip(renderToStaticMarkup(createElement(Builder.CartParts, { platform, cart: brn, onBuyClick: noop })));
-  const link = (slot: string) => `<a href="${amp(buyUrl({ retailer: 'BRN' }, `Acme Test ${slot}`)!)}" target="_blank" rel="sponsored noopener">Acme Test ${slot} ↗<span class="sr"> (opens in a new tab)</span></a>`;
+  const link = (slot: string) => `<a href="${amp(buyUrl({ retailer: 'BRN' }, `Acme Test ${slot}`)!)}" target="_blank" rel="sponsored noopener">Acme Test ${slot}<span aria-hidden="true"> ↗</span><span class="sr"> (opens in a new tab)</span></a>`;
   assert.deepEqual([...detail.matchAll(/<li>(.*?)<\/li>/g)].map((m) => m[1]), [
     `<span class="buy-slot">Trigger group:</span> ${link('trigger')} <span class="amt">$130.00</span>\u00a0· Estimate`,
     `<span class="buy-slot">Barrel:</span> ${link('barrel')} <span class="amt">$90.00</span>\u00a0· Estimate`,
@@ -6364,9 +6365,9 @@ test("after a page change focus moves to the new page's heading, without scrolli
   // The app does it when the page changes, and not on the first draw. Every page has one heading to land on.
   const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
   assert.ok(app.includes('  const drawnRoute = useRef(route);\n  useEffect(() => { if (drawnRoute.current !== route) { drawnRoute.current = route; focusHeading(); } }, [route]);\n'));
-  assert.ok(app.includes('<main className="site-main">'));
+  assert.ok(app.includes('<main id={MAIN_ID} className="site-main">'));
   for (const hash of ['', '#build', '#saved', '#community', '#compare']) {
-    const main = appAt(hash).match(/<main class="site-main">(.*)<\/main>/s)?.[1] ?? '';
+    const main = appAt(hash).match(/<main id="main" class="site-main">(.*)<\/main>/s)?.[1] ?? '';
     assert.equal(main.split('<h1').length, 2, `${hash || 'home'}: one h1`);
   }
   // The tab's title still follows the page.
@@ -8774,7 +8775,7 @@ test('with no live prices at all the catalog still builds and every page still r
       neverPrints(list, where);
       // The store name is a link since 2026-11-27 (P3); the label is the row's words with the link's tags taken off.
       // Since 2026-12-10 (PR C) the link ends with its screen-reader-only words, taken off with it.
-      const labels = [...list.matchAll(/<span class="src">((?:<a [^>]*>[^<]*<span class="sr">[^<]*<\/span><\/a>)?[^<]*)<\/span>/g)].map((m) => m[1].replace(/<span class="sr">[^<]*<\/span>/, '').replace(/<[^>]*>/g, ''));
+      const labels = [...list.matchAll(/<span class="src">((?:<a [^>]*>[^<]*<span aria-hidden="true"> ↗<\/span><span class="sr">[^<]*<\/span><\/a>)?[^<]*)<\/span>/g)].map((m) => m[1].replace(/<span class="sr">[^<]*<\/span>/, '').replace(/<[^>]*>/g, ''));
       assert.equal(labels.length, chosen.length - none, where);
       for (const label of labels) assert.ok(NOT_LIVE_LABELS.some((l) => label.endsWith(`\u00a0· ${l}`)), `${where}: ${label}`);
     }
@@ -9519,9 +9520,9 @@ test('the builder rows, Where to Buy and the carts say Search <store> for a sear
   const card = strip(summaryHtml(platform, sel)).match(/<section class="card where-to-buy">.*?<\/section>/)![0];
   const href = (slot: string) => amp(buyUrl(bestOffer(at(slot))!, `${at(slot).brand} ${at(slot).name}`)!);
   // The trigger has its own product page: the store name as before, then the screen-reader words.
-  const product = `<a href="${href('trigger')}" target="_blank" rel="sponsored noopener">Faxon Firearms ↗${NEW_TAB_SR}</a>`;
+  const product = `<a href="${href('trigger')}" target="_blank" rel="sponsored noopener">Faxon Firearms<span aria-hidden="true"> ↗</span>${NEW_TAB_SR}</a>`;
   // The barrel's link is Brownells' search for it.
-  const search = `<a href="${href('barrel')}" target="_blank" rel="sponsored noopener">Search Brownells ↗${NEW_TAB_SR}</a>`;
+  const search = `<a href="${href('barrel')}" target="_blank" rel="sponsored noopener">Search Brownells<span aria-hidden="true"> ↗</span>${NEW_TAB_SR}</a>`;
   for (const [name, html] of [['parts list', list], ['Where to Buy', card]]) {
     assert.ok(html.includes(product), `${name}: ${html}`);
     assert.ok(html.includes(search), `${name}: ${html}`);
@@ -9534,7 +9535,7 @@ test('the builder rows, Where to Buy and the carts say Search <store> for a sear
   for (const c of carts) {
     const detail = strip(renderToStaticMarkup(createElement(Builder.CartParts, { platform, cart: c, onBuyClick: noop })));
     const links = [...detail.matchAll(/<a [^>]*>(.*?)<\/a>/g)].map((m) => m[1]);
-    assert.deepEqual(links, knownRetailer(c.retailer) ? c.items.map((i) => `${i.part.brand} ${i.part.name} ↗${NEW_TAB_SR}`) : [], c.retailer);
+    assert.deepEqual(links, knownRetailer(c.retailer) ? c.items.map((i) => `${i.part.brand} ${i.part.name}<span aria-hidden="true"> ↗</span>${NEW_TAB_SR}`) : [], c.retailer);
   }
   assert.ok(carts.some((c) => c.retailer === 'BRN' && c.items.length === 2));
   // The copied parts list has no links and stays as it was.
@@ -9544,7 +9545,7 @@ test('the builder rows, Where to Buy and the carts say Search <store> for a sear
   // One StoreLink draws all three, from the shared helper and the one screen-reader piece.
   const src = readFileSync('src/BuilderPage.tsx', 'utf8');
   assert.ok(src.includes('  const text = children ?? storeLinkText(offer, retailerName(offer.retailer));'));
-  assert.ok(src.includes('  return href ? <a href={href} target="_blank" rel="sponsored noopener" onClick={onBuyClick}>{text} ↗<NewTabNote /></a> : <>{text}</>;'));
+  assert.ok(src.includes('  return href ? <a href={href} target="_blank" rel="sponsored noopener" onClick={onBuyClick}>{text}<NewTabArrow /><NewTabNote /></a> : <>{text}</>;'));
   assert.ok(readFileSync('src/ui.tsx', 'utf8').includes('  return <span className="sr">{` ${NEW_TAB_NOTE}`}</span>;'));
 });
 
@@ -9557,7 +9558,7 @@ test('a real build: every store link in the parts list and summary says Search <
   const rows = BuyList.buyRows(ar15, build, ownedOf(sel)).filter((r: { offer?: Offer }) => r.offer);
   assert.ok(rows.length > 0);
   for (const r of rows as { part: Part; offer: Offer }[]) {
-    const want = `<a href="${amp(buyUrl(r.offer, `${r.part.brand} ${r.part.name}`)!)}" target="_blank" rel="sponsored noopener">${r.offer.url ? '' : 'Search '}${retailerName(r.offer.retailer)} ↗${NEW_TAB_SR}</a>`;
+    const want = `<a href="${amp(buyUrl(r.offer, `${r.part.brand} ${r.part.name}`)!)}" target="_blank" rel="sponsored noopener">${r.offer.url ? '' : 'Search '}${retailerName(r.offer.retailer)}<span aria-hidden="true"> ↗</span>${NEW_TAB_SR}</a>`;
     assert.ok(list.includes(want), r.part.id);
     assert.ok(card.includes(want), r.part.id);
   }
@@ -9571,13 +9572,13 @@ test("the picker's table keeps View and Search, and its store links say they ope
   const html = renderToStaticMarkup(createElement(Candidate, { part: two, open: true, issues: [], sev: 'ok', selected: false, owned: false, onChoose: () => {}, onBuyClick: () => {} }));
   const cells = [...html.matchAll(/<td class="num">(<a [^>]*>.*?<\/a>)?<\/td>/g)].map((m) => m[1] ?? '');
   assert.deepEqual(cells, [
-    `<a href="${amp(buyUrl(two.offers[0], `${two.brand} ${two.name}`)!)}" target="_blank" rel="sponsored noopener">View ↗${NEW_TAB_SR}</a>`,
-    `<a href="${amp(buyUrl(two.offers[1], `${two.brand} ${two.name}`)!)}" target="_blank" rel="sponsored noopener">Search ↗${NEW_TAB_SR}</a>`,
+    `<a href="${amp(buyUrl(two.offers[0], `${two.brand} ${two.name}`)!)}" target="_blank" rel="sponsored noopener">View<span aria-hidden="true"> ↗</span>${NEW_TAB_SR}</a>`,
+    `<a href="${amp(buyUrl(two.offers[1], `${two.brand} ${two.name}`)!)}" target="_blank" rel="sponsored noopener">Search<span aria-hidden="true"> ↗</span>${NEW_TAB_SR}</a>`,
     '',
   ]);
   // The same helper and word as the builder's links, and the one screen-reader piece.
   const src = readFileSync('src/Picker.tsx', 'utf8');
-  assert.ok(src.includes('<a href={href} target="_blank" rel="sponsored noopener" onClick={onBuyClick}>{isSearchLink(o) ? `${SEARCH_WORD} ↗` : \'View ↗\'}<NewTabNote /></a>'));
+  assert.ok(src.includes('<a href={href} target="_blank" rel="sponsored noopener" onClick={onBuyClick}>{isSearchLink(o) ? SEARCH_WORD : \'View\'}<NewTabArrow /><NewTabNote /></a>'));
   assert.doesNotMatch(src, /o\.url \?/);
 });
 
@@ -10082,4 +10083,187 @@ test('each maker in the catalog goes by one brand name', () => {
     assert.ok(!brands.has(alias), `"${alias}" should be "${name}"`);
     assert.ok(brands.has(name), `"${name}" is in the catalog`);
   }
+});
+
+/* ------------------------------------------------------------------ keyboard path: skip link, the store links' arrow, reduced motion */
+
+/** The skip link exactly as every page draws it: first on the page, to the main landmark (id "main"). */
+const SKIP_LINK = '<a class="skip-link" href="#main">Skip to Main Content</a>';
+/** Its start tag, which firstTabStop gives. */
+const SKIP_LINK_TAG = '<a class="skip-link" href="#main">';
+
+/**
+ * The first start tag the Tab key stops on: a link with an address, a form control or summary that isn't disabled or
+ * hidden, or anything with a tabindex of 0 or more (tabindex -1 takes focus from code only).
+ */
+function firstTabStop(html: string) {
+  for (const m of html.matchAll(/<([a-z][a-z0-9-]*)\b([^>]*)>/g)) {
+    const [tag, name, attrs] = m;
+    const tabindex = attrs.match(/\stabindex="(-?\d+)"/)?.[1];
+    if (tabindex !== undefined) {
+      if (Number(tabindex) >= 0) return tag;
+      continue;
+    }
+    if (name === 'a' && /\shref="/.test(attrs)) return tag;
+    if (['button', 'select', 'textarea', 'summary'].includes(name) && !/\sdisabled\b/.test(attrs)) return tag;
+    if (name === 'input' && !/\stype="hidden"/.test(attrs) && !/\sdisabled\b/.test(attrs)) return tag;
+  }
+  return null;
+}
+
+test('every app page starts with a Skip to Main Content link to the main landmark (owner-approved wording)', () => {
+  assert.equal(Nav.SKIP_LINK_TEXT, 'Skip to Main Content');
+  assert.equal(Nav.MAIN_ID, 'main');
+  assert.match(readFileSync('src/nav.ts', 'utf8'), /\/\*\* Owner-approved wording \(2026-12-10\)\. \*\/\r?\nexport const SKIP_LINK_TEXT = 'Skip to Main Content';/);
+  for (const hash of ['', '#build', '#saved', '#community', '#compare']) {
+    const html = appAt(hash);
+    assert.equal(firstTabStop(html), SKIP_LINK_TAG, hash || 'home');
+    assert.equal(html.split(SKIP_LINK).length - 1, 1, hash || 'home');
+    // It lands on the one main landmark, which the link makes focusable from code only when it is used.
+    assert.deepEqual([...html.matchAll(/<main\b[^>]*>/g)].map((m) => m[0]), ['<main id="main" class="site-main">'], hash || 'home');
+    assert.equal(html.split('id="main"').length - 1, 1, hash || 'home');
+  }
+  // The app's pages are picked by the address's hash, so the link moves focus itself rather than setting #main.
+  const app = readFileSync('src/App.tsx', 'utf8');
+  assert.ok(app.includes('<a className="skip-link" href={`#${MAIN_ID}`} onClick={(e) => skipToMain(e)}>{SKIP_LINK_TEXT}</a>'));
+  assert.ok(app.includes('<main id={MAIN_ID} className="site-main">'));
+});
+
+test("the app's skip link moves focus to the main landmark without changing the address", () => {
+  const calls: string[] = [];
+  const asked: string[] = [];
+  const main = { setAttribute: (k: string, v: string) => calls.push(`${k} ${v}`), focus: () => calls.push('focus'), addEventListener: () => {} };
+  const click = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, preventDefault: () => calls.push('prevent') };
+  Nav.skipToMain(click, { getElementById: (id: string) => (asked.push(id), main as unknown as HTMLElement) });
+  assert.deepEqual(asked, ['main']);
+  assert.deepEqual(calls, ['prevent', 'tabindex -1', 'focus']);
+  // No main on the page: the address still doesn't change (a #main hash would open the home page), and nothing throws.
+  calls.length = 0;
+  Nav.skipToMain(click, { getElementById: () => null });
+  assert.deepEqual(calls, ['prevent']);
+});
+
+test('every generated page starts with the same skip link to its main landmark', () => {
+  const pages: [string, string][] = [
+    ['faq', indexPage()], ['platforms', allPlatformsPage()], ['404', notFoundPage()], ['feedback', feedbackPage()], ['privacy', privacyPage()], ['terms', termsPage()],
+    ...GUIDES.map((g): [string, string] => [g.slug, guidePage(g)]),
+    ...PAGE_VIEWS.map((v): [string, string] => [v.pageId, platformPage(v)]),
+  ];
+  for (const [name, html] of pages) {
+    const body = html.slice(html.indexOf('<body>'));
+    assert.equal(firstTabStop(body), SKIP_LINK_TAG, name);
+    assert.equal(body.split(SKIP_LINK).length - 1, 1, name);
+    assert.deepEqual([...body.matchAll(/<main\b[^>]*>/g)].map((m) => m[0]), ['<main id="main" class="wrap" tabindex="-1">'], name);
+    assert.equal(html.split('id="main"').length - 1, 1, name);
+  }
+  // Both stylesheets keep it out of sight until it has focus, then show it.
+  const pageCss = indexPage();
+  const appCss = readFileSync('src/styles.css', 'utf8');
+  for (const [name, css] of [['pages', pageCss], ['app', appCss]]) {
+    assert.match(css, /\.skip-link:not\(:focus\)\s*\{[^}]*clip:/, name);
+    assert.match(css, /\.skip-link:focus\s*\{/, name);
+  }
+});
+
+test("the store links' arrow is hidden from screen readers, and the visible text stays the same", () => {
+  const ARROW = '<span aria-hidden="true"> ↗</span>';
+  const bare = (html: string) => html.split(ARROW).join('');
+  const shown = (html: string) => html.replace(/<span class="sr">.*?<\/span>/g, '').replace(/<[^>]+>/g, '');
+  const { platform, sel, at } = whereToBuyFixture();
+  const build = toBuild(platform, sel);
+  const { issues, states } = statesFor(platform, build);
+  const list = strip(renderToStaticMarkup(createElement(PartsList, { platform, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf(sel), onToggleOwn: noop, onBuyClick: noop })));
+  const card = strip(summaryHtml(platform, sel)).match(/<section class="card where-to-buy">.*?<\/section>/)![0];
+  const carts = singleRetailerCarts(BuyList.buyRows(platform, build, ownedOf(sel)).map((r: { part: Part }) => r.part));
+  const cart = carts.map((c) => strip(renderToStaticMarkup(createElement(Builder.CartParts, { platform, cart: c, onBuyClick: noop })))).join('');
+  const real = part(ar15, 'ar-mz-vg6');
+  const two: Part = { ...real, offers: [{ retailer: 'FAX', price: 100, inStock: true, checkedAt: '2026-10-30T08:00:00Z', url: 'https://faxonfirearms.com/p/test-brake' }, { retailer: 'BRN', price: 110, inStock: true }] };
+  const picker = renderToStaticMarkup(createElement(Candidate, { part: two, open: true, issues: [], sev: 'ok', selected: false, owned: false, onChoose: noop, onBuyClick: noop }));
+  for (const [name, html] of [['parts list', list], ['Where to Buy', card], ['carts', cart], ['picker', picker]]) {
+    const links = [...html.matchAll(/<a [^>]*rel="sponsored noopener"[^>]*>(.*?)<\/a>/g)].map((m) => m[1]);
+    assert.ok(links.length > 0, name);
+    // Each store link: its words, the hidden arrow, then the screen-reader words; no other arrow anywhere.
+    for (const l of links) assert.match(l, new RegExp(`^[^<↗]+${(ARROW + NEW_TAB_SR).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`), `${name}: ${l}`);
+    assert.doesNotMatch(bare(html), /↗/, name);
+  }
+  // What a sighted visitor reads is unchanged.
+  assert.ok(shown(list).includes(`${retailerName(bestOffer(at('trigger'))!.retailer)} ↗`), shown(list));
+  assert.ok(shown(list).includes('Search Brownells ↗'), shown(list));
+  assert.ok(shown(card).includes('Search Brownells ↗'), shown(card));
+  assert.ok(shown(picker).includes('View ↗') && shown(picker).includes('Search ↗'), shown(picker));
+  // The generated pages draw no arrow.
+  for (const v of PAGE_VIEWS) assert.doesNotMatch(platformPage(v), /↗/, v.pageId);
+  // Under src/ the arrow is written once, in the one hidden piece every store link uses.
+  const files = (readdirSync('src', { recursive: true }) as string[]).filter((f) => /\.(tsx?|css)$/.test(f)).map((f) => `src/${f.replace(/\\/g, '/')}`);
+  assert.deepEqual(files.filter((f) => readFileSync(f, 'utf8').includes('↗')), ['src/ui.tsx']);
+  const ui = readFileSync('src/ui.tsx', 'utf8');
+  assert.equal(ui.split('↗').length - 1, 1);
+  assert.ok(ui.includes('  return <span aria-hidden="true"> ↗</span>;'));
+});
+
+test('smooth scrolls turn instant when the visitor asks for reduced motion', () => {
+  assert.equal(Nav.REDUCED_MOTION_QUERY, '(prefers-reduced-motion: reduce)');
+  const asked: string[] = [];
+  const win = (reduce: boolean) => ({ matchMedia: (q: string) => (asked.push(q), { matches: reduce && q === Nav.REDUCED_MOTION_QUERY }) });
+  assert.equal(Nav.scrollBehavior(win(true)), 'auto');
+  assert.equal(Nav.scrollBehavior(win(false)), 'smooth');
+  assert.deepEqual(asked, [Nav.REDUCED_MOTION_QUERY, Nav.REDUCED_MOTION_QUERY]);
+  // Nowhere to ask (no matchMedia, as here in node): smooth, as before.
+  assert.equal(Nav.scrollBehavior({}), 'smooth');
+  assert.equal(Nav.scrollBehavior(), 'smooth');
+  // The dock's Legal badge, with the page set to reduce motion: an instant scroll, then focus.
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'matchMedia');
+  Object.defineProperty(globalThis, 'matchMedia', { value: (q: string) => ({ matches: q === Nav.REDUCED_MOTION_QUERY }), configurable: true, writable: true });
+  try {
+    const calls: string[] = [];
+    const el = { scrollIntoView: (o: unknown) => calls.push(`scroll ${JSON.stringify(o)}`), focus: (o: unknown) => calls.push(`focus ${JSON.stringify(o)}`) };
+    toLegalNotice({ getElementById: () => el as unknown as HTMLElement });
+    assert.deepEqual(calls, ['scroll {"behavior":"auto","block":"center"}', 'focus {"preventScroll":true}']);
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'matchMedia', had);
+    else delete (globalThis as { matchMedia?: unknown }).matchMedia;
+  }
+  // The dock's scroll to the summary asks the same helper; no smooth scroll is written anywhere else under src/.
+  assert.ok(readFileSync('src/BuilderPage.tsx', 'utf8').includes("document.getElementById('summary')?.scrollIntoView({ behavior: scrollBehavior() });"));
+  const files = (readdirSync('src', { recursive: true }) as string[]).filter((f) => /\.(tsx?|css)$/.test(f)).map((f) => `src/${f.replace(/\\/g, '/')}`);
+  assert.deepEqual(files.filter((f) => /behavior:\s*'smooth'|scroll-behavior:\s*smooth/.test(readFileSync(f, 'utf8'))), []);
+  assert.ok(readFileSync('src/nav.ts', 'utf8').includes("matches ? 'auto' : 'smooth'"));
+});
+
+// Review fix: a main landmark that is always focusable (tabindex -1) takes focus from clicks on its plain areas (and from
+// button clicks in Safari), which broke the focus the Community list and the drawers hand back. The app's main is now
+// made focusable only by the skip link, the way focusHeading does it for a heading; a modified click is left to the browser.
+test("the app's main landmark is focusable only once the skip link is used, and a modified click on the link is the browser's", () => {
+  for (const hash of ['', '#build', '#saved', '#community', '#compare']) {
+    const tags = [...appAt(hash).matchAll(/<main\b[^>]*>/g)].map((m) => m[0]);
+    assert.deepEqual(tags, ['<main id="main" class="site-main">'], hash || 'home');
+    assert.doesNotMatch(tags[0], /tabindex/i, hash || 'home');
+  }
+  assert.doesNotMatch(readFileSync('src/App.tsx', 'utf8'), /<main [^>]*tabIndex/);
+  // A plain click: no address change, the landmark made focusable from code, then focused (which scrolls to it).
+  const calls: string[] = [];
+  const left: { type: string; run: () => void; once?: boolean }[] = [];
+  const main = {
+    setAttribute: (k: string, v: string) => calls.push(`${k} ${v}`), removeAttribute: (k: string) => calls.push(`remove ${k}`),
+    focus: (o?: unknown) => calls.push(`focus ${JSON.stringify(o ?? null)}`),
+    addEventListener: (type: string, run: () => void, o?: { once?: boolean }) => left.push({ type, run, once: o?.once }),
+  };
+  const doc = { getElementById: (id: string) => (id === 'main' ? main as unknown as HTMLElement : null) };
+  const click = (keys: Partial<{ button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }>) =>
+    ({ button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...keys, preventDefault: () => calls.push('prevent') });
+  Nav.skipToMain(click({}), doc);
+  assert.deepEqual(calls, ['prevent', 'tabindex -1', 'focus null']);
+  // When focus leaves it, it stops being focusable again (once).
+  assert.deepEqual(left.map((l) => [l.type, l.once]), [['blur', true]]);
+  left[0].run();
+  assert.deepEqual(calls.slice(3), ['remove tabindex']);
+  left.length = 0;
+  // Ctrl, Cmd, Shift or Alt held, or another button: nothing is cancelled and focus stays where it is.
+  for (const keys of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+    calls.length = 0;
+    Nav.skipToMain(click(keys), doc);
+    assert.deepEqual(calls, [], JSON.stringify(keys));
+  }
+  // The generated pages have no focus code, so their main keeps tabindex -1 (pinned in the generated-pages test above).
+  assert.ok(indexPage().includes('<main id="main" class="wrap" tabindex="-1">'));
 });

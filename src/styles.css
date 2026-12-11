@@ -68,10 +68,15 @@ button { cursor: pointer; }
 h1, h2, h3, p { margin: 0; }
 a { color: var(--blue); }
 :focus-visible { outline: 2px solid var(--cta); outline-offset: 2px; }
-.site-header :focus-visible, .site-footer :focus-visible { outline-color: var(--cta-on-navy); }
+.site-header :focus-visible, .site-footer :focus-visible, .skip-link:focus-visible { outline-color: var(--cta-on-navy); }
 /* The plain ring is under 3:1 on the drawing's blue and the toast's navy; the header's orange is over it. */
 .bp-strip :focus-visible, .toast button:focus-visible { outline-color: var(--cta-on-navy); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* The skip link: first on every page, out of sight until the Tab key reaches it, then shown over the navy header in the
+   primary button's colours, with the header's orange ring. The main landmark it lands on takes focus from code only. */
+.skip-link:not(:focus) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip-link:focus { position: absolute; top: 8px; left: 8px; z-index: 70; background: var(--cta); color: var(--cta-ink); font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; }
+.site-main:focus { outline: none; }
 
 .site { min-height: 100vh; display: flex; flex-direction: column; }
 /* The pre-built home page (scripts/prerender-home.tsx) stays hidden when the address opens another page. */

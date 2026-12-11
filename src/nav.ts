@@ -27,3 +27,34 @@ export function focusHeading(doc: { querySelector: Document['querySelector']; ac
   h1.setAttribute('tabindex', '-1');
   h1.focus({ preventScroll: true });
 }
+
+/** The id of each page's main landmark, which the skip link goes to. */
+export const MAIN_ID = 'main';
+
+/** Owner-approved wording (2026-12-10). */
+export const SKIP_LINK_TEXT = 'Skip to Main Content';
+
+/**
+ * The app's skip link: moves focus to the main landmark, which scrolls it into view. The app's pages are picked by the
+ * address's hash, so the link never sets #main: that would open the home page. The landmark is made focusable from code
+ * (tabindex -1) only here, as focusHeading does for a heading: a main that is always focusable would take focus from
+ * clicks on its plain areas. A click with a key held or another button (plainClick) is left to the browser.
+ */
+export function skipToMain(e: Parameters<typeof plainClick>[0] & { preventDefault(): void }, doc: Pick<Document, 'getElementById'> = document) {
+  if (!plainClick(e)) return;
+  e.preventDefault();
+  const main = doc.getElementById(MAIN_ID);
+  if (!main) return;
+  main.setAttribute('tabindex', '-1');
+  main.focus();
+  // Once focus moves on, the landmark goes back to never taking focus, so later clicks on it don't either.
+  main.addEventListener('blur', () => main.removeAttribute('tabindex'), { once: true });
+}
+
+/** The media query for a visitor who has asked their system for less motion. */
+export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+/** How a scroll the page makes by itself should move: instant ('auto') for a visitor who asked for less motion, else smooth. */
+export function scrollBehavior(win: { matchMedia?: (query: string) => { matches: boolean } } = globalThis): ScrollBehavior {
+  return win.matchMedia?.(REDUCED_MOTION_QUERY).matches ? 'auto' : 'smooth';
+}

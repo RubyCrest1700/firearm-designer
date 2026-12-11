@@ -19,7 +19,8 @@ import { GuideLinks } from './GuideLinks';
 import { OwnedFinder } from './OwnedFinder';
 import { Picker } from './Picker';
 import { useLinkLabel } from './sendLink';
-import { ChangeChip, FitTag, LegalNotice, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
+import { scrollBehavior } from './nav';
+import { ChangeChip, FitTag, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
 
 export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts }: {
   platformId: string; startPart: Part | null; setPlatformId: (id: string) => void; selection: Selection; setSelection: (s: Selection) => void;
@@ -265,7 +266,7 @@ function opticTag(optic?: Part) {
 export function StoreLink({ offer, part, onBuyClick, children }: { offer: Offer; part: Part; onBuyClick?: () => void; children?: ReactNode }) {
   const href = buyUrl(offer, `${part.brand} ${part.name}`);
   const text = children ?? storeLinkText(offer, retailerName(offer.retailer));
-  return href ? <a href={href} target="_blank" rel="sponsored noopener" onClick={onBuyClick}>{text} ↗<NewTabNote /></a> : <>{text}</>;
+  return href ? <a href={href} target="_blank" rel="sponsored noopener" onClick={onBuyClick}>{text}<NewTabArrow /><NewTabNote /></a> : <>{text}</>;
 }
 
 /**
@@ -640,7 +641,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
 export function toLegalNotice(doc: Pick<Document, 'getElementById'> = document) {
   const el = doc.getElementById(SUMMARY_LEGAL_ID);
   if (!el) return;
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
   el.focus({ preventScroll: true });
 }
 
@@ -685,7 +686,7 @@ export function Dock({ total, status, toBuy, noPrice, estimates = '', legal, nex
   total: number; status: { cls: string; text: string }; toBuy: boolean; noPrice: string; estimates?: string; legal: boolean;
   next?: Slot | null; onNext?: (slotId: string) => void;
 }) {
-  const toSummary = () => document.getElementById('summary')?.scrollIntoView({ behavior: 'smooth' });
+  const toSummary = () => document.getElementById('summary')?.scrollIntoView({ behavior: scrollBehavior() });
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => (bar.current ? trackDockHeight(bar.current) : undefined), []);
   return (

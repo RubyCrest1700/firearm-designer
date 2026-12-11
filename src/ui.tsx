@@ -26,6 +26,11 @@ export function NewTabNote() {
   return <span className="sr">{` ${NEW_TAB_NOTE}`}</span>;
 }
 
+/** The arrow after every store link's words, there for the eye only: screen readers skip it and read NewTabNote instead. */
+export function NewTabArrow() {
+  return <span aria-hidden="true"> ↗</span>;
+}
+
 /** The id of the builder summary's Legal notice, which the phone dock's Legal badge scrolls to and focuses. */
 export const SUMMARY_LEGAL_ID = 'summary-legal';
 
