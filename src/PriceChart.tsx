@@ -2,13 +2,41 @@ import { useRef, useState } from 'react';
 import { money } from './engine';
 import type { Point } from './data/history';
 
-const fmtDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+export const fmtDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+/** Owner-approved wording (2026-12-11). */
+export const PRICE_LOW_NOTE = { low: 'Low', on: ' on ' } as const;
+
+/**
+ * The lowest point the chart draws, only when it is below the last (today's) price. A tie names the most recent day.
+ * It reads only the points given, the same ones the chart draws, so it claims nothing about any other period.
+ */
+export function lowPoint(points: Point[]): Point | null {
+  if (points.length < 2) return null;
+  let low = points[0];
+  for (const pt of points) if (pt[1] <= low[1]) low = pt;
+  return low[1] < points[points.length - 1][1] ? low : null;
+}
+
+/**
+ * The caption's reading: the day's price while hovering, else first → last. A low note stays in the layout while
+ * hovering, hidden (visibility, not display), so the caption keeps its height and the plot doesn't jump under a finger.
+ */
+export function ChartReading({ hover, first, last, lowNote }: { hover: Point | null; first: number; last: number; lowNote: string }) {
+  return (
+    <span className="pc-read">
+      {hover ? <>{fmtDay(hover[0])}: <b>{money(hover[1])}</b></> : <>{money(first)} → <b>{money(last)}</b></>}
+      {lowNote && <span className={hover ? 'pc-low off' : 'pc-low'} aria-hidden={hover ? true : undefined}>{` · ${lowNote}`}</span>}
+    </span>
+  );
+}
 
 /**
  * Price over time as a step line: prices hold until the night they change. Hover or touch shows the
- * price on that day. One series, so no legend; the caption names it.
+ * price on that day. One series, so no legend; the caption names it. With showLow (the picker's chart), the caption
+ * and its screen-reader summary also name the lowest point drawn, when it is below today's price.
  */
-export function PriceChart({ points, label, height = 56 }: { points: Point[]; label: string; height?: number }) {
+export function PriceChart({ points, label, height = 56, showLow = false }: { points: Point[]; label: string; height?: number; showLow?: boolean }) {
   const ref = useRef<SVGSVGElement>(null);
   const [hover, setHover] = useState<number | null>(null);
   if (points.length < 2) return null;
@@ -30,6 +58,8 @@ export function PriceChart({ points, label, height = 56 }: { points: Point[]; la
   const first = points[0][1];
   const last = points[points.length - 1][1];
   const trend = last < first ? 'down' : last > first ? 'up' : 'flat';
+  const low = showLow ? lowPoint(points) : null;
+  const lowNote = low ? `${PRICE_LOW_NOTE.low} ${money(low[1])}${PRICE_LOW_NOTE.on}${fmtDay(low[0])}` : '';
   const onMove = (clientX: number) => {
     const box = ref.current?.getBoundingClientRect();
     if (!box) return;
@@ -43,11 +73,11 @@ export function PriceChart({ points, label, height = 56 }: { points: Point[]; la
     <figure className={'price-chart ' + trend}>
       <figcaption>
         <span>{label}</span>
-        <span className="pc-read">{h ? <>{fmtDay(h[0])}: <b>{money(h[1])}</b></> : <>{money(first)} → <b>{money(last)}</b></>}</span>
+        <ChartReading hover={h} first={first} last={last} lowNote={lowNote} />
       </figcaption>
       <div className="pc-plot">
       <svg ref={ref} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img"
-        aria-label={`${label}: ${money(first)} on ${fmtDay(points[0][0])}, ${money(last)} now`}
+        aria-label={`${label}: ${money(first)} on ${fmtDay(points[0][0])}, ${money(last)} now${lowNote && `, ${lowNote}`}`}
         onPointerMove={(e) => onMove(e.clientX)} onPointerLeave={() => setHover(null)}>
         <line className="pc-base" x1={pad.l} x2={W - pad.r} y1={H - pad.b} y2={H - pad.b} />
         <path className="pc-line" d={d} vectorEffect="non-scaling-stroke" />
