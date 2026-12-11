@@ -63,6 +63,8 @@ export function factsOf(item: CompareItem) {
   const { issues, states } = statesFor(platform, build, place);
   const count = partsCount(platform, build, owned.other);
   const weight = buildWeight(platform, build);
+  /** Slots of this platform holding the builder's own unlisted part (a stray mark for another slot doesn't count). */
+  const ownOther = platform.slots.map((s) => s.id).filter((id) => owned.other.has(id));
   return {
     item, platform, build, place, owned, issues, states,
     status: buildStatus(platform, build, issues, owned.other),
@@ -75,7 +77,9 @@ export function factsOf(item: CompareItem) {
     /** Every required part is in (an own unlisted part counts): only then can its total be called cheaper. */
     allRequired: count.filled === count.required,
     /** Every part on the gun has a weight: none unweighed, and no own unlisted part, which has none. */
-    allWeighed: weight.missing === 0 && ![...owned.other].some((s) => !OFF_GUN.has(s)),
+    allWeighed: weight.missing === 0 && !ownOther.some((s) => !OFF_GUN.has(s)),
+    /** No own unlisted part on the gun's slots: such a part has no price, so a full price new leaves it out. */
+    noOwnUnlisted: ownOther.length === 0,
     ownedCount: owned.owned.size + owned.other.size,
     errors: issues.filter((i) => i.severity === 'error').length,
     checks: issues.filter((i) => i.severity === 'warn').length,
@@ -132,7 +136,7 @@ export function ComparePage({ items, onSet, saved, current, lastPlatform, onOpen
             <CmpTable title={GLANCE_TITLE} fa={fa} fb={fb}>
               <FactRow label={fa.ownedCount || fb.ownedCount ? 'Left to Buy' : 'Total at Best Prices'} a={withNote(fa.toBuy, fa.toBuyNote)} b={withNote(fb.toBuy, fb.toBuyNote)} diff={priceDiff(fa, fb, fa.toBuy, fb.toBuy)} />
               {(fa.ownedCount > 0 || fb.ownedCount > 0) && (
-                <FactRow label="Full Price, New" a={withNote(fa.full, fa.fullNote)} b={withNote(fb.full, fb.fullNote)} diff={priceDiff(fa, fb, fa.full, fb.full)} />
+                <FactRow label="Full Price, New" a={withNote(fa.full, fa.fullNote)} b={withNote(fb.full, fb.fullNote)} diff={fullPriceDiff(fa, fb)} />
               )}
               {(fa.ownedCount > 0 || fb.ownedCount > 0) && <FactRow label="Parts You Own" a={String(fa.ownedCount)} b={String(fb.ownedCount)} />}
               <FactRow label="Weight, Unloaded" a={weightText(fa, fb)} b={weightText(fb, fa)} diff={weightDiff(fa, fb)} />
@@ -185,15 +189,23 @@ function moneyDiff(x: number, y: number): [ReactNode, ReactNode] | undefined {
   if (Math.abs(x - y) < 0.5) return undefined;
   return x < y ? [`${money(y - x)} less`, null] : [null, `${money(x - y)} less`];
 }
-/** The price verdict, only between two builds that each have every required part: an unfinished build isn't cheaper. */
-const priceDiff = (fa: Facts, fb: Facts, x: number, y: number) => (fa.allRequired && fb.allRequired ? moneyDiff(x, y) : undefined);
+/**
+ * Whether the two builds can be called cheaper or lighter at all: the same platform, every required part in on both
+ * sides, and no conflict on either. An unfinished or unbuildable build, or a rifle against a pistol, wins nothing.
+ * Warnings (checks, legal notices) don't hold a verdict back.
+ */
+const comparable = (fa: Facts, fb: Facts) => fa.platform.id === fb.platform.id && fa.allRequired && fb.allRequired && fa.errors === 0 && fb.errors === 0;
+/** The price verdict, only between comparable builds. */
+const priceDiff = (fa: Facts, fb: Facts, x: number, y: number) => (comparable(fa, fb) ? moneyDiff(x, y) : undefined);
+/** Full Price, New also leaves out an own unlisted part, which has no price, so neither side may hold one. */
+const fullPriceDiff = (fa: Facts, fb: Facts) => (fa.noOwnUnlisted && fb.noOwnUnlisted ? priceDiff(fa, fb, fa.full, fb.full) : undefined);
 
 const rifleUnits = (f: Facts, g: Facts) => f.platform.family === 'Rifle' || g.platform.family === 'Rifle';
 const weightText = (f: Facts, g: Facts) => (f.weight.counted ? `${f.weight.estimated ? '≈ ' : ''}${formatWeight(f.weight.oz, rifleUnits(f, g))}` : '—');
 function weightDiff(fa: Facts, fb: Facts): [ReactNode, ReactNode] | undefined {
   const d = fa.weight.oz - fb.weight.oz;
-  // Only between two builds with every required part in and a weight for every part on the gun.
-  if (!fa.allRequired || !fb.allRequired || !fa.allWeighed || !fb.allWeighed) return undefined;
+  // Only between comparable builds with a weight for every part on the gun.
+  if (!comparable(fa, fb) || !fa.allWeighed || !fb.allWeighed) return undefined;
   if (!fa.weight.counted || !fb.weight.counted || Math.abs(d) < 0.5) return undefined;
   const t = `${formatWeight(Math.abs(d), rifleUnits(fa, fb))} lighter`;
   return d < 0 ? [t, null] : [null, t];
