@@ -11376,3 +11376,133 @@ test('card drawings: the card asks for its drawing through LazyBlueprint, which 
   assert.equal(src.match(/bp-loading/g)?.length, 1);
   assert.ok(src.includes('  if (drawings) return <drawings.Blueprint {...props} />;\n  return <Placeholder platform={props.platform} compact={props.compact} />;\n'));
 });
+
+/* ---------------------------------------------- Compatibility card: Change / Add buttons and the dock's Fix badge */
+
+test('the fix labels are owner-approved wording in constants', () => {
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(Builder.FIX_CHANGE_LABEL, 'Change');
+  assert.equal(Builder.FIX_ADD_LABEL, 'Add');
+  assert.equal(Builder.FIX_BADGE_LABEL, 'Fix');
+  assert.ok(src.includes("/** Owner-approved wording (2026-12-11). */\nexport const FIX_CHANGE_LABEL = 'Change';"));
+  assert.ok(src.includes("/** Owner-approved wording (2026-12-11). */\nexport const FIX_ADD_LABEL = 'Add';"));
+  assert.ok(src.includes("/** Owner-approved wording (2026-12-11). */\nexport const FIX_BADGE_LABEL = 'Fix';"));
+  assert.equal(Builder.SUMMARY_COMPAT_ID, 'summary-compat');
+});
+
+test('fixSlots: one button per named slot (at most two) on Conflict and Check items, none on Legal, Notes or no slot', () => {
+  const build = toBuild(ar15, baseSelection(ar15));
+  const none = ownedOf({});
+  const filled = ar15.slots.find((s) => build[s.id])!;
+  const empty = ar15.slots.find((s) => !build[s.id])!;
+  const third = ar15.slots.find((s) => s.id !== filled.id && s.id !== empty.id)!;
+  const fix = (i: Issue, owned = none) => Builder.fixSlots(ar15, build, owned, i).map((f) => [f.slot.id, f.label]);
+  // A filled slot reads Change <slot name>, an empty one Add <slot name>: the name the parts list shows.
+  assert.deepEqual(fix({ severity: 'error', slots: [filled.id, empty.id], message: 'E' }), [[filled.id, `Change ${filled.name}`], [empty.id, `Add ${empty.name}`]]);
+  assert.deepEqual(fix({ severity: 'warn', slots: [empty.id], message: 'W' }), [[empty.id, `Add ${empty.name}`]]);
+  // A slot holding the builder's own unlisted part counts as filled.
+  assert.deepEqual(fix({ severity: 'warn', slots: [empty.id], message: 'W' }, { owned: new Set(), other: new Set([empty.id]) }), [[empty.id, `Change ${empty.name}`]]);
+  // Never more than two, in the issue's own order; a slot named twice gets one button; unknown slots get none.
+  assert.deepEqual(fix({ severity: 'warn', slots: [filled.id, filled.id, empty.id, third.id], message: 'W' }).map((f) => f[0]), [filled.id, empty.id]);
+  assert.deepEqual(fix({ severity: 'error', slots: ['no-such-slot', filled.id], message: 'E' }).map((f) => f[0]), [filled.id]);
+  // No buttons: legal points (a Change button beside a legal notice reads as advice), notes, and issues naming no slot.
+  assert.deepEqual(fix({ severity: 'warn', slots: [filled.id], message: 'L', legal: true }), []);
+  assert.deepEqual(fix({ severity: 'info', slots: [filled.id], message: 'N' }), []);
+  assert.deepEqual(fix({ severity: 'error', slots: [], message: 'E' }), []);
+});
+
+test('the Compatibility card shows Change and Add buttons that open the slot\'s picker, and leaves Legal rows as they were', () => {
+  const noop = () => {};
+  const build = toBuild(ar15, baseSelection(ar15));
+  const owned = ownedOf({});
+  const filled = ar15.slots.find((s) => build[s.id])!;
+  const empty = ar15.slots.find((s) => !build[s.id])!;
+  const issues: Issue[] = [
+    { severity: 'error', slots: [filled.id, empty.id], message: 'Conflict text' },
+    { severity: 'warn', slots: [empty.id], message: 'Check text' },
+    { severity: 'warn', slots: [filled.id], message: SBR_TEXT, legal: true },
+    { severity: 'info', slots: [filled.id], message: 'Note text' },
+    { severity: 'error', slots: [], message: 'Loose text' },
+  ];
+  const { states } = statesFor(ar15, build);
+  const props = {
+    platform: ar15, build, issues, aware: [], states, status: buildStatus(ar15, build, issues), total: totalOf(ar15, build), owned, openSaved: null,
+    onSave: noop, onShare: async () => {}, onCopyLink: noop, onOpen: noop, onCompare: noop, onFindOwned: noop,
+  };
+  const html = renderToStaticMarkup(createElement(Summary, props));
+  // The card is the dock badge's target: an id, focusable by script only, named by its title.
+  assert.ok(html.includes('<section class="card" id="summary-compat" tabindex="-1" aria-labelledby="summary-compat-title"><h2 class="card-title" id="summary-compat-title">Compatibility</h2>'), 'card');
+  assert.equal(html.split('id="summary-compat"').length - 1, 1);
+  // Conflict: the text, then one button per slot, each described by the issue's text.
+  assert.ok(html.includes(`<li class="issue error"><span class="issue-tag">Conflict</span><span><span id="summary-compat-0">Conflict text</span> <button type="button" class="chip" aria-describedby="summary-compat-0">Change ${filled.name}</button> <button type="button" class="chip" aria-describedby="summary-compat-0">Add ${empty.name}</button></span></li>`), 'conflict row');
+  assert.ok(html.includes(`<li class="issue warn"><span class="issue-tag">Check</span><span><span id="summary-compat-1">Check text</span> <button type="button" class="chip" aria-describedby="summary-compat-1">Add ${empty.name}</button></span></li>`), 'check row');
+  // Legal: byte for byte the row it always was (the pin in the short-barrel test), no button.
+  assert.ok(html.includes(`<li class="issue warn legal"><span class="issue-tag">Legal</span><span>${reactEsc(SBR_TEXT)}</span></li>`), 'legal row');
+  // Notes and issues without a slot: unchanged, no button.
+  assert.ok(html.includes('<li class="issue info"><span class="issue-tag">Note</span><span>Note text</span></li>'), 'note row');
+  assert.ok(html.includes('<li class="issue error"><span class="issue-tag">Conflict</span><span>Loose text</span></li>'), 'no-slot row');
+  assert.equal(html.split('aria-describedby="summary-compat-').length - 1, 3);
+  // A press opens that slot's picker, through the same onOpen the parts list rows use.
+  const opened: string[] = [];
+  const press = (label: string) => (tree: ReactElement[]) => {
+    const b = tree.find((e) => e.type === 'button' && e.props.children === label);
+    assert.ok(b, label);
+    b.props.onClick();
+  };
+  treeAfter(Summary, { ...props, onOpen: (s: string) => opened.push(s) }, [press(`Change ${filled.name}`)]);
+  treeAfter(Summary, { ...props, onOpen: (s: string) => opened.push(s) }, [press(`Add ${empty.name}`)]);
+  assert.deepEqual(opened, [filled.id, empty.id]);
+  // The builder hands the summary its own picker opener, the parts list's.
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.match(src, /<PartsList [^>]*onOpen=\{setOpenSlot\}/);
+  assert.match(src, /<Summary[\s\S]*?onOpen=\{setOpenSlot\}/);
+});
+
+test('a real conflict gets buttons for both its slots', () => {
+  const base = baseSelection(ar15);
+  const b0 = toBuild(ar15, base);
+  assert.ok(b0.barrel && b0.gastube, 'the base build has a barrel and a gas tube');
+  const tube = ar15.parts.find((p) => p.slot === 'gastube' && p.attrs.length !== b0.barrel!.attrs.gas)!;
+  assert.ok(tube, 'a gas tube that does not match');
+  const html = summaryHtml(ar15, { ...base, gastube: tube.id });
+  const name = (id: string) => ar15.slots.find((s) => s.id === id)!.name;
+  assert.match(html, new RegExp(`<li class="issue error"><span class="issue-tag">Conflict</span><span><span id="summary-compat-\\d+">[^<]+</span> <button type="button" class="chip" aria-describedby="summary-compat-\\d+">Change ${name('barrel')}</button> <button type="button" class="chip" aria-describedby="summary-compat-\\d+">Change ${name('gastube')}</button></span></li>`));
+});
+
+test('the dock shows a Fix badge only with a conflict, and it jumps to the Compatibility card', () => {
+  const dock = (fix?: boolean, legal = false) => renderToStaticMarkup(createElement(Dock, { total: 100, status: { cls: 'error', text: '1 conflict to fix' }, toBuy: false, noPrice: '', legal, fix }));
+  const badge = '<button class="dock-fix" aria-label="Fix: see the Compatibility card" aria-controls="summary-compat">Fix</button>';
+  assert.ok(dock(true).includes(`<p class="status error">1 conflict to fix ${badge}</p>`), dock(true));
+  assert.doesNotMatch(dock(false), /dock-fix/);
+  assert.doesNotMatch(dock(undefined), /dock-fix/);
+  // Both badges together: Fix, then Legal, each as it is alone.
+  const both = dock(true, true);
+  assert.ok(both.includes(badge) && both.includes('<button class="dock-legal" aria-label="Legal notice: see the summary" aria-controls="summary-legal">Legal</button>'));
+  assert.ok(both.indexOf('dock-fix') < both.indexOf('dock-legal'));
+  // Conflicts only: Checks alone (and legal points, which are Checks) don't show it. The builder works it out from the issues.
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.match(src, /<Dock [^>]*\bfix=\{issues\.some\(\(i\) => i\.severity === 'error'\)\}/);
+  assert.ok(src.includes('onClick={() => toCompatibility()}'));
+  // The badge looks like the Legal badge: the same rule.
+  const css = readFileSync('src/styles.css', 'utf8');
+  assert.match(css, /\.dock-legal, \.dock-fix \{ font: 700 10\.5px\/1/);
+  assert.match(css, /\.dock-legal:focus-visible, \.dock-fix:focus-visible \{/);
+  // The jump: scroll the card to the middle (instant under reduced motion, as the Legal badge does), then focus it.
+  const calls: string[] = [];
+  const el = { scrollIntoView: (o: unknown) => calls.push(`scroll ${JSON.stringify(o)}`), focus: (o: unknown) => calls.push(`focus ${JSON.stringify(o)}`) };
+  const asked: string[] = [];
+  Builder.toCompatibility({ getElementById: (id: string) => (asked.push(id), el as unknown as HTMLElement) });
+  assert.deepEqual(asked, ['summary-compat']);
+  assert.deepEqual(calls, ['scroll {"behavior":"smooth","block":"center"}', 'focus {"preventScroll":true}']);
+  Builder.toCompatibility({ getElementById: () => null });
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'matchMedia');
+  Object.defineProperty(globalThis, 'matchMedia', { value: () => ({ matches: true }), configurable: true, writable: true });
+  try {
+    calls.length = 0;
+    Builder.toCompatibility({ getElementById: () => el as unknown as HTMLElement });
+    assert.deepEqual(calls, ['scroll {"behavior":"auto","block":"center"}', 'focus {"preventScroll":true}']);
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'matchMedia', had);
+    else delete (globalThis as { matchMedia?: unknown }).matchMedia;
+  }
+});
