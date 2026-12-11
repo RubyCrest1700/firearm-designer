@@ -1,6 +1,6 @@
 // Kept part ids. Saved builds, share links, community builds and price alerts store part ids, so an id that leaves the
 // catalog breaks them quietly unless RETIRED_IDS (src/data/index.ts) names the part that stands in for it.
-// data/part-ids.json lists every part id the catalog has had, sorted, one entry each. check-data runs this guard and
+// data/part-ids.json lists every current part id, plus retired ones, sorted, one entry each. check-data runs this guard and
 // fails, saying what to do, when:
 // - a listed id is no longer in the catalog and is not a RETIRED_IDS key;
 // - a catalog id or a RETIRED_IDS key is not listed (so every new id gets recorded);
@@ -9,6 +9,9 @@
 // An id is never removed from the list, retired ones included, so it can't be reused for a different part.
 // It reads only the catalog's ids, the list and RETIRED_IDS: never prices, holds or the network, so a nightly price
 // run can't trip it. `npm run part-ids` adds new ids with withNewIds.
+// Limit: the check is catalog-wide, but the site reads a part id within one platform. An id shared by several platforms
+// (an add-on such as a light) that is dropped from one of them still passes while another platform keeps it, so builds
+// on the platform that dropped it lose that part with no failure here.
 
 const FILE = 'data/part-ids.json';
 const NOT_A_LIST = `${FILE} must be a JSON array of part id strings, sorted, one entry per id.`;
@@ -36,7 +39,7 @@ export function partIdProblems(catalogIds, list, retired) {
   }
   for (const id of listed) {
     if (!live.has(id) && !own(old, id)) {
-      out.push(`Part id '${id}' is in ${FILE} but no longer in the catalog (src/data). Saved builds, share links and price alerts may still carry it: add a RETIRED_IDS entry for it in src/data/index.ts pointing to its replacement, or restore the part. Keep it in ${FILE} either way, so the id is never reused for a different part.`);
+      out.push(`Part id '${id}' is in ${FILE} but no longer in the catalog (src/data). Saved builds, share links and price alerts may still carry it: add a RETIRED_IDS entry for it in src/data/index.ts pointing to its replacement, or restore the part, or ask the owner. Keep it in ${FILE} either way, so the id is never reused for a different part.`);
     }
   }
   for (const id of sorted(live)) if (!listed.has(id)) out.push(`Part id '${id}' is in the catalog (src/data) but not in ${FILE}: ${addIt(id)}`);

@@ -17,6 +17,7 @@ Glock 20 / 21, Sig P320, Sig P365, S&W M&P 2.0, Springfield Hellcat. The AKs and
     npm run guides         # write dist/faq/ (and /guides/ forwards), sitemap.xml and robots.txt (runs as part of build)
     npm run update-prices  # refresh data/prices.json from retailer pages
     npm run estimates      # write data/estimates.json from the catalog (the nightly job does this; no need to run it)
+    npm run part-ids       # add new part ids to data/part-ids.json (never removes one; check-data fails if one is missing)
     npm run artifact       # inline the build into dist/artifact.html (single-file preview)
 
 ## Guide pages

@@ -318,7 +318,7 @@ for (const problem of approvalProblems(APPROVALS, { partIds: new Set(PLATFORMS.f
   const listed = sameNameCounts(SAME_NAME);
   console.log(`Same-name sets listed in data/same-name-parts.json: ${listed.unchecked} unchecked, ${listed.different} different.`);
 }
-// Every part id the catalog has had stays in data/part-ids.json, and one that left the catalog has a RETIRED_IDS
+// Every current part id, plus retired ones, stays in data/part-ids.json, and one that left the catalog has a RETIRED_IDS
 // stand-in, so saved builds, links and alerts that carry it still work (scripts/part-ids-guard.mjs). Reads only
 // src/data, RETIRED_IDS and that list, so a nightly price run can't trip it.
 {
