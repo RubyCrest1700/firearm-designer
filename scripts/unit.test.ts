@@ -34,6 +34,7 @@ import { ChipTotal } from '../src/BuilderPage';
 import { FoundRow } from '../src/OwnedFinder';
 import { FEATURED, estimatedOf } from '../src/store';
 import { ComparePage } from '../src/Compare';
+import * as CompareModule from '../src/Compare';
 import { HomePage } from '../src/HomePage';
 import { FAQ_ALL, FAQ_HEADING, FAQ_PICKS, GUIDE_LINKS, MODEL_NEUTRAL_GUIDES, guideLinksFor } from '../src/guides/picks';
 import { GuideLinks } from '../src/GuideLinks';
@@ -11091,4 +11092,103 @@ test('the interface audit reports a checked slot that has no parts left', () => 
   const cat = auditWith('ar10', (p) => ({ ...p, parts: p.parts.filter((x) => x.slot !== 'charging') }));
   assert.ok(interfaceValueProblems(cat).includes('ar10: no parts in charging (charging.family)'), interfaceValueProblems(cat).join(' | '));
   assert.ok(auditInterfaces(cat).problems.some((l) => l.startsWith('ar10: no parts in charging')), auditInterfaces(cat).problems.join(' | '));
+});
+
+/* ------------------------------------------------ Compare table semantics (PR 4, 2026-12-11) */
+
+/** The Compare page with two builds, as the tests above draw it. */
+const comparePair = (a: CompareItemLike, b: CompareItemLike) => strip(renderToStaticMarkup(createElement(ComparePage, {
+  items: [{ kind: 'Saved', platform: 'ar15', ...a }, { kind: 'Saved', platform: 'ar15', ...b }], onSet: noop, saved: [], current: null, lastPlatform: 'ar15', onOpen: noop,
+})));
+type CompareItemLike = { name: string; selection: Selection; platform?: string };
+
+/** Each `role="table"` on the page: its label id and its rows, each row's cells as [role, opening tag, text]. */
+function compareTables(html: string) {
+  return html.split('<div role="table"').slice(1).map((chunk) => {
+    const body = chunk.slice(0, chunk.indexOf('</section>'));
+    const labelledBy = body.match(/^ aria-labelledby="([^"]+)">/)?.[1];
+    const rows = body.split(/(?=<div [^>]*role="row")/).slice(1).map((row) => ({
+      tag: row.match(/^<div [^>]*>/)![0],
+      cells: [...row.matchAll(/<span ([^>]*role="(cell|rowheader|columnheader)"[^>]*)>(.*?)<\/span>(?=<span [^>]*role="(?:cell|rowheader|columnheader)"|<\/div>)/g)]
+        .map((m) => ({ role: m[2], attrs: m[1], text: m[3].replace(/<[^>]+>/g, '') })),
+    }));
+    return { labelledBy, rows };
+  });
+}
+
+test('Compare: At a Glance and Part by Part are tables a screen reader can walk, with each column named for its build', () => {
+  const sa = { ...baseSelection(ar15), ...CLEAN_SHORT_AR15['ar-bbl-ba115'] };
+  const html = comparePair({ name: 'Lightweight 11.5', selection: sa }, { name: 'Basic Rifle', selection: baseSelection(ar15) });
+  const tables = compareTables(html);
+  assert.equal(tables.length, 2, 'one table per section');
+  // Each table takes its name from its section's own visible heading.
+  const titles = ['At a Glance', 'Part by Part'];
+  tables.forEach((t, i) => {
+    assert.ok(t.labelledBy, titles[i]);
+    assert.ok(html.includes(`<h2 class="card-title" id="${t.labelledBy}">${titles[i]}</h2>`), titles[i]);
+  });
+  for (const t of tables) {
+    // The first row names the columns, hidden from sight: an empty corner, then Build A and Build B by name.
+    const [head, ...rows] = t.rows;
+    assert.equal(head.tag, '<div class="sr" role="row">');
+    assert.deepEqual(head.cells.map((c) => [c.role, c.text]), [['cell', ''], ['columnheader', 'Build A: Lightweight 11.5'], ['columnheader', 'Build B: Basic Rifle']]);
+    assert.ok(rows.length > 0);
+    // Every row has the same three cells: its label as the row header, then one cell per build.
+    for (const r of rows) {
+      assert.match(r.tag, /^<div class="cmp-grid cmp-row[^"]*" role="row">$/, r.tag);
+      assert.deepEqual(r.cells.map((c) => c.role), ['rowheader', 'cell', 'cell'], r.tag + r.cells.map((c) => c.text).join('|'));
+      assert.match(r.cells[0].attrs, /^class="cmp-label" role="rowheader"$/);
+      for (const c of r.cells.slice(1)) assert.match(c.attrs, /^class="cmp-cell[^"]*" role="cell"$/);
+    }
+  }
+  // One part row per slot, in the platform's order.
+  assert.deepEqual(tables[1].rows.slice(1).map((r) => r.cells[0].text), ar15.slots.map((s) => s.name));
+  assert.equal(tables[0].rows[1].cells[0].text, 'Total at Best Prices');
+  // The ids on the page are still all different.
+  const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(ids).size, ids.length, 'unique ids');
+});
+
+test('Compare: the table semantics add no visible words and leave the visible markup as it was', () => {
+  const sa = { ...baseSelection(ar15), ...CLEAN_SHORT_AR15['ar-bbl-ba115'] };
+  const html = comparePair({ name: 'Side One', selection: sa }, { name: 'Side Two', selection: baseSelection(ar15) });
+  // The only new words are the two hidden column headers, plain labels with the builds' own names.
+  const heads = [...html.matchAll(/<div class="sr" role="row">(.*?)<\/div>/g)].map((m) => m[1]);
+  assert.equal(heads.length, 2);
+  for (const h of heads) assert.equal(h, '<span role="cell"></span><span role="columnheader">Build A: Side One</span><span role="columnheader">Build B: Side Two</span>');
+  const seen = html.replace(/<div class="sr" role="row">.*?<\/div>/g, '');
+  assert.doesNotMatch(seen, /Build A:|Build B:/, 'no build label outside the hidden rows');
+  // Take away just the hidden rows, the roles, the table wrappers and the heading ids: the old markup is what's left.
+  const old = seen
+    .replace(/<div role="table" aria-labelledby="[^"]+">/g, '')
+    .replace(/ role="(?:row|rowheader|cell)"/g, '')
+    .replace(/(<h2 class="card-title") id="[^"]+"/g, '$1');
+  assert.ok(old.includes('<section class="card cmp-table" aria-label="Totals"><h2 class="card-title">At a Glance</h2><div class="cmp-grid cmp-row"><span class="cmp-label">Total at Best Prices</span><span class="cmp-cell'), 'At a Glance');
+  assert.ok(old.includes('<span>Only Show Differences</span></label></div><div class="cmp-grid cmp-row'), 'Part by Part');
+  // The wrappers carry no class or style, so the card's padding and the rows' grid are untouched on every screen size.
+  assert.equal(html.split('<div role="table"').length - 1, 2);
+  assert.doesNotMatch(html, /role="table"[^>]*(class|style)=/);
+  // Each table closes inside its own section: two closing tags where one row used to end the section.
+  assert.equal((old.match(/<\/div><\/div><\/section>/g) ?? []).length, 2);
+});
+
+test('Compare: Only Show Differences keeps the table whole, and two identical builds show the plain sentence, not an empty table', () => {
+  const PartRows = (CompareModule as unknown as { PartRows?: unknown }).PartRows;
+  assert.equal(typeof PartRows, 'function', 'PartRows is exported for this test');
+  // The facts the page builds, through the page itself: one changed slot.
+  const a = baseSelection(ar15);
+  const other = ar15.parts.find((p) => p.slot === 'grip' && p.id !== a.grip)!;
+  const b: Selection = { ...a, grip: other.id };
+  const facts = (CompareModule as unknown as { factsOf?: (i: unknown) => unknown }).factsOf!;
+  assert.equal(typeof facts, 'function', 'factsOf is exported for this test');
+  const item = (name: string, selection: Selection) => facts({ kind: 'Saved', name, platform: 'ar15', selection });
+  const rows = (fa: unknown, fb: unknown, onlyDiff: boolean) => strip(renderToStaticMarkup(createElement(PartRows as never, { fa, fb, onlyDiff } as never)));
+  const diff = rows(item('One', a), item('Two', b), true);
+  const [t] = compareTables(`<div role="table"${diff.slice('<div role="table"'.length)}</section>`);
+  assert.ok(diff.startsWith('<div role="table" aria-labelledby="'), diff.slice(0, 80));
+  assert.deepEqual(t.rows[0].cells.map((c) => c.text), ['', 'Build A: One', 'Build B: Two']);
+  assert.deepEqual(t.rows.slice(1).map((r) => r.cells[0].text), [ar15.slots.find((s) => s.id === 'grip')!.name]);
+  assert.deepEqual(t.rows[1].cells.map((c) => c.role), ['rowheader', 'cell', 'cell']);
+  // Nothing differs: the existing sentence alone, with no table around it.
+  assert.equal(rows(item('One', a), item('Two', a), true), '<p class="dim cmp-none">These two builds use the same parts.</p>');
 });
