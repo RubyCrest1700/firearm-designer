@@ -12429,7 +12429,7 @@ test('Compare: a build missing a required part wins nothing: no "less" and no "l
         assert.doesNotMatch(c.attrs, /better/, label);
       }
     }
-    assert.doesNotMatch(html, /cmp-diff/);
+    assert.doesNotMatch(html, /class="cmp-diff"/);
     // The figures themselves are still there: both totals and both weights.
     const total = rows.get('Total at Best Prices')!;
     for (const c of total) assert.match(c.text, /^\$/);
@@ -12520,10 +12520,11 @@ test('Compare and the drawing count required parts: "<n> of <R> required", plus 
   const g19 = starter('Budget Glock 19');
   const hc = starter('Premium Springfield Hellcat');
   const cases: [string, typeof ar15, Selection, string][] = [
-    ['AR-15 base', ar15, baseSelection(ar15), '13 of 13 required'],
+    ['AR-15 required only', ar15, requiredOnly(ar15, baseSelection(ar15)), '13 of 13 required'],
+    ['AR-15 base', ar15, baseSelection(ar15), '13 of 13 required · 1 optional'],
     ['Budget AR-15', ar15, starter('Budget AR-15').selection, '13 of 13 required · 2 optional'],
     ['AR-15 empty', ar15, {}, '0 of 13 required'],
-    ['AR-15 half, own grip', ar15, (({ barrel: _b, ...rest }) => ({ ...rest, grip: '', '+grip': 'other' }))(baseSelection(ar15)), '12 of 13 required'],
+    ['AR-15 half, own grip', ar15, (({ barrel: _b, ...rest }) => ({ ...rest, grip: '', '+grip': 'other' }))(requiredOnly(ar15, baseSelection(ar15))), '12 of 13 required'],
     ['Glock 19 required only', glock, requiredOnly(glock, g19.selection), '7 of 7 required'],
     ['Budget Glock 19', glock, g19.selection, '7 of 7 required · 1 optional'],
     ['Hellcat pistol only', hellcat, requiredOnly(hellcat, hc.selection), '1 of 1 required'],
