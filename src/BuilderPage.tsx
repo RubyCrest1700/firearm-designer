@@ -67,8 +67,19 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
   const { issues, states } = statesFor(platform, build, place);
   const drawings = useDrawings();
   const spec = drawings ? drawings.sceneFor(platform, build, place).spec : '';
-  const mounts = platform.family === 'Rifle' ? mountsFor(build, place, railLength(build, platform.id === 'ar10')) : {};
-  const setMount = (slot: string, side: Side, at: number) => setSelection({ ...selection, ['@' + slot]: encodeMount(side, at) });
+  const railLen = railLength(build, platform.id === 'ar10');
+  const mounts = platform.family === 'Rifle' ? mountsFor(build, place, railLen) : {};
+  /**
+   * Moves a light, laser or grip. A move that leaves it where it already sits (its side picked again, or a drag that
+   * snaps back to its spot, its default spot included) writes nothing, so an open saved build isn't marked as changed.
+   */
+  const setMount = (slot: string, side: Side, at: number) => {
+    const next = { ...selection, ['@' + slot]: encodeMount(side, at) };
+    const now = mounts[slot];
+    const after = mountsFor(build, placementOf(next), railLen)[slot];
+    if (now && after && now.side === after.side && now.at === after.at) return;
+    setSelection(next);
+  };
   const owned = ownedOf(selection);
   const status = buildStatus(platform, build, issues, owned.other);
   const next = nextRequired(platform, build, owned.other);
