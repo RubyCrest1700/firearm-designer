@@ -11408,6 +11408,7 @@ test('fixSlots: one button per named slot (at most two) on Conflict and Check it
   // Never more than two; a slot named twice gets one button; unknown slots get none. Two slots keep the issue's order.
   // Past two, empty slots come first (often the missing part is the fix), the rest in the issue's order.
   assert.deepEqual(fix({ severity: 'warn', slots: [filled.id, filled.id, third.id, empty.id], message: 'W' }).map((f) => f[0]), [empty.id, filled.id]);
+  assert.deepEqual(fix({ severity: 'warn', slots: [filled.id, filled.id, third.id], message: 'W' }).map((f) => f[0]), [filled.id, third.id]);
   assert.deepEqual(fix({ severity: 'warn', slots: [filled.id, third.id, 'no-such-slot'], message: 'W' }).map((f) => f[0]), [filled.id, third.id]);
   assert.deepEqual(fix({ severity: 'error', slots: ['no-such-slot', filled.id], message: 'E' }).map((f) => f[0]), [filled.id]);
   // No buttons: legal points (a Change button beside a legal notice reads as advice), notes, and issues naming no slot.
