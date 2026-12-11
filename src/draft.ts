@@ -33,6 +33,21 @@ export const hasBuild = (sel?: Selection) => !!sel && Object.keys(sel).some((k) 
 /** Owner-approved wording (2026-12-11). Follows "My Builds · <name>" in the builder's heading line while the open saved build has unsaved changes. */
 export const UNSAVED_MARK = '· Unsaved changes';
 
+/** Owner-approved wording (2026-12-11). The Undo toast after the parts list's × or the picker's Remove from Build, with the slot's name ("Removed the weapon light."). */
+export const removedText = (slotName: string) => `Removed the ${slotName.toLowerCase()}.`;
+/** Owner-approved wording (2026-12-11). The Undo toast after the picker's Use My Own, with the slot's name ("Marked your own weapon light."). */
+export const markedOwnText = (slotName: string) => `Marked your own ${slotName.toLowerCase()}.`;
+
+/**
+ * The selection `now` with one slot put back as it was in `before`: its part, its rail position (@slot) and its owned
+ * mark (+slot), each one there or not there as it was. Every other key stays as it is in `now`.
+ */
+export function slotPutBack(now: Selection, before: Selection, slot: string): Selection {
+  const next = { ...now };
+  for (const k of [slot, '@' + slot, '+' + slot]) if (before[k] !== undefined) next[k] = before[k]; else delete next[k];
+  return next;
+}
+
 /** A selection's entries in key order, so two selections compare by what they hold, not the order they were written in. */
 const entriesOf = (sel: Selection) => Object.keys(sel).filter((k) => sel[k] !== undefined).sort().map((k) => [k, sel[k]]);
 

@@ -13,7 +13,7 @@ import { awarenessFor, type Aware } from './awareness';
 import { buildWeight, formatWeight } from './weight';
 import { MOVABLE, SIDE_LABEL, mountsFor, railLength, type Resolved } from './data/addons';
 import { titleCase, withArticle } from './text';
-import { CLEARED_TEXT, UNSAVED_MARK, startedOverText, switchedText, unsavedEdits } from './draft';
+import { CLEARED_TEXT, UNSAVED_MARK, markedOwnText, removedText, sameSelection, slotPutBack, startedOverText, switchedText, unsavedEdits } from './draft';
 import type { Build, Issue, Part, Platform, Side, Slot, Tier } from './types';
 import { GuideLinks } from './GuideLinks';
 import { OwnedFinder } from './OwnedFinder';
@@ -22,7 +22,7 @@ import { useLinkLabel } from './sendLink';
 import { scrollBehavior } from './nav';
 import { ChangeChip, FitTag, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, focusById, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
 
-export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts, shareLink }: {
+export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts, shareLink, onSlotUndo }: {
   platformId: string; startPart: Part | null; setPlatformId: (id: string) => void; selection: Selection; setSelection: (s: Selection) => void;
   /**
    * Replaces the whole build, leaving the saved or community build it came from: the next save is a new build.
@@ -36,6 +36,11 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
   onCopyParts?: (text: string) => Promise<boolean>;
   /** The build's share link, the one Copy Link gives; the copied parts list ends with it. */
   shareLink?: () => string;
+  /**
+   * A part was just removed from a slot, or the slot marked as the builder's own: shows an Undo toast with `said` that
+   * puts back that slot as it was in `before` (its part, rail position and owned mark). Asked in the same press as the change.
+   */
+  onSlotUndo?: (said: string, slot: string, before: Selection) => void;
 }) {
   const [openSlot, setOpenSlot] = useState<string | null>(startPart?.slot ?? null);
   /** The slot whose picker a Compatibility button opened, for focus to come back to when it closes (returnFromFix). */
@@ -109,17 +114,25 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
     setSelection(next);
     setOpenSlot(null);
   };
-  const remove = (slot: string) => { const next = { ...selection }; delete next[slot]; delete next['@' + slot]; delete next['+' + slot]; setSelection(next); };
+  /** Writes a change to one slot and, when it changed that slot, asks for an Undo toast (onSlotUndo) that puts the slot back. */
+  const changeSlot = (slot: string, next: Selection, said: (slotName: string) => string) => {
+    setSelection(next);
+    if (!sameSelection(slotPutBack(next, selection, slot), next)) onSlotUndo?.(said(platform.slots.find((s) => s.id === slot)?.name ?? slot), slot, selection);
+  };
+  const remove = (slot: string) => { const next = { ...selection }; delete next[slot]; delete next['@' + slot]; delete next['+' + slot]; changeSlot(slot, next, removedText); };
   const toggleOwn = (slot: string) => {
     const next = { ...selection };
     if (next['+' + slot]) delete next['+' + slot]; else next['+' + slot] = 'own';
     setSelection(next);
   };
-  /** Fills a slot with the builder's own part that isn't in our catalog. */
-  const ownOther = (slot: string) => {
+  /**
+   * Fills a slot with the builder's own part that isn't in our catalog. `undoable`: the picker's Use My Own, which offers
+   * Undo. Parts I Own's Mark as Owned doesn't: its drawer stays open over the page, so the toast would be out of reach.
+   */
+  const ownOther = (slot: string, undoable = false) => {
     const next = { ...selection, ['+' + slot]: 'other' };
     delete next[slot]; delete next['@' + slot];
-    setSelection(next);
+    if (undoable) changeSlot(slot, next, markedOwnText); else setSelection(next);
     setOpenSlot(null);
   };
 
@@ -234,7 +247,7 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
           ownsSelected={owned.owned.has(openSlotObj.id)}
           onChoose={(id, own) => choose(openSlotObj.id, id, own)}
           onToggleOwn={() => toggleOwn(openSlotObj.id)}
-          onOwnOther={() => ownOther(openSlotObj.id)}
+          onOwnOther={() => ownOther(openSlotObj.id, true)}
           onRemove={build[openSlotObj.id] && !openSlotObj.required ? () => { remove(openSlotObj.id); setOpenSlot(null); } : undefined}
           onClose={() => setOpenSlot(null)}
           onBuyClick={onBuyClick}

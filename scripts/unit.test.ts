@@ -11972,3 +11972,152 @@ test('Rename on My Builds: Escape while an input method is still composing text 
   assert.equal(prevented, 1);
   assert.ok(readFileSync('src/SavedPage.tsx', 'utf8').includes(`onKeyDown={(e) => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); setRenaming(null); focusLater([renameId(s.id), tid]); } }}`));
 });
+
+// ---- PR 2 feat/undo-remove (owner decision Q2 A, 2026-12-11) ----
+
+/** The builder page as App hands it over, with what it writes and what Undo toasts it asks for. */
+function undoPage(platformId: string, selection: Selection, openSaved: SavedBuild | null = null) {
+  const writes: Selection[] = [];
+  const offers: [string, string, Selection][] = [];
+  const page = { platformId, startPart: null, setPlatformId: noop, selection, setSelection: (s: Selection) => writes.push(s), startOver: noop, openSaved, communityOpen: null,
+    onSave: noop, onShare: async () => {}, onCopyLink: noop, onBuyClick: noop, onBrowseFeatured: noop, onCompare: noop,
+    onSlotUndo: (said: string, slot: string, before: Selection) => offers.push([said, slot, before]) };
+  return { page, writes, offers };
+}
+const partsListIn = (tree: ReactElement[]) => tree.find((e) => e.type === PartsList)!;
+const pickerIn = (tree: ReactElement[]) => tree.find((e) => e.type === Picking.Picker);
+const openRow = (slot: string) => (tree: ReactElement[]) => partsListIn(tree).props.onOpen(slot);
+
+test('Undo after the parts list ×, the picker\'s Remove and Use My Own puts back the slot\'s part, rail position and owned mark, and nothing else', () => {
+  // A rifle light with a dragged position, owned; a pistol light that's owned; a pistol slide that's owned.
+  const rifle: Selection = { ...baseSelection(ar15), light: 'r-light-hlx', '@light': 'r45', '+light': 'own', '+lower': 'own' };
+  const pistol: Selection = { ...baseSelection(glock), light: 'p-light-tlr7a', '+light': 'own', '+slide': 'own' };
+  assert.ok(part(ar15, 'r-light-hlx') && part(glock, 'p-light-tlr7a'), 'real parts');
+  const cases: [string, Selection, string, ((tree: ReactElement[]) => void)[], string][] = [
+    ['ar15', rifle, 'light', [(tree) => partsListIn(tree).props.onRemove('light')], 'Removed the weapon light.'],
+    ['glock9', pistol, 'light', [(tree) => partsListIn(tree).props.onRemove('light')], 'Removed the weapon light.'],
+    ['ar15', rifle, 'light', [openRow('light'), (tree) => pickerIn(tree)!.props.onRemove()], 'Removed the weapon light.'],
+    ['glock9', pistol, 'light', [openRow('light'), (tree) => pickerIn(tree)!.props.onRemove()], 'Removed the weapon light.'],
+    ['ar15', rifle, 'light', [openRow('light'), (tree) => pickerIn(tree)!.props.onOwnOther()], 'Marked your own weapon light.'],
+    ['glock9', pistol, 'slide', [openRow('slide'), (tree) => pickerIn(tree)!.props.onOwnOther()], 'Marked your own slide.'],
+  ];
+  for (const [pid, sel, slot, steps, said] of cases) {
+    const label = `${pid} ${slot} ${said}`;
+    const snapshot = JSON.stringify(sel);
+    const { page, writes, offers } = undoPage(pid, sel);
+    treeAfter(Builder.BuilderPage, page, steps);
+    // One write and one Undo toast, from the same press (so the toast arrives in the same draw as the change and stays).
+    assert.equal(writes.length, 1, label);
+    assert.equal(offers.length, 1, label);
+    const [text, offeredSlot, before] = offers[0];
+    assert.equal(text, said, label);
+    assert.equal(offeredSlot, slot, label);
+    assert.deepEqual(before, sel, label);
+    // The press took the part, its position and its owned mark (Use My Own leaves its own mark).
+    const after = writes[0];
+    assert.equal(after[slot], undefined, label);
+    assert.equal(after['@' + slot], undefined, label);
+    assert.equal(after['+' + slot], said.startsWith('Marked') ? 'other' : undefined, label);
+    // Undo: all three back exactly, every other key as it is now.
+    const back = Drafts.slotPutBack(after, before, slot);
+    assert.deepEqual(back, sel, label);
+    assert.equal(back[slot], sel[slot], label);
+    assert.equal(back['@' + slot], sel['@' + slot], label);
+    assert.equal(back['+' + slot], sel['+' + slot], label);
+    const later = { ...after, optic: 'changed-since' };
+    assert.deepEqual(Drafts.slotPutBack(later, before, slot), { ...sel, optic: 'changed-since' }, `${label}: nothing else changes`);
+    assert.equal(JSON.stringify(sel), snapshot, `${label}: the build it was given is untouched`);
+  }
+  // A slot with nothing to put back has its keys taken away again: Undo of Use My Own on an empty slot empties it.
+  const empty = { ...baseSelection(ar15) };
+  assert.equal(empty.light, undefined);
+  assert.deepEqual(Drafts.slotPutBack({ ...empty, '+light': 'other' }, empty, 'light'), empty);
+  // Use My Own on a slot already marked as your own, with nothing else in it, changes nothing: no Undo toast.
+  const mine = { ...baseSelection(ar15), '+light': 'other' };
+  const same = undoPage('ar15', mine);
+  treeAfter(Builder.BuilderPage, same.page, [openRow('light'), (tree) => pickerIn(tree)!.props.onOwnOther()]);
+  assert.deepEqual(same.offers, []);
+  // Parts I Own's Mark as Owned stays as it was: its drawer stays open over the page, so no toast under it.
+  const finder = undoPage('glock9', pistol);
+  treeAfter(Builder.BuilderPage, finder.page, [
+    (tree) => tree.find((e) => e.type === 'button' && e.props.className === 'chip chip-own')!.props.onClick(),
+    (tree) => tree.find((e) => typeof e.props.onOwnOther === 'function' && typeof e.props.onSwitch === 'function')!.props.onOwnOther('slide'),
+  ]);
+  assert.equal(finder.writes.length, 1);
+  assert.deepEqual(finder.offers, []);
+});
+
+test('the remove and Use My Own Undo toasts read with the slot\'s name in lower case, in the approved wording', () => {
+  assert.equal(Drafts.removedText('Weapon light'), 'Removed the weapon light.');
+  assert.equal(Drafts.markedOwnText('Weapon light'), 'Marked your own weapon light.');
+  assert.equal(Drafts.removedText('Iron Sights'), 'Removed the iron sights.');
+  assert.equal(Drafts.removedText('Muzzle device'), 'Removed the muzzle device.');
+  assert.equal(Drafts.markedOwnText('Trigger & frame parts'), 'Marked your own trigger & frame parts.');
+  assert.equal(Drafts.markedOwnText('Stock or brace'), 'Marked your own stock or brace.');
+  assert.equal(Drafts.markedOwnText('Base pistol'), 'Marked your own base pistol.');
+  // The same lower-case slot name the parts list's own-part line uses ("Your own weapon light").
+  const builder = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.ok(builder.includes('Your own {slot.name.toLowerCase()}'));
+  // Every slot on every platform: one sentence, ending in its lower-case name and a full stop.
+  for (const p of PLATFORMS) for (const s of p.slots) {
+    assert.equal(Drafts.removedText(s.name), `Removed the ${s.name.toLowerCase()}.`, `${p.id} ${s.id}`);
+    assert.equal(Drafts.markedOwnText(s.name), `Marked your own ${s.name.toLowerCase()}.`, `${p.id} ${s.id}`);
+  }
+  // Both are constants marked as the owner's wording.
+  const src = readFileSync('src/draft.ts', 'utf8').replace(/\r\n/g, '\n');
+  for (const name of ['removedText', 'markedOwnText'])
+    assert.match(src, new RegExp(`/\\*\\* Owner-approved wording \\(2026-12-11\\)\\.[^\\n]*\\*/\\nexport const ${name} = `), name);
+});
+
+test('the remove Undo toast goes on the next edit, when a drawer opens, or when the page or platform changes, and the newest toast wins', () => {
+  // App makes it the same Undo toast as a whole-build replace: words and an Undo button.
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(app.includes('onSlotUndo={(said, slot, before) => setToast(slotUndo(said, platformId, slot, before))}'));
+  assert.ok(app.includes(`  const slotUndo = (said: string, pid: string, slot: string, before: Selection): Toast => ({ text: said, undo: () => { setSelections((s) => ({ ...s, [pid]: slotPutBack(s[pid] ?? {}, before, slot) })); setToast(null); focusLater([rowOpenId(slot)]); } });\n`));
+  const toast = { text: Drafts.removedText('Weapon light'), undo: noop };
+  // The rule every Undo toast follows: a drawer opening, or the page, platform or build changing afterwards, clears it.
+  assert.equal(toastAfterChange(toast), null);
+  assert.equal(toastHideMs(toast), null, 'it times itself, like the other Undo toasts');
+  assert.ok(app.includes(`  useEffect(() => { if (drawnToast.current === toast) setToast(toastAfterChange); }, [route, platformId, selections]);\n`));
+  assert.ok(app.includes(`    const onDrawer = () => setToast(toastAfterChange);\n`));
+  // One toast at a time: it takes the place of whatever was up, and a later toast takes its place. It is never the
+  // whole-build replace's offer, so a replace after it undoes one level (undoAfter sees another toast up).
+  assert.equal(app.match(/const \[toast, setToast\] = useState/g)?.length, 1);
+  assert.doesNotMatch(app, /offered\.current = \{ toast: slotUndo/);
+  assert.equal(app.match(/slotUndo\(/g)?.length, 1, 'made in one place');
+  // It draws as the Undo toast does.
+  const html = renderToStaticMarkup(createElement(ToastView, { toast, onClose: noop }));
+  assert.equal(html, `<div class="toast toast-undo" role="status"><span id="${TOAST_UNDO_TEXT_ID}">Removed the weapon light.</span><button type="button" class="btn" aria-describedby="${TOAST_UNDO_TEXT_ID}">${UNDO_LABEL}</button></div>`);
+});
+
+test('after Undo, focus goes to the slot\'s row in the parts list, and required slots still have no ×', () => {
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(app.includes('  const focusLater = useFocusLater();\n'));
+  assert.ok(app.includes('focusLater([rowOpenId(slot)]);'));
+  assert.equal(Builder.rowOpenId('light'), 'row-open-light');
+  // Required slots: no × in the parts list and no Remove in the picker, on every platform.
+  for (const p of PLATFORMS) {
+    const sel = baseSelection(p);
+    const build = toBuild(p, sel);
+    const { issues, states } = statesFor(p, build);
+    const rows = treeAfter(PartsList, { platform: p, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf(sel), onToggleOwn: noop, onBuyClick: noop });
+    const xs = rows.filter((e) => e.type === 'button' && e.props.className === 'x').map((e) => e.props['aria-label']);
+    for (const s of p.slots.filter((x) => x.required)) assert.ok(!xs.includes(`Remove ${s.name}`), `${p.id} ${s.id}`);
+    const required = p.slots.find((s) => s.required && sel[s.id])!;
+    const { page } = undoPage(p.id, sel);
+    assert.equal(pickerIn(treeAfter(Builder.BuilderPage, page, [openRow(required.id)]))!.props.onRemove, undefined, `${p.id} ${required.id}`);
+  }
+});
+
+test('Undo of a remove on an open saved build back to what was saved clears the unsaved marker', () => {
+  const saved = rangeBuild();
+  const kicker = (selection: Selection) => strip(renderToStaticMarkup(createElement(Builder.BuilderPage, undoPage('ar15', selection, saved).page))).match(/<p class="kicker">[^<]*<\/p>/)![0];
+  assert.equal(kicker(RANGE_SEL), '<p class="kicker">My Builds · Range AR</p>');
+  const { page, writes, offers } = undoPage('ar15', RANGE_SEL, saved);
+  treeAfter(Builder.BuilderPage, page, [(tree) => partsListIn(tree).props.onRemove('light')]);
+  assert.equal(Drafts.unsavedEdits(saved, writes[0]), true);
+  assert.equal(kicker(writes[0]), '<p class="kicker">My Builds · Range AR · Unsaved changes</p>');
+  const back = Drafts.slotPutBack(writes[0], offers[0][2], 'light');
+  assert.equal(Drafts.unsavedEdits(saved, back), false);
+  assert.equal(kicker(back), '<p class="kicker">My Builds · Range AR</p>');
+});
