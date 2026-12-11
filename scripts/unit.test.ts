@@ -12121,3 +12121,96 @@ test('Undo of a remove on an open saved build back to what was saved clears the 
   assert.equal(Drafts.unsavedEdits(saved, back), false);
   assert.equal(kicker(back), '<p class="kicker">My Builds · Range AR</p>');
 });
+
+/* ------------------------------------------------------------------ Parts I Own: one wrong letter, when nothing else finds a part */
+
+const glock9 = platform('glock9');
+const NOTHING = { here: [], elsewhere: [] };
+/** The whole words of a part's brand, name and slot name, the only words a misspelt query word is read against. */
+const partWords = (p: Platform, x: Part) => `${x.brand} ${x.name} ${p.slots.find((s) => s.id === x.slot)?.name ?? ''}`.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+const anyPartWord = (w: string) => PLATFORMS.some((p) => p.parts.some((x) => partWords(p, x).includes(w)));
+
+test('Parts I Own: a misspelt brand or name finds the part when nothing else finds anything', () => {
+  // A letter swapped (glcok), left out (holosn) or one too few (trjicon) still finds the part, here and on other platforms.
+  assert.ok(hereIds('glcok slide', glock9).includes('g17-slide-g3'));
+  assert.ok(hereIds('holosn 507', glock9).includes('g-opt-507c'));
+  assert.ok(hereIds('holosn 507', glock9).includes('g-opt-507k'));
+  assert.ok(hereIds('holosn 507', platform('p320')).includes('p-opt-507c'));
+  assert.ok(hereIds('trjicon rmr', glock9).includes('g-opt-rmr'));
+  assert.ok(foundIds(findParts('trjicon rmr', ar15).elsewhere).includes('g-opt-rmr'));
+  // A misspelt read finds only parts the right spelling finds too, here and elsewhere.
+  for (const [typo, right] of [['glcok slide', 'glock slide'], ['holosn 507', 'holosun 507'], ['trjicon rmr', 'trijicon rmr'], ['sldie glcok', 'slide glock']])
+    for (const p of PLATFORMS) {
+      const got = findParts(typo, p);
+      const want = findParts(right, p);
+      for (const id of foundIds(got.here)) assert.ok(foundIds(want.here).includes(id), `${p.id} ${typo}: ${id}`);
+      for (const f of got.elsewhere) assert.ok(want.elsewhere.some((w) => w.part.id === f.part.id && w.platform.id === f.platform.id), `${p.id} ${typo}: ${f.part.id}`);
+    }
+  // Every word still has to match: as typed, or one letter off a whole word of the part's brand, name or slot.
+  assert.ok(hereIds('sldie glcok', glock9).includes('g17-slide-g3'), 'two misspelt words');
+  for (const p of PLATFORMS) {
+    assert.deepEqual(findParts('glcok banana', p), NOTHING, p.id);
+    assert.deepEqual(findParts('glcok slide holster', p), NOTHING, p.id);
+  }
+  for (const f of findParts('glcok slide', glock9).here) {
+    assert.ok(partWords(glock9, f.part).includes('glock'), f.part.id);
+    assert.ok(ownText(glock9, f.part, 'slide'), f.part.id);
+  }
+});
+
+test('Parts I Own: a misspelt brace word, or a word one letter from one, finds exactly what it found before', () => {
+  // Each of these is one letter off a word that is in the catalog and is not a brace word, so only the brace rule keeps
+  // them from finding something: base and brake for "brase", black for "brack".
+  for (const w of ['base', 'brake', 'black', 'brace']) assert.ok(anyPartWord(w), w);
+  // What the plain read finds for them: nothing, on every platform (the tests passed before the misspelt read existed).
+  for (const q of ['brase', 'brack', 'breace', 'braec', 'brce', 'brase stock', 'glcok brase', 'breace slide', 'brace glcok', 'brack slide', 'stock brase', 'brase.'])
+    for (const p of PLATFORMS) assert.deepEqual(findParts(q, p), NOTHING, `${p.id} ${q}`);
+  // A typed brace word still finds what it always did.
+  assert.ok(hereIds('brace', platform('ar9')).length > 0);
+});
+
+test('Parts I Own: the misspelt read never changes a search that finds something', () => {
+  // "block" is one letter from "black", and a part says block without saying black; a search for black still finds only black parts.
+  assert.ok(PLATFORMS.some((p) => p.parts.some((x) => partWords(p, x).includes('block') && !ownText(p, x, 'black'))));
+  for (const p of PLATFORMS) {
+    const r = findParts('black', p);
+    for (const f of r.here) assert.ok(ownText(p, f.part, 'black'), `${p.id}: ${f.part.id}`);
+    for (const f of r.elsewhere) assert.ok(ownText(f.platform, f.part, 'black'), `${p.id}: ${f.part.id}`);
+  }
+  // The right spelling is read as before: everything an ordinary search found comes first, in the same order.
+  for (const q of ['glock slide', 'holosun 507', 'trijicon rmr', 'holosun', 'slide'])
+    for (const p of PLATFORMS) assert.deepEqual(hereIds(q, p).slice(0, asBefore(q, p).length), asBefore(q, p), `${p.id} ${q}`);
+});
+
+test('Parts I Own: numbers, part numbers, lengths and short words are never read as misspelt', () => {
+  // A number one keystroke off (570 for 507) finds nothing, even beside a misspelt word that would be read.
+  for (const p of PLATFORMS) {
+    for (const q of ['holosn 570', 'holosun 570', 'glcok5 slide', 'glcok slide 4.5"', 'trjicon rmr2', 'holosn 507k2'])
+      assert.deepEqual(findParts(q, p), NOTHING, `${p.id} ${q}`);
+  }
+  // A part number with two neighbouring characters swapped finds the part only if its text has that too.
+  let swapped = 0;
+  for (const p of PLATFORMS)
+    for (const x of p.parts.filter((y) => y.mpn && /\d/.test(y.mpn))) {
+      const m = x.mpn!.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const i = [...m].findIndex((c, k) => k + 1 < m.length && c !== m[k + 1]);
+      if (i < 0) continue;
+      const q = m.slice(0, i) + m[i + 1] + m[i] + m.slice(i + 2);
+      if (!ownText(p, x, q)) { swapped += 1; assert.ok(!hereIds(q, p).includes(x.id), `${x.id} by ${q}`); }
+    }
+  assert.ok(swapped > 0);
+  // A word of four letters or fewer is read only as typed: glck is one letter from glock, and finds nothing.
+  assert.ok(anyPartWord('glock'));
+  for (const p of PLATFORMS) {
+    assert.deepEqual(findParts('glck slide', p), NOTHING, p.id);
+    assert.deepEqual(findParts('glck', p), NOTHING, p.id);
+  }
+  assert.ok(hereIds('glcok', glock9).length > 0, 'five letters are read');
+});
+
+test('Parts I Own: the misspelt read is the Parts I Own search alone; the part picker has no typed search', () => {
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
+  const users = files('src').filter((f) => /\.tsx?$/.test(f) && f !== 'src/find.ts' && /from '\.{1,2}\/(?:\.\.\/)*find'/.test(readFileSync(f, 'utf8')));
+  assert.deepEqual(users, ['src/OwnedFinder.tsx']);
+  assert.doesNotMatch(readFileSync('src/Picker.tsx', 'utf8'), /find'|findParts/);
+});
