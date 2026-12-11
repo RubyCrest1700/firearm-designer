@@ -11192,3 +11192,25 @@ test('Compare: Only Show Differences keeps the table whole, and two identical bu
   // Nothing differs: the existing sentence alone, with no table around it.
   assert.equal(rows(item('One', a), item('Two', a), true), '<p class="dim cmp-none">These two builds use the same parts.</p>');
 });
+
+test('Compare: a slot one platform lacks and an own part not in our list still fill one cell each, so every row keeps three', () => {
+  // An AR-15 with its own grip (not in our list) against a Glock: every slot is missing on one side or the other.
+  const a: Selection = { ...baseSelection(ar15), grip: '', '+grip': 'other' };
+  assert.ok(ownedOf(a).other.has('grip'), 'the own-part mark took');
+  const html = comparePair({ name: 'Rifle', selection: a }, { name: 'Pistol', selection: baseSelection(glock), platform: glock.id });
+  const [, parts] = compareTables(html);
+  const [head, ...rows] = parts.rows;
+  assert.deepEqual(head.cells.map((c) => [c.role, c.text]), [['cell', ''], ['columnheader', 'Build A: Rifle'], ['columnheader', 'Build B: Pistol']]);
+  assert.equal(rows.length, ar15.slots.length + glock.slots.filter((s) => !ar15.slots.some((x) => x.id === s.id)).length);
+  for (const r of rows) assert.deepEqual(r.cells.map((c) => c.role), ['rowheader', 'cell', 'cell'], r.cells.map((c) => c.text).join('|'));
+  // The two branches, each inside its own cell.
+  const own = rows.find((r) => r.cells[0].text === ar15.slots.find((s) => s.id === 'grip')!.name)!;
+  assert.equal(own.cells[1].text, 'Your own part, not in our listYou Own It');
+  assert.match(own.cells[1].attrs, /^class="cmp-cell" role="cell"$/);
+  const notOnGlock = `Not on a ${glock.name}`;
+  const notOnAr = `Not on a ${ar15.name}`;
+  assert.ok(rows.some((r) => r.cells[2].text === notOnGlock && r.cells[2].attrs === 'class="cmp-cell dim" role="cell"'), notOnGlock);
+  assert.ok(rows.some((r) => r.cells[1].text === notOnAr && r.cells[1].attrs === 'class="cmp-cell dim" role="cell"'), notOnAr);
+  assert.ok(html.includes(`<span class="cmp-cell dim" role="cell">${notOnGlock}</span>`));
+  assert.ok(html.includes('<span class="cmp-cell" role="cell"><span class="dim">Your own part, not in our list</span>'));
+});
