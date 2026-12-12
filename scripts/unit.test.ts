@@ -3738,6 +3738,64 @@ test('the picker marks estimates: the row label, the Lowest (estimate) badge, an
   assert.match(css, /\.offers tr\.best\.est td:first-child::after \{ content: 'Lowest \(estimate\)';/);
 });
 
+test('the picker price table: on phone screens each store takes two lines, so it never scrolls sideways; desktop and print as before', () => {
+  const css = readFileSync('src/styles.css', 'utf8').replace(/\r\n/g, '\n');
+  const ROW = '.offers tbody tr';
+  // One block, screens below 480px only: the picker card's own phone breakpoint. Print never matches "screen".
+  assert.ok(css.includes('\n@media (max-width: 479px) {\n  .cand-mid { flex-direction: column; gap: 10px; }\n'), "the picker card's phone rule");
+  const blocks = [...css.matchAll(/\n@media ([^{]*)\{\n((?:  .*\n)*?)\}\n/g)].filter((m) => m[2].includes('.offers'));
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0][1], 'screen and (max-width: 479px) ');
+  const phone = blocks[0][2];
+  const rule = (sel: string) => phone.match(new RegExp(`^  ${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{ (.*) \\}$`, 'm'))?.[1];
+  const decls = (body: string | undefined) => Object.fromEntries((body ?? '').split(';').map((d) => d.trim()).filter(Boolean).map((d) => [d.slice(0, d.indexOf(':')), d.slice(d.indexOf(':') + 1).trim()]));
+  // The table and its body stop being table boxes, so no table sizing can widen them past the drawer.
+  assert.equal(decls(rule('.offers, .offers tbody')).display, 'block');
+  // Each store is a three-column grid whose middle column can shrink to nothing.
+  const row = decls(rule(ROW));
+  assert.equal(row.display, 'grid');
+  assert.equal(row['grid-template-columns'], 'auto minmax(0, 1fr) auto');
+  // Line 1: the store (with its Best or Lowest (estimate) badge) and the price. Line 2: stock, checked and the link.
+  const at = (n: number) => { const d = decls(rule(`${ROW} > td:nth-child(${n})`)); return `${d['grid-row']} / ${d['grid-column']}`; };
+  assert.deepEqual([1, 2, 3, 4, 5].map(at), ['1 / 1 / 3', '1 / 3', '2 / 1', '2 / 2', '2 / 3']);
+  // The price and the link sit at the right, as the .num columns do on desktop.
+  assert.equal(decls(rule(`${ROW} > td:nth-child(2)`))['text-align'], 'right');
+  assert.equal(decls(rule(`${ROW} > td:nth-child(5)`))['text-align'], 'right');
+  // A long store name wraps inside its cell.
+  assert.equal(decls(rule(`${ROW} > td:nth-child(1)`))['overflow-wrap'], 'anywhere');
+  // The header row is hidden the way .sr hides things, so screen readers still have the column names.
+  const sr = decls(css.match(/^\.sr \{ (.*) \}$/m)![1]);
+  const head = decls(rule('.offers thead'));
+  for (const p of ['position', 'width', 'height', 'overflow', 'clip']) assert.equal(head[p], sr[p], p);
+  assert.ok(!('display' in head), 'the header row is never display: none');
+  // Nothing in the block can force the row wider than the drawer: no nowrap, no minimum width but 0, no fixed width
+  // but the hidden header's 1px.
+  assert.doesNotMatch(phone, /nowrap/);
+  for (const m of phone.matchAll(/min-width: ([^;]+);/g)) assert.equal(m[1], '0');
+  for (const m of phone.matchAll(/(?<![-\w])width: ([^;]+);/g)) assert.equal(m[1], '1px');
+  assert.ok(!/(?<![-\w])width: /.test(phone.replace(/^  \.offers thead \{.*\}$/m, '')), 'only the hidden header has a width');
+  // Desktop is as it was: the table's own rules are unchanged, and the print block never names it.
+  for (const line of [
+    '.offers-wrap { padding: 4px 14px 10px; overflow-x: auto; }',
+    '.offers th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); font-weight: 600; border-top: 0; }',
+    '.offers td, .offers th { padding-right: 10px; }',
+    '.offers tr.best td:first-child { font-weight: 700; }',
+    ".offers tr.best.est td:first-child::after { content: 'Lowest (estimate)'; white-space: nowrap; }",
+    '.offers a { font-weight: 600; text-decoration: none; white-space: nowrap; }',
+  ]) assert.ok(css.includes(`\n${line}\n`), line);
+  assert.doesNotMatch(css.slice(css.indexOf('\n@media print {')), /\.offers/);
+  // The markup is unchanged: a header row of five, and five cells and one link in each store's row, in that order.
+  const p = part(ar15, 'ar-mz-vg6');
+  const html = strip(candidate({ ...p, offers: [SAMPLE, { ...SAMPLE, retailer: 'CTD', price: 120 }, LIVE] }));
+  assert.match(html, /<table class="offers"><thead><tr><th>Retailer<\/th><th class="num">Price<\/th><th>Stock<\/th><th>Checked<\/th><th><span class="sr">Link<\/span><\/th><\/tr><\/thead>/);
+  const rows = [...html.matchAll(/<tbody>(.*?)<\/tbody>/g)][0][1].match(/<tr[^>]*>.*?<\/tr>/g)!;
+  assert.equal(rows.length, 3);
+  for (const r of rows) {
+    assert.deepEqual([...r.matchAll(/<td(?: class="([^"]*)")?>/g)].map((m) => m[1] ?? ''), ['', 'num', '', 'dim', 'num'], r);
+    assert.equal(r.match(/<a /g)?.length, 1, r);
+  }
+});
+
 test('the picker lists the part in the build first, with its retailers open, in every sort', () => {
   const c = (id: string, sev: 'ok' | 'info' | 'warn' | 'error', price: number, pick = false) => ({ part: { id, pick: pick ? { tier: 'value', note: '' } : undefined } as unknown as Part, issues: [], sev, price });
   const list = [c('cheap', 'ok', 10), c('pick', 'ok', 30, true), c('mine', 'warn', 50), c('clash', 'error', 5), c('mid', 'info', 20)];
