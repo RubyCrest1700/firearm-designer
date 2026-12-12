@@ -11162,21 +11162,36 @@ test('on phones each platform-page part row stacks: name and specs, then the pri
     const rules = cssRules(mediaBlock(css, PHONE_PARTS)!);
     const declared = (sel: string, decl: string) => rules.some((r) => r.sel.includes(sel) && r.decl.includes(decl));
     // The table keeps its elements (no roles or markup change); the boxes become blocks, so each cell takes a full line.
-    for (const sel of ['.parts', '.parts tbody', '.parts tr', '.parts th', '.parts td']) assert.ok(declared(sel, 'display:block'), `${sel} is a block`);
-    for (const sel of ['.parts th', '.parts td']) {
+    for (const sel of ['table.parts', 'table.parts tbody', 'table.parts tr', 'table.parts th', 'table.parts td']) assert.ok(declared(sel, 'display:block'), `${sel} is a block`);
+    for (const sel of ['table.parts th', 'table.parts td']) {
       assert.ok(declared(sel, 'width:auto'), `${sel} is full width`);
       assert.ok(declared(sel, 'white-space:normal'), `${sel} wraps normally`);
     }
     // One line between rows, none between a part's name and its price.
-    assert.ok(declared('.parts th', 'border-bottom:0'), 'no line under the name');
+    assert.ok(declared('table.parts th', 'border-bottom:0'), 'no line under the name');
     // Nothing is hidden, and every rule in the block is about the parts tables.
     assert.ok(rules.every((r) => r.decl.every((d) => d !== 'display:none')), 'nothing hidden');
-    assert.ok(rules.every((r) => r.sel.every((s) => s.startsWith('.parts'))), 'only the parts tables');
+    // Scoped to the table: the guide pages' fit-chart rows use `<span class="parts">` too, and must not stack.
+    assert.ok(rules.every((r) => r.sel.every((s) => /^table\.parts( |$)/.test(s))), 'only the parts tables');
     // It comes after the narrow-phone rule it overrides (same selectors, so later wins), and before the print block,
     // which it never reaches: `screen` keeps print as it was.
     assert.ok(css.indexOf(PHONE_PARTS) > css.indexOf('@media (max-width:560px){.parts td{'), 'after the 560px rule');
     assert.ok(css.indexOf(PHONE_PARTS) < css.indexOf('@media print{'), 'before the print block');
     assert.doesNotMatch(css.slice(css.indexOf('@media print{')), /719px/);
+  }
+});
+
+test('on phones the guide pages\' fit-chart rows keep "parts" inline: the phone block names only table elements', () => {
+  const withSpan = GUIDES.map((g) => guidePage(g)).filter((html) => html.includes('<span class="parts">'));
+  assert.ok(withSpan.length > 0, 'some guide has a fit-chart row with <span class="parts">');
+  for (const html of withSpan) {
+    const rules = cssRules(mediaBlock(staticCss(html), PHONE_PARTS)!);
+    assert.ok(rules.length > 0, 'the guide pages share the stylesheet');
+    for (const s of rules.flatMap((r) => r.sel)) {
+      // The subject of each selector (its last part) is a table element under table.parts, or the table itself.
+      assert.match(s, /^table\.parts( (tbody|tr|th|td))?$/, s);
+      assert.ok(!/(^|[\s>+~])(\.parts|span)\b/.test(s.replace(/^table\.parts/, '')), `${s} could match the span`);
+    }
   }
 });
 
