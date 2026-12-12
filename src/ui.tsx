@@ -242,18 +242,25 @@ export function priceStatus(readAt: string | null, now = Date.now()): { live: bo
   return { live: !stale, lead: stale ? STALE_PRICES_LABEL : 'Prices checked', date: shortDate(readAt, true) };
 }
 
-/** One "Change platform" button next to the builder's title; its panel lists rifles and pistols side by side, grouped by maker. */
+/** The id of the Change Platform button, which takes the focus back once a pick closes the menu. */
+export const PLATFORM_MENU_BUTTON_ID = 'platform-menu-button';
+
+/**
+ * One "Change platform" button next to the builder's title; its panel lists rifles and pistols side by side, grouped by
+ * maker, with the platform on screen checked. A pick closes the panel, which takes the pressed item with it, so the focus
+ * goes back to the button. The focus moving out of the menu closes it too.
+ */
 export function PlatformMenu({ current, onPick }: { current: Platform; onPick: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   /** Which item to focus once the menu opens: the current platform, or the first or last item. */
   const [focusOn, setFocusOn] = useState<'current' | 'first' | 'last' | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
-  const items = () => [...(ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+  const items = () => [...(ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [])];
   useEffect(() => {
     if (!open || !focusOn) return;
     const list = items();
-    (focusOn === 'last' ? list[list.length - 1] : focusOn === 'current' ? list.find((x) => x.classList.contains('active')) ?? list[0] : list[0])?.focus();
+    (focusOn === 'last' ? list[list.length - 1] : focusOn === 'current' ? list.find((x) => x.getAttribute('aria-checked') === 'true') ?? list[0] : list[0])?.focus();
     setFocusOn(null);
   }, [open, focusOn]);
   useEffect(() => {
@@ -269,8 +276,10 @@ export function PlatformMenu({ current, onPick }: { current: Platform; onPick: (
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
   }, [open]);
   return (
-    <div className="pmenu" ref={ref}>
-      <button ref={btnRef} className="pmenu-btn" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)}
+    // Only a move to something outside the menu closes it. A blur to nothing (a press on a spot that takes no focus, as
+    // Safari's buttons do) keeps it open, so that press still lands; a press outside closes it through onDown above.
+    <div className="pmenu" ref={ref} onBlur={(e) => { if (open && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false); }}>
+      <button ref={btnRef} id={PLATFORM_MENU_BUTTON_ID} className="pmenu-btn" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)}
         onKeyDown={(e) => {
           if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
           e.preventDefault();
@@ -298,8 +307,8 @@ export function PlatformMenu({ current, onPick }: { current: Platform; onPick: (
                   <div className="pmenu-group" key={m}>
                     <p className="pmenu-maker">{m}</p>
                     {list.filter((p) => p.maker === m).map((p) => (
-                      <button key={p.id} role="menuitem" className={'pmenu-item' + (p.id === current.id ? ' active' : '')}
-                        onClick={() => { onPick(p.id); setOpen(false); }}>
+                      <button key={p.id} role="menuitemradio" aria-checked={p.id === current.id} className={'pmenu-item' + (p.id === current.id ? ' active' : '')}
+                        onClick={() => { onPick(p.id); setOpen(false); focusById(document, [PLATFORM_MENU_BUTTON_ID]); }}>
                         <span>{p.name}</span>
                         <span className="pmenu-blurb">{p.blurb}</span>
                       </button>
