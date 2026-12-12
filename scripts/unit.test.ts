@@ -9085,7 +9085,7 @@ test('the Community page opens on what it remembered: the filter, the sort and t
     rememberCommunity({ filter: 'glock9', sort: 'bought', builds: [sharedBuild('bbbbbbbbbb', 'glock9', 'Kept Glock')], featured: [sharedBuild('cccccccccc', 'ar15', 'Kept Featured')] });
     const back = communityHtml();
     assert.deepEqual(pressedLabels(back, 'Filter by platform'), [platform('glock9').name]);
-    assert.deepEqual(pressedLabels(back, 'Sort by'), ['Most Bought']);
+    assert.deepEqual(pressedLabels(back, 'Sort by'), ['Most Buy Clicks']);
     // The list it had is on the page at once, so the page is as tall as it was and the place can be gone back to.
     assert.ok(!back.includes('Loading shared builds…'));
     assert.ok(back.includes('Kept Glock'), 'the loaded list');
@@ -9125,6 +9125,10 @@ test('the Community page remembers each choice as it is made, and its place as a
   ]);
   assert.deepEqual(pressedIn(after), ['Newest', 'Pistols']);
   assert.deepEqual(communityPlace(), { ...FRESH_PLACE, filter: 'Pistol', sort: 'new' });
+  // The Most Buy Clicks button (owner-approved wording, 2026-12-12) is still the bought sort: only its label changed.
+  const byClicks = treeAfter(CommunityView.CommunityPage, communityProps, [(tree) => one(buttons(tree, 'Most Buy Clicks')).props.onClick()]);
+  assert.deepEqual(pressedIn(byClicks), ['Most Buy Clicks', 'Pistols']);
+  assert.deepEqual(communityPlace(), { ...FRESH_PLACE, filter: 'Pistol', sort: 'bought' });
 
   // Leaving for the builder or Compare from a card notes how far down the page is; the card's other buttons don't.
   rememberCommunity({ filter: 'all', builds: [kept] });
