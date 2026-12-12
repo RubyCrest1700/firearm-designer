@@ -671,7 +671,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
         <p className="buy-note">{CONFIRM_PRICE_NOTE}</p>
       </section>}
 
-      {chosen.length > 0 && <section className="card">
+      {carts.length > 0 && <section className="card">
         <h2 className="card-title">Buy It All from One Store</h2>
         {/** Owner-approved wording (2026-10-31, revised the same day to say what the cart actually leaves out). */}
         <p className="card-note">Fewer shipments can beat a lower parts total. Leaves out parts the store doesn't list or that are marked out of stock. Estimates are included and marked.</p>
