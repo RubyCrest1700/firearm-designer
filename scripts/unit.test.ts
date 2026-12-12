@@ -13117,7 +13117,7 @@ test('Compare: an own-part mark for a slot the platform does not have holds back
 
 // The slot tables on the platform and model pages, as [slot heading, [part id, priced?][]], in page order.
 const slotTables = (html: string) =>
-  [...html.matchAll(/<section class="slot">\s*<h3>([^<]*)<\/h3>([\s\S]*?)<\/section>/g)].map(
+  [...html.matchAll(/<section class="slot">\s*<h3(?: id="[^"]*")?>([^<]*)<\/h3>([\s\S]*?)<\/section>/g)].map(
     ([, name, body]) => [name, [...body.matchAll(/<tr><th scope="row"><span id="pn-([^"]+)">[\s\S]*?<td>(<p class="price">)?/g)].map(([, id, priced]) => [id, !!priced] as const)] as const,
   );
 // The cards under "Parts Worth a Look" on a guide page, by part id.
@@ -14318,6 +14318,116 @@ test("the FAQ index's FAQPage structured data is unchanged, byte for byte", () =
   assert.equal(scripts.length, 1);
   assert.equal(scripts[0].length, 5956);
   assert.equal(createHash('sha256').update(scripts[0]).digest('hex'), 'a36dc0228db3ccf6ffc528724d36f96c4b3de6242fc5e7644b222c29c76a551e');
+});
+
+// ---- "On This Page" on the platform pages and the longer guides (owner-approved, 2026-12-13, Q4 A) ----
+
+/** The guides with 3 or more fit charts, in GUIDES order: the only guides that get an "On This Page" list. */
+const LONG_GUIDES = [
+  'glock-19-slide-compatibility', 'glock-19-threaded-barrels', 'glock-43x-48-slide-swap', 'sig-p320-grip-module-compatibility',
+  'sig-p365-slide-grip-compatibility', 'glock-trigger-upgrade-compatibility', 'ar-15-barrel-compatibility', 'ar-10-dpms-vs-armalite',
+  'glock-20-vs-21-parts-compatibility', 'mp-2-0-red-dot-optic-plates', 'mp-2-0-full-size-vs-compact-parts', 'hellcat-red-dot-compatibility',
+  'hellcat-pro-slide-on-hellcat',
+];
+const ON_PAGE_NAV = /<nav class="on-page" aria-labelledby="on-this-page"><h2 id="on-this-page">On This Page<\/h2><ul class="guide-list cols">(.*?)<\/ul><\/nav>/s;
+/** A page's one "On This Page" list: where it starts and its links (id and words), or undefined when there is none. */
+const onPageList = (html: string, say: string) => {
+  const navs = html.split('<nav class="on-page"').length - 1;
+  if (!navs) return undefined;
+  assert.equal(navs, 1, `${say}: one list`);
+  const nav = html.match(ON_PAGE_NAV);
+  assert.ok(nav, `${say}: the list`);
+  assert.equal(nav[1].replace(/<li><a href="#[^"]*">.*?<\/a><\/li>/g, '').trim(), '', `${say}: only links in the list`);
+  return { at: nav.index!, end: nav.index! + nav[0].length, links: [...nav[1].matchAll(/<li><a href="#([^"]*)">(.*?)<\/a><\/li>/g)].map((m) => ({ id: m[1], text: unEsc(m[2]) })) };
+};
+/** A platform page's slot sections and a guide's chart sections, in page order: each heading's id and words, as drawn. */
+const slotHeadings = (html: string) => [...html.matchAll(/<section class="slot">\s*<h3(?: id="([^"]*)")?>([^<]*)<\/h3>/g)].map((m) => ({ id: m[1], text: unEsc(m[2]) }));
+const chartHeadings = (html: string) => [...html.matchAll(/<section class="chart">\s*<h2(?: id="([^"]*)")?>([^<]*)<\/h2>/g)].map((m) => ({ id: m[1], text: unEsc(m[2]) }));
+const idFrom = (s: string) => s.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+test('every platform and model page has one "On This Page" list under its intro, linking to each slot section by its own heading, in order', () => {
+  assert.equal(PAGE_VIEWS.length, 17);
+  for (const v of PAGE_VIEWS) {
+    const html = platformPage(v);
+    const list = onPageList(html, v.pageId);
+    assert.ok(list, `${v.pageId}: the list`);
+    // One link per slot that lists parts, in the platform's slot order, in the slot's own heading words.
+    const slots = v.slots.filter((s) => v.parts.some((p) => p.slot === s.id)).map((s) => titleCase(s.name));
+    assert.deepEqual(list.links.map((l) => l.text), slots, v.pageId);
+    assert.deepEqual(list.links, slotHeadings(html), v.pageId);
+    for (const l of list.links) assert.equal(l.id, idFrom(l.text), `${v.pageId}: ${l.text}`);
+    // Under the intro and its Open the Builder button, before the first section.
+    const cta = html.match(/<a class="cta" href="[^"]*">Open the [^<]*Builder<\/a>/)!;
+    assert.ok(html.indexOf('<p class="lede">') < cta.index! && cta.index! < list.at, `${v.pageId}: placement`);
+    assert.equal(html.slice(cta.index! + cta[0].length, list.at).trim(), '', `${v.pageId}: nothing between the button and the list`);
+    assert.equal(html.slice(list.end, html.indexOf('<section', list.end)).trim(), '', `${v.pageId}: the list comes before the first section`);
+  }
+  // The AR-15 page lists all 24 of its parts tables.
+  assert.equal(onPageList(platformPage(PAGE_VIEWS.find((v) => v.pageId === 'ar15')!), 'ar15')!.links.length, 24);
+});
+
+test('the 13 guides with 3 or more fit charts each have one "On This Page" list under their intro, linking to each chart by its own heading, in order', () => {
+  assert.deepEqual(GUIDES.filter((g) => g.charts.length >= 3).map((g) => g.slug), LONG_GUIDES);
+  for (const slug of LONG_GUIDES) {
+    const g = GUIDES.find((x) => x.slug === slug)!;
+    const html = guidePage(g);
+    const list = onPageList(html, slug);
+    assert.ok(list, `${slug}: the list`);
+    assert.deepEqual(list.links.map((l) => l.text), g.charts.map((c) => titleCase(c.heading)), slug);
+    assert.deepEqual(list.links, chartHeadings(html), slug);
+    // The chart headings' ids keep the existing "chart-" form (the scrolling grids already had theirs).
+    for (const l of list.links) assert.equal(l.id, `chart-${idFrom(l.text)}`, `${slug}: ${l.text}`);
+    // Right under the intro (and its Legal notice, when it has one), before The Short Answer.
+    const lede = html.indexOf('<p class="lede">');
+    const between = html.slice(html.indexOf('</p>', lede) + 4, list.at).replace(/<div class="legal-notice"[\s\S]*?<\/div>/, '');
+    assert.ok(lede > 0 && lede < list.at, `${slug}: placement`);
+    assert.equal(between.trim(), '', `${slug}: nothing between the intro and the list`);
+    assert.equal(html.slice(list.end, html.indexOf('<section', list.end)).trim(), '', `${slug}: before the first section`);
+    assert.ok(html.indexOf('<section class="answers">', list.end) > 0, `${slug}: The Short Answer follows`);
+  }
+});
+
+test('guides with fewer than 3 fit charts get no "On This Page" list, and their chart headings keep the ids they had', () => {
+  const short = GUIDES.filter((g) => !LONG_GUIDES.includes(g.slug));
+  assert.equal(short.length, 12);
+  for (const g of short) {
+    const html = guidePage(g);
+    assert.equal(onPageList(html, g.slug), undefined, g.slug);
+    assert.ok(!html.includes('on-this-page'), g.slug);
+    // Only the scrolling grids' headings carry an id, as before.
+    assert.deepEqual(chartHeadings(html).map((h) => h.id), g.charts.map((c) => (!('slot' in c) && c.columns ? `chart-${idFrom(c.heading)}` : undefined)), g.slug);
+  }
+});
+
+test('every same-page link on the FAQ, guide and platform pages lands on exactly one id on that page, and no id repeats', () => {
+  const pages: [string, string][] = [['faq', indexPage()], ...GUIDES.map((g) => [g.slug, guidePage(g)] as [string, string]), ...PAGE_VIEWS.map((v) => [v.pageId, platformPage(v)] as [string, string])];
+  let jumps = 0;
+  for (const [name, html] of pages) {
+    const ids = pageIds(html);
+    assert.equal(new Set(ids).size, ids.length, `${name}: ${ids.filter((x, i) => ids.indexOf(x) !== i).join(', ')}`);
+    for (const m of html.matchAll(/href="#([^"]*)"/g)) {
+      assert.equal(ids.filter((x) => x === m[1]).length, 1, `${name}: #${m[1]}`);
+      jumps++;
+    }
+    // aria-labelledby names point at ids on the page too.
+    for (const m of html.matchAll(/aria-labelledby="([^"]*)"/g)) for (const id of m[1].split(' ')) assert.ok(ids.includes(id), `${name}: ${id}`);
+  }
+  // The skip link on all 43 pages, the FAQ's 9, the guides' 54 and the platform pages' 255.
+  assert.equal(jumps, 43 + 9 + 54 + 255);
+});
+
+test('the FAQ index is unchanged by the platform and guide lists: its page body is byte for byte what it was', () => {
+  const html = indexPage();
+  const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
+  assert.equal(main.length, 14724);
+  assert.equal(createHash('sha256').update(main).digest('hex'), '94f6f338ba14d426ccc1e3f734a5f33e182de5cdd9b5279eb61d8e54784baef4');
+});
+
+test('the structured data on the 17 platform pages and the 25 guides is unchanged, byte for byte', () => {
+  const ld = (html: string) => [...html.matchAll(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g)].map((m) => m[0]).join('\n');
+  const all = [...PAGE_VIEWS.map((v) => ld(platformPage(v))), ...GUIDES.map((g) => ld(guidePage(g)))].join('\n');
+  assert.equal(all.length, 37793);
+  assert.equal(createHash('sha256').update(all).digest('hex'), '01ed55ae1a0618eed52d3bfc5b944630b39e91b7a58c469bad2408c62b14abf9');
 });
 
 // ---- Alert panel words (copy/alert-panel-words; owner-approved wording, 2026-12-12) ----
