@@ -13776,3 +13776,82 @@ test('Compare: the phone column labels are the hidden header row itself, its wor
   assert.ok(src.includes('        <span role="columnheader">{`Build A: ${fa.item.name}`}</span>'));
   assert.ok(src.includes('        <span role="columnheader">{`Build B: ${fb.item.name}`}</span>'));
 });
+
+test('Compare: an answer for a pasted link is dropped when the visitor has changed the link or the tab meanwhile', async (t) => {
+  const COMMUNITY_LINK = 'https://share.dropinbuilds.com/c/abc123def0';
+  const found = { ok: true, status: 200, json: async () => ({ build: sentBuild('abc123def0') }) };
+  const changes: [string, ((tree: ReactElement[]) => void)[]][] = [
+    ['an edit to the link', [(tree) => tree.find((e) => e.type === 'input' && e.props.type === 'url')!.props.onChange({ target: { value: `${COMMUNITY_LINK}x` } })]],
+    ['another tab', [(tree) => tree.find((e) => e.type === 'button' && e.props.children === 'Starter Builds')!.props.onClick()]],
+    // Away and back again still counts: the answer is for a box the visitor left.
+    ['another tab and back', [
+      (tree) => tree.find((e) => e.type === 'button' && e.props.children === 'Starter Builds')!.props.onClick(),
+      (tree) => tree.find((e) => e.type === 'button' && e.props.children === 'Paste a Link')!.props.onClick(),
+    ]],
+  ];
+  for (const [what, change] of changes) {
+    let release!: (x: unknown) => void;
+    const waiting = new Promise((r) => { release = r; });
+    await withFakeFetch(t, () => waiting, async (seen) => {
+      const { component, props, picked } = linkChooser();
+      treeAfter(component, props, [...pasteSteps(COMMUNITY_LINK), ...change]);
+      assert.equal(seen.calls.length, 1, what);
+      release(found);
+      await settle();
+      assert.equal(picked.length, 0, what);
+    });
+  }
+  // Nothing changed: the same answer is picked (the first busy test shows it too).
+  let release!: (x: unknown) => void;
+  const waiting = new Promise((r) => { release = r; });
+  await withFakeFetch(t, () => waiting, async () => {
+    const { component, props, picked } = linkChooser();
+    treeAfter(component, props, [...pasteSteps(COMMUNITY_LINK), noop]);
+    release(found);
+    await settle();
+    assert.equal(picked.length, 1);
+  });
+  // A dropped answer says nothing and moves no focus: the check for it comes before the error line and the refocus,
+  // and the busy mark is cleared by whileBusy before it (the test above).
+  const src = readFileSync('src/Compare.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes([
+    '      const asked = changed.current.n;',
+    '      const found = await whileBusy(setBusy, async () => await linkedCommunityBuild(got.communityId, community));',
+    '      // The visitor changed the link or the tab while it was checked: the answer is for a box they have left.',
+    '      if (changed.current.n !== asked) return;',
+    "      if ('error' in found) { setError(found.error); setRefocus(true); return; }",
+  ].join('\n')));
+  assert.ok(src.includes('  const changed = useRef({ link, src, n: 0 });\n  if (changed.current.link !== link || changed.current.src !== src) changed.current = { link, src, n: changed.current.n + 1 };\n'));
+});
+
+test('Compare: after a pasted link fails, the focus goes back to the Compare button, only if it was lost; a pick still goes to the card', () => {
+  const { focusLinkButtonIfLost } = compareModule as unknown as { focusLinkButtonIfLost?: (doc: unknown, inputId: string) => void };
+  assert.equal(typeof focusLinkButtonIfLost, 'function');
+  // The button has no id of its own (its markup is pinned): it is found as the submit button of the box's own form.
+  const focused: string[] = [];
+  const button = { focus: () => focused.push('button') };
+  const input = { form: { querySelector: (sel: string) => (sel === 'button[type="submit"]' ? button : null) } };
+  const page = (active: 'body' | null | object, has = true) => {
+    const body = { nodeType: 1 };
+    return { body, activeElement: active === 'body' ? body : active, getElementById: (id: string) => (has && id === 'cmp-link-A' ? input : null) } as never;
+  };
+  focusLinkButtonIfLost!(page('body'), 'cmp-link-A');
+  focusLinkButtonIfLost!(page(null), 'cmp-link-A');
+  assert.deepEqual(focused, ['button', 'button'], 'the disabled button lost the focus to the page');
+  focusLinkButtonIfLost!(page({ nodeType: 1 }), 'cmp-link-A');
+  focusLinkButtonIfLost!(page('body', false), 'cmp-link-A');
+  focusLinkButtonIfLost!(page('body'), 'cmp-link-B');
+  assert.deepEqual(focused, ['button', 'button'], 'the visitor moved on, or the box is gone');
+  // The page's box is that input, in the same form as its Compare button.
+  const html = strip(renderToStaticMarkup(createElement(ComparePage, { items: [null, null], onSet: noop, saved: [], current: null, lastPlatform: 'ar15', onOpen: noop })));
+  assert.ok(!html.includes('cmp-link-A'), 'the link box shows only on its tab');
+  const { component, props } = linkChooser();
+  const form = renderToStaticMarkup(treeAfter(component, props, [(tree) => tree.find((e) => e.type === 'button' && e.props.children === 'Paste a Link')!.props.onClick()]).find((e) => e.type === 'form')!);
+  assert.match(form, /^<form class="cmp-link"><label class="sr" for="cmp-link-A">Build link<\/label><input id="cmp-link-A" [^>]*\/><button class="btn primary" type="submit" disabled="">Compare<\/button><\/form>$/);
+  // Once the page has drawn the cleared form (the button enabled again), only the error path asks for it; a pick still
+  // focuses the card (#198), and a parse error never disabled the button.
+  const src = readFileSync('src/Compare.tsx', 'utf8');
+  assert.ok(src.includes('  useEffect(() => { if (!refocus) return; focusLinkButtonIfLost(document, `cmp-link-${label}`); setRefocus(false); }, [refocus, label]);'));
+  assert.equal(src.match(/setRefocus\(true\)/g)?.length, 1);
+  assert.ok(src.includes('onPick={(item) => { onSet(i, item); setFocusTo(cardId(i)); }}'));
+});
