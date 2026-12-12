@@ -1,6 +1,6 @@
 import { Component, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { PLATFORMS } from './data';
-import { estimateNote, money, noPriceNote, ownedOf, type Selection } from './engine';
+import { estimateNote, money, noPriceNote, ownedOf, priceLabel, type Selection } from './engine';
 import type { RegionState } from './Blueprint';
 import { LazyBlueprint } from './drawings';
 import { buildStatus, statesFor } from './status';
@@ -9,7 +9,7 @@ import { recentChange } from './data/history';
 import { NEW_TAB_NOTE } from './data/retailers';
 import { createDrawerHistory } from './drawerHistory';
 import { clearTabBuilds } from './draft';
-import type { Issue, Part, Platform, Severity } from './types';
+import type { Issue, Offer, Part, Platform, Severity } from './types';
 
 export const FAMILIES = ['Rifle', 'Pistol'];
 
@@ -227,6 +227,9 @@ export const offerAgeLabel = (checkedAt: string, now = Date.now()) => (isStale(c
 /** Those words with the day the price was read ("Live Nov 9", "Checked Nov 9"), or "Checked" alone when the time can't be read. */
 export const offerAgeText = (checkedAt: string, now = Date.now()) =>
   Number.isNaN(Date.parse(checkedAt)) ? STALE_OFFER_LABEL : `${offerAgeLabel(checkedAt, now)} ${shortDate(checkedAt)}`;
+
+/** A price's label with the day it was checked by hand, as the picker's price table shows it ("List Price Oct 9"); the plain label otherwise. */
+export const datedPriceLabel = (o: Offer) => (o.asOf ? `${priceLabel(o)} ${shortDate(o.asOf)}` : priceLabel(o));
 
 /** Owner-approved wording (2026-11-10). */
 export const STALE_PRICES_LABEL = 'Prices last checked';

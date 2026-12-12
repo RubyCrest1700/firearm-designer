@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { PLATFORMS } from './data';
 import { buyUrl, retailerName, storeLinkText } from './data/retailers';
-import { OUT_OF_STOCK_LABEL, TOTAL_EXCLUDES, bestOffer, encodeMount, estimateNote, estimatedCount, isEstimate, isLiveOutOfStock, money, noPriceNote, ownedOf, placementOf, presetSelection, baseSelection, priceLabel, singleRetailerCarts, stockedRange, toBuild, totalNotes, unpricedCount, type Owned, type RetailerCart, type Selection } from './engine';
+import { OUT_OF_STOCK_LABEL, TOTAL_EXCLUDES, bestOffer, encodeMount, estimateNote, estimatedCount, isEstimate, isLiveOutOfStock, money, noPriceNote, ownedOf, placementOf, presetSelection, baseSelection, singleRetailerCarts, stockedRange, toBuild, totalNotes, unpricedCount, type Owned, type RetailerCart, type Selection } from './engine';
 import { CONFIRM_PRICE_NOTE, COPY_BY_HAND_LABEL, COPY_PARTS_LABEL, WHERE_TO_BUY_TITLE, buyRows, notListedLine, partsListText } from './partsList';
 import type { Offer } from './types';
 import type { RegionState } from './Blueprint';
@@ -20,7 +20,7 @@ import { OwnedFinder } from './OwnedFinder';
 import { Picker } from './Picker';
 import { useLinkLabel } from './sendLink';
 import { scrollBehavior } from './nav';
-import { ChangeChip, FitTag, fitWord, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, focusById, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
+import { ChangeChip, FitTag, datedPriceLabel, fitWord, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, focusById, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
 
 export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, savedNames, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts, shareLink, onSlotUndo }: {
   platformId: string; startPart: Part | null; setPlatformId: (id: string) => void; selection: Selection; setSelection: (s: Selection) => void;
@@ -342,7 +342,7 @@ export function CartParts({ platform, cart, onBuyClick }: { platform: Platform; 
     <>
       <ul className="cart-parts">
         {cart.items.map(({ part, offer }) => {
-          const label = priceLabel(offer);
+          const label = datedPriceLabel(offer);
           return (
             <li key={part.id}>
               <span className="buy-slot">{platform.slots.find((s) => s.id === part.slot)?.name ?? part.slot}:</span>{' '}
@@ -418,7 +418,7 @@ export function PartsList({ platform, build, issues, states, hover, onHover, onO
               const part = build[slot.id];
               const offer = part && bestOffer(part);
               // Joined to the store name below by a non-breaking space, so a wrapped row never starts with the dot.
-              const label = offer ? priceLabel(offer) : '';
+              const label = offer ? datedPriceLabel(offer) : '';
               const own = owned.owned.has(slot.id);
               const other = owned.other.has(slot.id);
               const rowIssues = slotIssues(issues, slot.id);
@@ -678,7 +678,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
         <h2 className="card-title">{WHERE_TO_BUY_TITLE}</h2>
         <ul className="buy-rows">
           {buyRows(platform, build, owned).map(({ slot, part, offer }) => {
-            const label = offer ? priceLabel(offer) : '';
+            const label = offer ? datedPriceLabel(offer) : '';
             return (
               <li key={slot.id}>
                 <span className="buy-slot">{slot.name}:</span><FflTag part={part} />{' '}
