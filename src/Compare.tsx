@@ -89,6 +89,8 @@ type Facts = ReturnType<typeof factsOf>;
 
 /** The id of a side's "Choose a Build" heading (0 is A, 1 is B), which takes the focus after Change. */
 export const chooserTitleId = (i: number) => `cmp-choose-title-${'ab'[i]}`;
+/** The id of a side's build card, which takes the focus after a pick. */
+export const cardId = (i: number) => `cmp-card-${'ab'[i]}`;
 
 /**
  * After a swap has drawn: when the focus is on nothing (the pressed button went with the swap), it goes to this
@@ -114,7 +116,7 @@ export function ComparePage({ items, onSet, saved, current, lastPlatform, onOpen
   useEffect(() => { if (focusTo === null) return; focusIfLost(document, focusTo); setFocusTo(null); }, [focusTo]);
 
   const side = (i: number, f: Facts | null) => f ? (
-    <div className="cmp-head card" key={i}>
+    <div className="cmp-head card" key={i} id={cardId(i)} tabIndex={-1} role="group">
       <p className="kicker">{'AB'[i]} · {f.item.kind}</p>
       <h2>{f.item.name}</h2>
       <p className="meta">{f.platform.name}</p>
@@ -127,7 +129,7 @@ export function ComparePage({ items, onSet, saved, current, lastPlatform, onOpen
     </div>
   ) : (
     <Chooser key={i} label={'AB'[i]} titleId={chooserTitleId(i)} saved={saved} current={current} other={i === 0 ? b : a} lastPlatform={lastPlatform}
-      skipCurrent={i === 1 || (i === 0 ? b : a)?.kind === 'Current Build'} onPick={(item) => onSet(i, item)} onNote={onNote} />
+      skipCurrent={i === 1 || (i === 0 ? b : a)?.kind === 'Current Build'} onPick={(item) => { onSet(i, item); setFocusTo(cardId(i)); }} onNote={onNote} />
   );
 
   return (
