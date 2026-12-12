@@ -10545,6 +10545,101 @@ test('the parts-only note is not in the share service', () => {
   }
 });
 
+/* ------------------------------------------------------------------ half-built figures (owner-approved wording, 2026-12-12, Q2 A) */
+
+/**
+ * The builder summary of `p`'s base build with made-up weights and prices, so the figures move with neither the
+ * nightly prices nor the weights file: every chosen part weighs `oz` (an estimate unless `published`) and has one price
+ * of $100 at one store, live unless `estimate`. `drop` leaves those slots empty, `add` chooses the slot's first part,
+ * and `extra` adds selection entries (such as the builder's own part).
+ */
+function halfBuiltSummary(p: Platform, { drop = [], add = [], extra = {}, oz = 16, published = false, estimate = false }: {
+  drop?: string[]; add?: string[]; extra?: Selection; oz?: number; published?: boolean; estimate?: boolean;
+}) {
+  const sel: Selection = { ...baseSelection(p) };
+  for (const s of drop) delete sel[s];
+  for (const s of add) sel[s] = p.parts.find((x) => x.slot === s)!.id;
+  Object.assign(sel, extra);
+  const ids = new Set(Object.values(sel));
+  const offer: Offer = estimate ? { retailer: 'BRN', price: 100, inStock: true } : { retailer: 'BRN', price: 100, inStock: true, checkedAt: '2026-10-30T08:00:00Z' };
+  const platform: Platform = { ...p, parts: p.parts.map((x) => (ids.has(x.id) ? { ...x, weight: { oz, published }, offers: [offer] } : x)) };
+  const html = strip(summaryHtml(platform, sel));
+  return { weight: html.match(/<p class="weight-line">.*?<\/p>/)?.[0], total: html.match(/<p class="total-sub">.*?<\/p>/)?.[0], html };
+}
+const ESTIMATED_WEIGHTS = '<span class="dim"> Part weights are estimates until we confirm the makers&#x27; listings.</span>';
+
+test('a complete build\'s weight and total lines read exactly as before', () => {
+  // Rifle: 15 parts (the base build and an optic) at 1 lb each, estimated weights, live prices.
+  const rifle = halfBuiltSummary(ar15, { add: ['optic'] });
+  assert.equal(rifle.weight, `<p class="weight-line"><b>About 15.0 lb</b> unloaded, 14.0 lb without optic, magazine and add-ons.${ESTIMATED_WEIGHTS}</p>`);
+  assert.equal(rifle.total, '<p class="total-sub">15 parts from 1 retailer</p>');
+  // Rifle with estimated prices: the estimate note still ends the line.
+  assert.equal(halfBuiltSummary(ar15, { add: ['optic'], estimate: true }).total, '<p class="total-sub">15 parts from 1 retailer · <span class="est-note">15 prices are estimates</span></p>');
+  // Pistol: 8 parts at 4 oz each, published weights (no "About", no note).
+  const pistol = halfBuiltSummary(glock, { oz: 4, published: true });
+  assert.equal(pistol.weight, '<p class="weight-line"><b>32.0 oz</b> unloaded.</p>');
+  assert.equal(pistol.total, '<p class="total-sub">8 parts from 1 retailer</p>');
+  // A required slot filled with the builder's own unlisted part counts as filled, as it does in the status line.
+  const own = halfBuiltSummary(ar15, { add: ['optic'], drop: ['barrel'], extra: { '+barrel': 'other' } });
+  assert.equal(own.weight, `<p class="weight-line"><b>About 14.0 lb</b> unloaded, 13.0 lb without optic, magazine and add-ons.${ESTIMATED_WEIGHTS}</p>`);
+  assert.ok(!own.html.includes('required part'), 'no missing count anywhere');
+  for (const s of [rifle, pistol, own]) assert.doesNotMatch(s.html, /so far|missing/);
+});
+
+test('while required parts are missing, the weight line says "so far" and how many, without the rifle\'s bare weight', () => {
+  // Rifle, 3 missing: 12 parts at 1 lb, estimated weights (the note after it stays as it is).
+  assert.equal(halfBuiltSummary(ar15, { add: ['optic'], drop: ['barrel', 'handguard', 'bcg'] }).weight,
+    `<p class="weight-line"><b>About 12.0 lb</b> unloaded so far (3 required parts missing).${ESTIMATED_WEIGHTS}</p>`);
+  // Rifle, 1 missing, published weights: no "About", and "part" in the singular.
+  assert.equal(halfBuiltSummary(ar15, { add: ['optic'], drop: ['barrel'], published: true }).weight,
+    '<p class="weight-line"><b>14.0 lb</b> unloaded so far (1 required part missing).</p>');
+  // Pistol, 1 missing, published weights.
+  assert.equal(halfBuiltSummary(glock, { drop: ['barrel'], oz: 4, published: true }).weight,
+    '<p class="weight-line"><b>28.0 oz</b> unloaded so far (1 required part missing).</p>');
+  // Pistol, 2 missing, estimated weights.
+  assert.equal(halfBuiltSummary(glock, { drop: ['barrel', 'sights'], oz: 4 }).weight,
+    `<p class="weight-line"><b>About 24.0 oz</b> unloaded so far (2 required parts missing).${ESTIMATED_WEIGHTS}</p>`);
+});
+
+test('while required parts are missing, the parts and retailers line ends with how many', () => {
+  assert.equal(halfBuiltSummary(ar15, { add: ['optic'], drop: ['barrel', 'handguard', 'bcg'] }).total,
+    '<p class="total-sub">12 parts from 1 retailer · 3 required parts missing</p>');
+  // After the other notes on that line.
+  assert.equal(halfBuiltSummary(ar15, { add: ['optic'], drop: ['barrel', 'handguard', 'bcg'], estimate: true }).total,
+    '<p class="total-sub">12 parts from 1 retailer · <span class="est-note">12 prices are estimates</span> · 3 required parts missing</p>');
+  assert.equal(halfBuiltSummary(ar15, { drop: ['barrel'] }).total, '<p class="total-sub">13 parts from 1 retailer · 1 required part missing</p>');
+  assert.equal(halfBuiltSummary(glock, { drop: ['barrel'], oz: 4 }).total, '<p class="total-sub">7 parts from 1 retailer · 1 required part missing</p>');
+  assert.equal(halfBuiltSummary(glock, { drop: ['barrel', 'sights'], oz: 4 }).total, '<p class="total-sub">6 parts from 1 retailer · 2 required parts missing</p>');
+  // An empty build: no weight line, and every required part counted.
+  const required = ar15.slots.filter((s) => s.required).length;
+  const empty = strip(summaryHtml(ar15, {}));
+  assert.equal(empty.match(/<p class="total-sub">.*?<\/p>/)?.[0], `<p class="total-sub">0 parts from 0 retailers · ${required} required parts missing</p>`);
+  assert.doesNotMatch(empty, /weight-line/);
+  // The kicker stays as it is.
+  assert.ok(halfBuiltSummary(ar15, { drop: ['barrel'] }).html.includes('<p class="kicker">Build Total at Best Prices</p>'));
+});
+
+test('the half-built words are owner-approved, and count missing parts the way the status line does', () => {
+  assert.equal(Builder.weightSoFar(3), 'so far (3 required parts missing)');
+  assert.equal(Builder.weightSoFar(1), 'so far (1 required part missing)');
+  assert.equal(Builder.totalMissing(3), ' · 3 required parts missing');
+  assert.equal(Builder.totalMissing(1), ' · 1 required part missing');
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes('/** Owner-approved wording (2026-12-12). */\nexport const weightSoFar = (missing: number) => `so far (${missingText(missing)})`;'), 'weight words, marked');
+  assert.ok(src.includes('/** Owner-approved wording (2026-12-12). */\nexport const totalMissing = (missing: number) => ` · ${missingText(missing)}`;'), 'total words, marked');
+  assert.equal(src.split('so far').length - 1, 1, '"so far" is written once');
+  // One count, shared with the status line: the summary counts with the builder's own parts as filled.
+  assert.equal(src.match(/missingCount\(/g)?.length, 1);
+  assert.ok(src.includes('missingCount(platform, build, owned.other)'));
+  const { barrel, ...sel } = baseSelection(ar15);
+  assert.ok(barrel);
+  for (const [b, other] of [[toBuild(ar15, sel), undefined], [toBuild(ar15, sel), ownedOf({ ...sel, '+barrel': 'other' }).other], [{}, undefined]] as [Record<string, Part>, Set<string> | undefined][]) {
+    const n = Status.missingCount(ar15, b, other);
+    const status = buildStatus(ar15, b, [], other);
+    assert.equal(status.text, n ? Status.missingText(n) : 'Complete and compatible');
+  }
+});
+
 /* ------------------------------------------------------------------ build sheet: printing a build */
 
 /** The one `@media print` block of a stylesheet, as its rules: each rule's selectors and its declarations. */
