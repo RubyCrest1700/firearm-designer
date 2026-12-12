@@ -12769,5 +12769,18 @@ test('guides list same-platform, then same-family same-topic, then other same-fa
 });
 
 test('a guide that is not in GUIDES fails the page build instead of showing no related guides', () => {
-  assert.throws(() => guidePage({ ...GUIDES[0] }), /not in GUIDES/);
+  assert.throws(() => guidePage({ ...GUIDES[0], slug: 'not-a-guide' }), /not-a-guide is not in GUIDES/);
+  // A copy of a real guide (as the picks tests use) gets that guide's own links.
+  assert.deepEqual(relatedSlugs(guidePage({ ...GUIDES[0] })), relatedSlugs(guidePage(GUIDES[0])));
+});
+
+test('More Fit Questions: exact lists for a pistol, a Sig, a rifle and a Glock guide', () => {
+  // Pinned so a change to the ranking (dropping the maker term, reordering the tiers, the tie rule) shows up here.
+  const pins: Record<string, string[]> = {
+    'mp-2-0-full-size-vs-compact-parts': ['mp-2-0-red-dot-optic-plates', 'sig-p365-slide-grip-compatibility', 'sig-p320-red-dot-compatibility', 'glock-20-vs-21-parts-compatibility'],
+    'sig-p320-grip-module-compatibility': ['sig-p320-red-dot-compatibility', 'sig-p365-slide-grip-compatibility', 'glock-43x-48-slide-swap', 'mp-2-0-red-dot-optic-plates'],
+    'ar-10-dpms-vs-armalite': ['ar-9-glock-vs-colt-magazines', 'ar-9-handguard-length-chart', 'ar-9-last-round-bolt-hold-open', 'ar-15-barrel-compatibility'],
+    'glock-43x-48-slide-swap': ['glock-20-vs-21-parts-compatibility', 'glock-20-red-dot-mos', 'glock-19-slide-compatibility', 'glock-red-dot-footprints'],
+  };
+  for (const [slug, want] of Object.entries(pins)) assert.deepEqual(relatedSlugs(guidePage(guideBySlugRel(slug))), want, slug);
 });

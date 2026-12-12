@@ -391,18 +391,20 @@ const guideSlots = (g: Guide) => new Set([...g.picks, ...g.charts.flatMap((c) =>
 let relatedCache: Map<Guide, Guide[]> | undefined;
 /**
  * Each guide's 4 "More Fit Questions" links, worked out once over all guides in GUIDES order: the same platform first,
- * then a guide on a slot it shares, then the same maker. Ties go to the guide linked from the fewest guides so far
- * (then GUIDES order), so every guide is linked from another and the result is the same on every build.
+ * then, within the same family (rifle or pistol), a guide on a slot it shares, then the same maker, then any other.
+ * Another family's guides fill in only when the family has too few. Ties go to the guide linked from the fewest
+ * guides so far (then GUIDES order), so every guide is linked from another and the result is the same on every build.
  */
 function relatedGuides(g: Guide) {
   if (!relatedCache) {
     relatedCache = new Map();
     const linkedFrom = new Map(GUIDES.map((x) => [x, 0]));
     for (const h of GUIDES) {
-      const maker = platformOf(h.platform).maker;
+      const { maker, family } = platformOf(h.platform);
       const slots = guideSlots(h);
-      const score = (x: Guide) =>
-        4 * Number(x.platform === h.platform) + 2 * Number([...guideSlots(x)].some((s) => slots.has(s))) + Number(platformOf(x.platform).maker === maker);
+      const kin = (x: Guide) =>
+        0.5 + 2 * Number([...guideSlots(x)].some((s) => slots.has(s))) + Number(platformOf(x.platform).maker === maker);
+      const score = (x: Guide) => 4 * Number(x.platform === h.platform) + (platformOf(x.platform).family === family ? kin(x) : 0);
       const picked = GUIDES.filter((x) => x !== h)
         .sort((x, y) => score(y) - score(x) || linkedFrom.get(x)! - linkedFrom.get(y)! || GUIDES.indexOf(x) - GUIDES.indexOf(y))
         .slice(0, 4);
@@ -410,7 +412,10 @@ function relatedGuides(g: Guide) {
       relatedCache.set(h, picked);
     }
   }
-  return relatedCache.get(g) ?? [];
+  // By slug (each guide's own URL), so a test's copy of a guide gets that guide's links.
+  const picked = relatedCache.get(GUIDES.find((x) => x.slug === g.slug)!);
+  if (!picked) throw new Error(`Guide ${g.slug} is not in GUIDES`);
+  return picked;
 }
 
 function relatedHtml(g: Guide) {
