@@ -13266,3 +13266,117 @@ test("the 404 page links to the platform list once, after Start a Build, in the 
   // The home page's own link, word for word.
   assert.ok(readFileSync('src/HomePage.tsx', 'utf8').includes('<a href="./build/">See All Platforms</a>'));
 });
+
+/* ------------------------------------------------------------------ drawing: fit states for screen readers, and the legend */
+
+/**
+ * An AR-15 with a part in each fit state: the 11.5" barrel with the default stock is a Legal notice on both, the
+ * 5/8x24 brake on that 1/2x28 barrel is a Conflict on both (so the barrel is a Conflict and a Legal point at once),
+ * and a Picatinny light on the M-LOK rail is a Check. The lower and the rest fit.
+ */
+const FIT_STATES_SEL: Selection = { ...baseSelection(ar15), barrel: 'ar-bbl-ba115', handguard: 'ar-hg-bcm10', muzzle: 'ar-mz-pa', light: 'r-light-m600' };
+/** Each drawn part's name in the builder's drawing, by slot number (a part drawn in several pieces has one name). */
+const drawnNames = (html: string) => new Map([...html.matchAll(/ role="button" tabindex="0" aria-label="([^"]*)"/g)].map((m) => [Number(m[1].match(/^(\d+)\./)![1]), m[1]]));
+
+test("each drawn part's name ends with its fit tag's word: Conflict, Check or Legal, and nothing more when it fits", () => {
+  const build = toBuild(ar15, FIT_STATES_SEL);
+  const place = placementOf(FIT_STATES_SEL);
+  const { issues, states } = statesFor(ar15, build, place);
+  assert.deepEqual([states.barrel, states.muzzle, states.stock, states.light, states.lower], ['error', 'error', 'warn', 'warn', 'ok']);
+  const words = Builder.drawnFitWords(ar15, issues, states, new Set<string>());
+  // The words the parts list's fit tags show, and only for the parts that don't simply fit.
+  assert.deepEqual(words, { stock: 'Legal', barrel: 'Conflict', muzzle: 'Conflict', light: 'Check' });
+  const props = { platform: ar15, build, place, states, onPick: noop, onHover: noop, onMove: noop };
+  const html = renderToStaticMarkup(createElement(Drawing.Blueprint, { ...props, fitWords: words }));
+  const names = drawnNames(html);
+  const no = (id: string) => ar15.slots.findIndex((s) => s.id === id) + 1;
+  assert.equal(names.get(no('barrel')), `${no('barrel')}. Barrel: Ballistic Advantage 11.5&quot; 5.56 Government Carbine, Modern Series, Conflict`);
+  assert.equal(names.get(no('muzzle')), `${no('muzzle')}. Muzzle device: Precision Armament M4-72 Severe Duty Brake (5/8x24), Conflict`);
+  assert.equal(names.get(no('stock')), `${no('stock')}. Stock: Palmetto State Armory Classic M4 Stock, Legal`);
+  // The light can be moved along the rail: its fit word follows the part, and the rail instructions stay last.
+  assert.match(names.get(no('light'))!, new RegExp(`^${no('light')}\\. Weapon light: SureFire M600DF Scout Light, Check(, [\\d.]+ inches from the receiver\\. Arrow keys move it along the rail)?$`));
+  // Every other drawn part, the lower among them, says nothing new.
+  assert.ok(names.has(no('lower')));
+  for (const [n, name] of names) {
+    if ([no('barrel'), no('muzzle'), no('stock'), no('light')].includes(n)) continue;
+    assert.doesNotMatch(name, /, (Conflict|Check|Legal)\b/, name);
+  }
+  // Without the words (every drawing but the builder's) the names are as they were: the same markup, less the four words.
+  const plain = renderToStaticMarkup(createElement(Drawing.Blueprint, props));
+  assert.equal(html.replace(/, (Conflict|Check|Legal)(?=["|,])/g, ''), plain);
+  // The builder hands its drawing these words.
+  const builder = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.ok(builder.includes(' fitWords={drawnFitWords(platform, issues, states, owned.other)}'));
+});
+
+test("the drawn names' fit words are the fit tag's own, with the same precedence, from one place", () => {
+  // Synthetic issues and states on real AR-15 slots: what the tag shows is what the drawing says.
+  const legal = { severity: 'warn', slots: ['barrel', 'stock'], message: 'a legal point', legal: true } as Issue;
+  const check = { severity: 'warn', slots: ['stock', 'light'], message: 'a check' } as Issue;
+  const conflict = { severity: 'error', slots: ['barrel', 'muzzle'], message: 'a conflict' } as Issue;
+  const info = { severity: 'info', slots: ['light', 'barrel'], message: 'a note' } as Issue;
+  const states = { barrel: 'error', stock: 'warn', light: 'warn', muzzle: 'error', lower: 'ok', optic: 'empty', grip: 'warn' } as Record<string, Drawing.RegionState>;
+  const words = Builder.drawnFitWords(ar15, [legal, check, conflict, info], states, new Set(['grip']));
+  // Barrel: a Conflict and a Legal point gives Conflict. Stock: a Legal point and a Check gives Check. Light: a Check and a
+  // note gives Check. The grip is the builder's own part, not in our list, so its fit isn't checked and nothing is said.
+  assert.deepEqual(words, { barrel: 'Conflict', stock: 'Check', light: 'Check', muzzle: 'Conflict' });
+  assert.deepEqual(Builder.drawnFitWords(ar15, [legal], { barrel: 'warn', stock: 'warn' }, new Set<string>()), { barrel: 'Legal', stock: 'Legal' });
+  // The tag and the words come from one table in ui.tsx.
+  const tag = (state: Drawing.RegionState, legal?: boolean) => renderToStaticMarkup(createElement(Ui.FitTag, { state, legal })).replace(/<[^>]+>/g, '');
+  for (const state of ['empty', 'ok', 'warn', 'error'] as Drawing.RegionState[]) {
+    for (const l of [false, true]) assert.equal(Ui.fitWord(state, l), tag(state, l), `${state} ${l}`);
+  }
+  // The tag and the builder's drawn words write none of the words themselves: both ask fitWord.
+  const fitTag = readFileSync('src/ui.tsx', 'utf8').replace(/\r\n/g, '\n').match(/\nexport function FitTag\([\s\S]*?\n\}\n/)![0];
+  const drawn = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n').match(/\nexport function drawnFitWords\([\s\S]*?\n\}\n/)![0];
+  for (const src of [fitTag, drawn]) {
+    assert.doesNotMatch(src, /'(Conflict|Check|Legal|Fits|Empty)'|>(Conflict|Check|Legal|Fits|Empty)</, src);
+    assert.match(src, /fitWord\(/);
+  }
+});
+
+test('the drawing legend adds Check after Conflict, in the Check colour, and a Check callout gets that colour too', () => {
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  const legend = src.match(/<span className="bp-legend" aria-hidden="true">([\s\S]*?)\n\s*<\/span>\n/)![1];
+  assert.deepEqual([...legend.matchAll(/<span className="lg ([\w-]+)">([^<]+)<\/span>/g)].map((m) => [m[1], m[2]]),
+    [['lg-sel', 'Selected'], ['lg-hid', 'Internal'], ['lg-emp', 'Empty'], ['lg-err', 'Conflict'], ['lg-warn', 'Check']]);
+  const css = readFileSync('src/styles.css', 'utf8');
+  const rules = screenRules(css);
+  const body = (sel: string) => rules.filter((r) => r.selectors.includes(sel)).map((r) => r.body).join(';');
+  // One Check colour, the one the drawing already strokes a Check part with; the Selected colour is unchanged.
+  assert.match(body(':root'), /--bp-warn:\s*#ffd27a;/);
+  assert.match(body(':root'), /--bp-hi:\s*#ffc35c;/);
+  assert.match(body('.bp-part.warn path'), /stroke:\s*#ffd27a/);
+  assert.match(body('.lg-warn::before'), /border-color:\s*var\(--bp-warn\)/);
+  assert.match(body('.lg-sel::before'), /border-color:\s*var\(--bp-hi\)/);
+  // Callout bubbles: Conflict as before, and Check in the Check colour.
+  assert.match(body('.bp-callout.error .bubble'), /stroke:\s*var\(--bp-err\)/);
+  assert.match(body('.bp-callout.warn .bubble'), /stroke:\s*var\(--bp-warn\)/);
+  // In print the Check colour turns black, like Conflict's.
+  assert.ok(printRules(css).some((r) => r.selectors.includes(':root') && /--bp-warn:\s*#000 !important/.test(r.body)));
+  // A Check part's callout carries the warn class (and a Conflict's the error class) for those rules to reach.
+  const build = toBuild(ar15, FIT_STATES_SEL);
+  const place = placementOf(FIT_STATES_SEL);
+  const { states } = statesFor(ar15, build, place);
+  const html = renderToStaticMarkup(createElement(Drawing.Blueprint, { platform: ar15, build, place, states, onPick: noop, onHover: noop }));
+  const callouts = [...html.matchAll(/<g class="bp-callout ([\w ]+)" aria-hidden="true"/g)].map((m) => m[1]);
+  assert.equal(callouts.filter((c) => c === 'warn').length, 2, callouts.join());
+  assert.equal(callouts.filter((c) => c === 'error').length, 2, callouts.join());
+});
+
+test('the drawing legend shows on phones, as its own wrapping row under the strip, and still not in print', () => {
+  const css = readFileSync('src/styles.css', 'utf8');
+  const rules = screenRules(css).filter((r) => r.selectors.includes('.bp-legend'));
+  assert.ok(rules.length >= 2);
+  for (const r of rules) assert.doesNotMatch(r.body, /display:\s*none/, r.body);
+  const text = css.replace(/\r\n/g, '\n');
+  assert.ok(!text.includes('@media (max-width: 559px) { .bp-legend { display: none; } }'));
+  // Below 560px: the strip may wrap, its title shrinks beside Zoom In, and the legend takes a full row of its own.
+  const phone = text.match(/\n@media \(max-width: 559px\) \{\n([\s\S]*?)\n\}\n/)![1];
+  assert.match(phone, /\.bp-strip \{[^}]*flex-wrap:\s*wrap/);
+  assert.match(phone, /\.bp-strip > span:first-child \{[^}]*flex:\s*1 1 0/);
+  assert.match(phone, /\.bp-legend \{[^}]*flex:\s*0 0 100%/);
+  assert.match(body(screenRules(css), '.bp-legend'), /flex-wrap:\s*wrap/);
+  assert.ok(printHidden(css).includes('.bp-legend'));
+  function body(rs: { selectors: string[]; body: string }[], sel: string) { return rs.filter((r) => r.selectors.includes(sel)).map((r) => r.body).join(';'); }
+});

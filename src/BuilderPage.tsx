@@ -20,7 +20,7 @@ import { OwnedFinder } from './OwnedFinder';
 import { Picker } from './Picker';
 import { useLinkLabel } from './sendLink';
 import { scrollBehavior } from './nav';
-import { ChangeChip, FitTag, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, focusById, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
+import { ChangeChip, FitTag, fitWord, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, focusById, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
 
 export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, savedNames, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts, shareLink, onSlotUndo }: {
   platformId: string; startPart: Part | null; setPlatformId: (id: string) => void; selection: Selection; setSelection: (s: Selection) => void;
@@ -205,11 +205,13 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
                   <span className="lg lg-hid">Internal</span>
                   <span className="lg lg-emp">Empty</span>
                   <span className="lg lg-err">Conflict</span>
+                  <span className="lg lg-warn">Check</span>
                 </span>
               </div>
               <div className={'bp-canvas' + (zoom ? ' zoomed ' + platform.family.toLowerCase() : '')} ref={canvasRef}>
                 <Blueprint platform={platform} build={build} place={place} states={states} active={hover ?? openSlot} onPick={setOpenSlot} onHover={setHover}
-                  onMove={(slot, at) => setMount(slot, mounts[slot]?.side ?? MOVABLE[slot].side, at)} bigCallouts={phone} />
+                  onMove={(slot, at) => setMount(slot, mounts[slot]?.side ?? MOVABLE[slot].side, at)} bigCallouts={phone}
+                  fitWords={drawnFitWords(platform, issues, states, owned.other)} />
               </div>
               <figcaption className="title-block">
                 <div>{platform.models ? <><span>Model</span><b>{made?.name ?? '—'}</b></> : <><span>Platform</span><b>{platform.name}</b></>}</div>
@@ -375,6 +377,23 @@ function groupSlots(slots: Slot[]): [string, Slot[]][] {
   return [...m.entries()];
 }
 
+/** The issues a slot's row lists: a note under its first slot only, anything else under every slot it names. */
+const slotIssues = (issues: Issue[], slotId: string) => issues.filter((i) => i.severity === 'info' ? i.slots[0] === slotId : i.slots.includes(slotId));
+
+/**
+ * The word each drawn part's name ends with, for a screen reader: its row's fit tag word (Conflict, Check or Legal),
+ * for the slots that don't simply fit. A part of the builder's own that isn't in our list (`other`) has no fit tag.
+ */
+export function drawnFitWords(platform: Platform, issues: Issue[], states: Record<string, RegionState>, other: Set<string>): Record<string, string> {
+  const words: Record<string, string> = {};
+  for (const slot of platform.slots) {
+    const state = states[slot.id];
+    if (other.has(slot.id) || (state !== 'warn' && state !== 'error')) continue;
+    words[slot.id] = fitWord(state, legalOnly(slotIssues(issues, slot.id)));
+  }
+  return words;
+}
+
 /** A row's I Own This tooltip: what pressing it does now. */
 export const ownHint = (own: boolean) => (own ? "Count this part's price in the total again" : 'Already have this part? It stays in the fit checks but leaves the total.');
 /** The id of the row's hidden copy of that tooltip, which describes the button with the part's name. */
@@ -402,7 +421,7 @@ export function PartsList({ platform, build, issues, states, hover, onHover, onO
               const label = offer ? priceLabel(offer) : '';
               const own = owned.owned.has(slot.id);
               const other = owned.other.has(slot.id);
-              const rowIssues = issues.filter((i) => i.severity === 'info' ? i.slots[0] === slot.id : i.slots.includes(slot.id));
+              const rowIssues = slotIssues(issues, slot.id);
               return (
                 <li key={slot.id} className={'part-row ' + (other ? 'other' : states[slot.id]) + (own ? ' owned' : '') + (hover === slot.id ? ' hover' : '')}
                   onMouseEnter={() => onHover(slot.id)} onMouseLeave={() => onHover(null)}>

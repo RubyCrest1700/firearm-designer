@@ -315,11 +315,15 @@ export function PlatformMenu({ current, onPick }: { current: Platform; onPick: (
   );
 }
 
-/** `legal`: the part's only checks are legal points, so a warn reads "Legal" rather than "Check". */
+/** A fit tag's word. `legal`: the part's only checks are legal points, so a warn reads "Legal" rather than "Check". */
+export function fitWord(state: RegionState, legal?: boolean) {
+  if (legal && state === 'warn') return 'Legal';
+  return { empty: 'Empty', ok: 'Fits', warn: 'Check', error: 'Conflict' }[state];
+}
+
 export function FitTag({ state, legal }: { state: RegionState; legal?: boolean }) {
-  if (legal && state === 'warn') return <span className="fit-tag warn legal">Legal</span>;
-  const text = { empty: 'Empty', ok: 'Fits', warn: 'Check', error: 'Conflict' }[state];
-  return <span className={'fit-tag ' + state}>{text}</span>;
+  if (legal && state === 'warn') return <span className="fit-tag warn legal">{fitWord(state, legal)}</span>;
+  return <span className={'fit-tag ' + state}>{fitWord(state)}</span>;
 }
 
 /** Price move over the last 30 days: green when it fell, amber when it rose. */
