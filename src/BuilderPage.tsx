@@ -22,7 +22,7 @@ import { useLinkLabel } from './sendLink';
 import { scrollBehavior } from './nav';
 import { ChangeChip, FitTag, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, focusById, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
 
-export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts, shareLink, onSlotUndo }: {
+export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, savedNames, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts, shareLink, onSlotUndo }: {
   platformId: string; startPart: Part | null; setPlatformId: (id: string) => void; selection: Selection; setSelection: (s: Selection) => void;
   /**
    * Replaces the whole build, leaving the saved or community build it came from: the next save is a new build.
@@ -30,6 +30,8 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
    */
   startOver: (s: Selection, said: string) => void;
   openSaved: SavedBuild | null; communityOpen: CommunityBuild | null; onSave: (name: string, asNew: boolean) => void;
+  /** The names of every saved build, handed to the summary's Save form. */
+  savedNames?: readonly string[];
   onShare: (name: string, note: string) => Promise<void>; onCopyLink: () => void; onBuyClick: () => void; onBrowseFeatured: () => void;
   onCompare: () => void;
   /** Copies the parts list as text; false when the browser won't, and the summary then shows the text. */
@@ -227,6 +229,7 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
             platform={platform} build={build} issues={issues} aware={awarenessFor(platform, build)} states={states} status={status} total={total}
             owned={owned} openSaved={openSaved} onSave={onSave} onShare={onShare} onCopyLink={onCopyLink} onOpen={setOpenSlot} onFix={openFromFix} onCompare={onCompare}
             onFindOwned={() => setFinding(true)} onBuyClick={onBuyClick} onCopyParts={onCopyParts} shareLink={shareLink} next={next}
+            savedNames={savedNames}
           />
         </div>
       </div>
@@ -263,6 +266,16 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
       )}
     </>
   );
+}
+
+/** Owner-approved wording (2026-12-12). The name a new save is offered: `base`, or when a saved build already has it, `base` with the lowest free number from 2 ("My AR-15 build 2"). Case and surrounding spaces are ignored when comparing. */
+export function freeBuildName(base: string, taken: readonly string[]): string {
+  const key = (s: string) => s.trim().toLowerCase();
+  const used = new Set(taken.map(key));
+  if (!used.has(key(base))) return base;
+  let n = 2;
+  while (used.has(key(`${base} ${n}`))) n++;
+  return `${base} ${n}`;
 }
 
 /** Owner-approved wording (2026-11-27). The phone button that opens the starter builds once the build has a part. */
@@ -472,9 +485,11 @@ function MountControl({ slot, m, onMount }: { slot: Slot; m: Resolved; onMount: 
   );
 }
 
-export function Summary({ platform, build, issues, aware, states, status, total, owned, openSaved, onSave, onShare, onCopyLink, onOpen, onFix, onCompare, onFindOwned, onBuyClick, onCopyParts, shareLink, next }: {
+export function Summary({ platform, build, issues, aware, states, status, total, owned, openSaved, savedNames = [], onSave, onShare, onCopyLink, onOpen, onFix, onCompare, onFindOwned, onBuyClick, onCopyParts, shareLink, next }: {
   platform: Platform; build: Build; issues: Issue[]; aware: Aware[]; states: Record<string, RegionState>; status: { cls: string; text: string; complete: boolean }; total: number;
   owned: Owned; openSaved: SavedBuild | null; onSave: (name: string, asNew: boolean) => void; onShare: (name: string, note: string) => Promise<void>;
+  /** The names of every saved build, so a new save is offered one not already used. */
+  savedNames?: readonly string[];
   onCopyLink: () => void; onOpen: (s: string) => void; onCompare: () => void; onFindOwned: () => void;
   /** A Compatibility item's Change or Add button: opens that slot's picker (onOpen when not given). */
   onFix?: (s: string) => void;
@@ -515,7 +530,8 @@ export function Summary({ platform, build, issues, aware, states, status, total,
 
   // Name new builds after the model when the builder covers several ("My Glock 19 build").
   const defaultName = `My ${platform.modelOf?.(build)?.name ?? platform.name} build`;
-  const startSave = () => { setName(openSaved?.name ?? defaultName); setSaving(true); };
+  // A new save skips names already in My Builds, so their cards can be told apart; Share keeps the plain name.
+  const startSave = () => { setName(openSaved?.name ?? freeBuildName(defaultName, savedNames)); setSaving(true); };
   const submit = (asNew: boolean) => { if (name.trim()) { onSave(name.trim(), asNew); setSaving(false); } };
   const startShare = () => { setName(openSaved?.name ?? defaultName); setNote(''); setShareError(null); setSharing(true); setSaving(false); };
   const submitShare = async () => {

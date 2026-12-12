@@ -373,6 +373,7 @@ export default function App() {
             setSelection={(sel) => { setSelections((s) => ({ ...s, [platformId]: sel })); setCommunityOpen(null); }}
             startOver={(sel, said) => replaceBuild(platformId, sel, said, null, null, selOf(platformId))}
             openSaved={openSaved}
+            savedNames={saved.map((s) => s.name)}
             communityOpen={communityOpen?.platform === platformId ? communityOpen : null}
             onSave={saveBuild}
             onShare={share}

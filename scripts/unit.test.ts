@@ -12980,3 +12980,107 @@ test('alerts: an error belongs to the panel it came from, so a Turn Off error ne
   assert.ok(src.includes('const error = alertsErrorFor(failed, signup);'));
   assert.ok(src.includes('setFailed(message === null ? null : alertsFailure(at, message));'));
 });
+
+
+/* ------------------------------------------------- distinct names for new saves (2026-12-12) */
+
+test('a new save is offered the plain name, or the lowest free number from 2 when a saved build already has it', () => {
+  const name = Builder.freeBuildName;
+  assert.equal(name('My AR-15 build', []), 'My AR-15 build', 'nothing saved');
+  assert.equal(name('My AR-15 build', ['My AR-15 build']), 'My AR-15 build 2');
+  assert.equal(name('My AR-15 build', ['My AR-15 build', 'My AR-15 build 2']), 'My AR-15 build 3');
+  assert.equal(name('My AR-15 build', ['My AR-15 build 2', 'My AR-15 build', 'My AR-15 build 3']), 'My AR-15 build 4', 'in any order');
+  assert.equal(name('My AR-15 build', ['My AR-15 build', 'My AR-15 build 3']), 'My AR-15 build 2', 'a gap is filled');
+  assert.equal(name('My AR-15 build', ['My AR-15 build 2']), 'My AR-15 build', 'only a numbered one saved: the plain name is free');
+  // Case and spaces around a saved name don't make it a different name.
+  assert.equal(name('My AR-15 build', ['  my ar-15 BUILD ']), 'My AR-15 build 2');
+  assert.equal(name('My AR-15 build', ['MY AR-15 BUILD', ' my ar-15 build 2\t']), 'My AR-15 build 3');
+  // Names that only look alike are other names.
+  assert.equal(name('My AR-15 build', ['My AR-15  build', 'My AR-15 build (copy)', 'My AR-15 builds', 'My AR-15 build 02']), 'My AR-15 build');
+  // Builds on other platforms count only when their name is the same text.
+  assert.equal(name('My AR-15 build', ['My AR-10 build', 'My Glock 19 build', 'My AR-9 build 2']), 'My AR-15 build');
+  assert.equal(name('My Glock 19 build', ['My Glock 17 build', 'My Glock 19X build']), 'My Glock 19 build');
+  assert.equal(name('My AR-15 build', ['My AR-15 build']), 'My AR-15 build 2', 'a name is a name, whatever build it is on');
+  // The wording is marked as the owner's.
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.match(src, /\/\*\* Owner-approved wording \(2026-12-12\)\.[^\n]*\*\/\nexport function freeBuildName\(/);
+});
+
+/** The Build Name the summary's Save form offers once Save Build (or Save Changes) is pressed. */
+function offeredSaveName(p: Platform, sel: Selection, savedNames?: string[], openSaved: SavedBuild | null = null): string {
+  const build = toBuild(p, sel);
+  const { issues, states } = statesFor(p, build);
+  const props = {
+    platform: p, build, issues, aware: [], states, status: buildStatus(p, build, issues), total: totalOf(p, build), owned: ownedOf(sel), openSaved,
+    onSave: noop, onShare: async () => {}, onCopyLink: noop, onOpen: noop, onCompare: noop, onFindOwned: noop, ...(savedNames ? { savedNames } : {}),
+  };
+  const label = openSaved ? 'Save Changes' : 'Save Build';
+  const tree = treeAfter(Summary, props, [(t) => {
+    const save = t.filter((e) => e.type === 'button' && e.props.children === label);
+    assert.equal(save.length, 1, label);
+    save[0].props.onClick();
+  }]);
+  const input = tree.filter((e) => e.type === 'input' && e.props.id === 'build-name');
+  assert.equal(input.length, 1, 'the Save form is open');
+  return input[0].props.value;
+}
+
+test("the builder's Save form offers the free name, with the platform or model label as it is today", () => {
+  for (const p of PLATFORMS) {
+    const sel = baseSelection(p);
+    const build = toBuild(p, sel);
+    // The label is formed as before: the model the parts make where the builder covers several, else the platform name.
+    const plain = `My ${p.modelOf?.(build)?.name ?? p.name} build`;
+    assert.equal(offeredSaveName(p, sel), plain, `${p.id}: no saved builds handed in`);
+    assert.equal(offeredSaveName(p, sel, []), plain, `${p.id}: nothing saved`);
+    assert.equal(offeredSaveName(p, sel, [plain]), `${plain} 2`, p.id);
+    assert.equal(offeredSaveName(p, sel, [` ${plain.toUpperCase()} `, `${plain} 2`]), `${plain} 3`, p.id);
+    assert.equal(offeredSaveName(p, sel, [plain, `${plain} 3`]), `${plain} 2`, p.id);
+  }
+  // A few worked by hand.
+  assert.equal(offeredSaveName(ar15, baseSelection(ar15), ['My AR-15 build']), 'My AR-15 build 2');
+  assert.equal(offeredSaveName(ar15, baseSelection(ar15), ['My AR-10 build', 'My AR-9 build']), 'My AR-15 build');
+  const g = baseSelection(glock);
+  const model = glock.modelOf!(toBuild(glock, g))!.name;
+  assert.equal(offeredSaveName(glock, g, [`My ${model} build`]), `My ${model} build 2`);
+  assert.equal(offeredSaveName(glock, g, ['My Glock build']), `My ${model} build`, 'the model name, not the family');
+});
+
+test("Save Changes on an open saved build offers that build's own name, even though a saved build has it", () => {
+  const sel = baseSelection(ar15);
+  const open = { id: 's1', name: 'My AR-15 build', platform: 'ar15', savedAt: '2026-12-01T00:00:00.000Z', selection: sel } as unknown as SavedBuild;
+  assert.equal(offeredSaveName(ar15, sel, ['My AR-15 build', 'My AR-15 build 2'], open), 'My AR-15 build');
+  const other = { ...open, name: '  Range day ' } as SavedBuild;
+  assert.equal(offeredSaveName(ar15, sel, ['  Range day ', 'My AR-15 build'], other), '  Range day ', 'as saved, untouched');
+});
+
+test('the saved build names reach the Save form: App hands every saved name to the builder, which hands them to the summary', () => {
+  const app = readFileSync('src/App.tsx', 'utf8');
+  assert.ok(app.includes('savedNames={saved.map((s) => s.name)}'));
+  assert.equal(app.match(/savedNames=/g)?.length, 1);
+  const builder = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.equal(builder.match(/savedNames=\{savedNames\}/g)?.length, 1);
+  // The builder page passes what it's given to its one summary.
+  const page = { platformId: 'ar15', startPart: null, setPlatformId: noop, selection: baseSelection(ar15), setSelection: noop, startOver: noop, openSaved: null,
+    communityOpen: null, onSave: noop, onShare: async () => {}, onCopyLink: noop, onBuyClick: noop, onBrowseFeatured: noop, onCompare: noop };
+  const names = ['My AR-15 build', 'Range day'];
+  const drawn = treeAfter(Builder.BuilderPage, { ...page, savedNames: names }).filter((e) => e.type === Summary);
+  assert.equal(drawn.length, 1);
+  assert.deepEqual(drawn[0].props.savedNames, names);
+  // Only the offered default changes: the save still takes whatever name is typed, trimmed, repeats included.
+  assert.ok(builder.includes('const submit = (asNew: boolean) => { if (name.trim()) { onSave(name.trim(), asNew); setSaving(false); } };'));
+});
+
+test('Share to Community, Duplicate and the copied parts list keep their names as they were', () => {
+  const builder = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  // Share offers the plain name; numbering is for telling saved builds apart in My Builds.
+  assert.ok(builder.includes('const startShare = () => { setName(openSaved?.name ?? defaultName); setNote(\'\'); setShareError(null); setSharing(true); setSaving(false); };'));
+  assert.ok(builder.includes('const defaultName = `My ${platform.modelOf?.(build)?.name ?? platform.name} build`;'));
+  // Duplicate: "(copy)", as pinned (owner's decision, 2026-12-08).
+  const app = readFileSync('src/App.tsx', 'utf8');
+  assert.ok(app.includes('onDuplicate={(s) => setSaved((list) => [{ ...s, id: newId(), name: `${s.name} (copy)`, savedAt: new Date().toISOString() }, ...list])}'));
+  // The parts list's first line is the plain name, as before.
+  const sel = baseSelection(ar15);
+  const build = toBuild(ar15, sel);
+  assert.ok(BuyList.partsListText(ar15, build, ownedOf(sel), []).startsWith(`My AR-15 build: ${money(totalOf(ar15, build))} at the best prices we found\n`));
+});
