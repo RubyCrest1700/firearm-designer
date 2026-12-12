@@ -13855,3 +13855,98 @@ test('Compare: after a pasted link fails, the focus goes back to the Compare but
   assert.equal(src.match(/setRefocus\(true\)/g)?.length, 1);
   assert.ok(src.includes('onPick={(item) => { onSet(i, item); setFocusTo(cardId(i)); }}'));
 });
+
+/**
+ * The FAQ index's section headings and the ids they carry (2026-12-12). Each id is made from the heading's own words,
+ * so it stays the same if the sections are reordered, and links to it keep working.
+ */
+const FAQ_SECTION_IDS: Record<string, string> = {
+  'About Drop-In Builds': 'about-drop-in-builds',
+  'Using the Builder': 'using-the-builder',
+  'Prices and Alerts': 'prices-and-alerts',
+  'Buying and the Law': 'buying-and-the-law',
+  'Glock Fit Questions': 'glock-fit-questions',
+  'Sig Sauer Fit Questions': 'sig-sauer-fit-questions',
+  'AR Platform Fit Questions': 'ar-platform-fit-questions',
+  'Smith & Wesson Fit Questions': 'smith-and-wesson-fit-questions',
+  'Springfield Armory Fit Questions': 'springfield-armory-fit-questions',
+};
+const unEsc = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+/** The FAQ index's sections in page order: each heading's id and words, as drawn. */
+const faqSections = (html: string) => [...html.matchAll(/<section>\s*<h2(?: id="([^"]*)")?>(.*?)<\/h2>/g)].map((m) => ({ id: m[1], text: unEsc(m[2]) }));
+const pageIds = (html: string) => [...html.matchAll(/\sid="([^"]*)"/g)].map((m) => m[1]);
+
+test('every FAQ section heading has its own id, made from its own words, and no id repeats on the page', () => {
+  const html = indexPage();
+  const sections = faqSections(html);
+  assert.equal(sections.length, 9);
+  assert.deepEqual(sections.map((s) => s.text).sort(), Object.keys(FAQ_SECTION_IDS).sort());
+  for (const s of sections) {
+    assert.equal(s.id, FAQ_SECTION_IDS[s.text], s.text);
+    assert.equal(s.id, s.text.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), s.text);
+  }
+  const ids = pageIds(html);
+  assert.equal(new Set(ids).size, ids.length, ids.join(', '));
+});
+
+test('the FAQ index has an "On This Page" list under its intro linking to all 9 section headings, in order, in their own words', () => {
+  const html = indexPage();
+  const nav = html.match(/<nav class="on-page" aria-labelledby="on-this-page"><h2 id="on-this-page">On This Page<\/h2><ul class="guide-list cols">(.*?)<\/ul><\/nav>/s);
+  assert.ok(nav, 'the list');
+  assert.equal(html.split('<nav class="on-page"').length, 2, 'one list');
+  // Right under the intro, before the first section.
+  const lede = html.indexOf('<p class="lede">');
+  assert.ok(lede > 0 && lede < nav.index! && nav.index! < html.indexOf('<section>'), 'placement');
+  assert.equal(html.slice(html.indexOf('</p>', lede) + 4, nav.index!).trim(), '', 'nothing between the intro and the list');
+  const links = [...nav[1].matchAll(/<li><a href="#([^"]*)">(.*?)<\/a><\/li>/g)].map((m) => ({ id: m[1], text: unEsc(m[2]) }));
+  assert.equal(nav[1].replace(/<li><a href="#[^"]*">.*?<\/a><\/li>/g, '').trim(), '', 'only links in the list');
+  assert.deepEqual(links, faqSections(html));
+  assert.equal(links.length, 9);
+  // Every link lands on exactly one element.
+  for (const l of links) assert.equal(pageIds(html).filter((x) => x === l.id).length, 1, l.id);
+  // "On This Page" is the only new wording, and it is marked as approved.
+  const src = readFileSync('src/guides/render.ts', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes("/** Owner-approved wording (2026-12-12). */\nconst ON_THIS_PAGE = 'On This Page';"), 'approved wording');
+});
+
+test('the two sideways-scrolling chart tables are keyboard-scrollable named regions, labelled by their own chart heading, with a focus ring', () => {
+  let boxes = 0;
+  for (const g of GUIDES) {
+    const html = guidePage(g);
+    for (const m of html.matchAll(/<div class="grid-wrap"([^>]*)><table class="grid">/g)) {
+      boxes++;
+      const label = m[1].match(/^ tabindex="0" role="region" aria-labelledby="([^"]+)"$/)?.[1];
+      assert.ok(label, `${g.slug}: ${m[1]}`);
+      assert.equal(pageIds(html).filter((x) => x === label).length, 1, `${g.slug}: ${label}`);
+      // The label is the heading of the chart the table sits in.
+      const chart = html.slice(html.lastIndexOf('<section class="chart">', m.index!), m.index!);
+      const heading = chart.match(/^<section class="chart">\s*<h2 id="([^"]+)">([^<]+)<\/h2>/);
+      assert.equal(heading?.[1], label, g.slug);
+      const c = g.charts!.find((x) => !('slot' in x) && x.columns && titleCase(x.heading) === unEsc(heading![2]));
+      assert.ok(c, `${g.slug}: ${heading?.[2]}`);
+    }
+  }
+  assert.equal(boxes, 2);
+  for (const slug of ['ar-15-handguard-length-chart', 'ar-9-handguard-length-chart']) {
+    assert.equal(guidePage(GUIDES.find((g) => g.slug === slug)!).split('role="region"').length, 2, slug);
+  }
+  // The focus ring is the site's own: the app's :focus-visible outline.
+  const css = [...indexPage().matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).find((x) => x.includes('.site-header{'))!;
+  assert.ok(css.includes('.grid-wrap[tabindex]:focus-visible{outline:2px solid var(--cta);outline-offset:2px}'), 'focus ring');
+  assert.ok(readFileSync('src/styles.css', 'utf8').includes(':focus-visible { outline: 2px solid var(--cta); outline-offset: 2px; }'), "the app's own ring");
+});
+
+test('the /privacy/ table box is left as it was: not focusable, not a region', () => {
+  const html = privacyPage();
+  const boxes = [...html.matchAll(/<div class="grid-wrap"[^>]*>/g)].map((m) => m[0]);
+  assert.ok(boxes.length > 0);
+  for (const b of boxes) assert.equal(b, '<div class="grid-wrap">');
+  assert.doesNotMatch(html, /tabindex="0"|role="region"/);
+});
+
+test("the FAQ index's FAQPage structured data is unchanged, byte for byte", () => {
+  const scripts = [...indexPage().matchAll(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g)].map((m) => m[0]).filter((s) => s.includes('"@type":"FAQPage"'));
+  assert.equal(scripts.length, 1);
+  assert.equal(scripts[0].length, 5956);
+  assert.equal(createHash('sha256').update(scripts[0]).digest('hex'), 'a36dc0228db3ccf6ffc528724d36f96c4b3de6242fc5e7644b222c29c76a551e');
+});

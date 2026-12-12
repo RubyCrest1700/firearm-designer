@@ -19,7 +19,9 @@ export const SITE = 'https://dropinbuilds.com';
 const ANALYTICS_TOKEN = '00e0977ba6ee49a7b9a386502da1ef3f';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const label = (p: Part) => (p.name.startsWith(p.brand) ? p.name : `${p.brand} ${p.name}`);
+/** An id made from a heading's own words, so it stays the same wherever the heading sits ("S&W Fit" -> "s-and-w-fit"). */
+const textId = (s: string) => s.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const label =(p: Part) => (p.name.startsWith(p.brand) ? p.name : `${p.brand} ${p.name}`);
 /** A guide's platform: a builder, or a model inside one (a Glock 19 guide charts the Glock 19's own parts). */
 const platformOf = (id: string): PageView => {
   const p = PAGE_VIEWS.find((x) => x.pageId === id);
@@ -155,8 +157,11 @@ function listHtml(rows: { part: Part; groups: Group[] }[]) {
 
 const CELL: Record<Verdict, string> = { ok: 'Fits', info: 'Note', warn: 'Check', error: 'No' };
 
-/** A table with one column per label; parts that share a label must fit every row the same way. */
-function gridHtml(platform: Platform, c: PairChart & { columns: (p: Part) => string }) {
+/**
+ * A table with one column per label; parts that share a label must fit every row the same way. It scrolls sideways on
+ * phones, so its box takes the keyboard focus (arrow keys scroll it) and is a region named by the chart's heading.
+ */
+function gridHtml(platform: Platform, c: PairChart & { columns: (p: Part) => string }, headingId: string) {
   const left = platform.parts.filter((p) => p.slot === c.a).sort((x, y) => (c.rowOrder ? c.rowOrder(x) - c.rowOrder(y) : 0));
   const cols = new Map<string, Part[]>();
   const right = platform.parts.filter((x) => x.slot === c.b).sort((x, y) => parseFloat(c.columns(x)) - parseFloat(c.columns(y)) || c.columns(x).localeCompare(c.columns(y)));
@@ -169,7 +174,7 @@ function gridHtml(platform: Platform, c: PairChart & { columns: (p: Part) => str
       return results[0];
     }));
   return `
-      <div class="grid-wrap"><table class="grid">
+      <div class="grid-wrap" tabindex="0" role="region" aria-labelledby="${headingId}"><table class="grid">
         <thead><tr><th scope="col"></th>${[...cols.keys()].map((n) => `<th scope="col">${esc(n)}</th>`).join('')}</tr></thead>
         <tbody>${left.map((pa, i) => `
           <tr><th scope="row">${esc(label(pa))}</th>${cells[i].map((r) => `<td class="v-${r.verdict}"${r.reasons.length ? ` title="${esc(r.reasons.join(' '))}"` : ''}>${esc(c.short && r.reasons.length ? [...new Set(r.reasons.map(c.short))].join(', ') : CELL[r.verdict])}</td>`).join('')}</tr>`).join('')}
@@ -178,10 +183,11 @@ function gridHtml(platform: Platform, c: PairChart & { columns: (p: Part) => str
 }
 
 function chartHtml(platform: Platform, c: FitChart) {
-  const body = 'slot' in c ? listHtml(acrossChart(c)) : c.columns ? gridHtml(platform, { ...c, columns: c.columns }) : listHtml(fitChart(platform, c.a, c.b, c.with));
+  const headingId = !('slot' in c) && c.columns ? `chart-${textId(c.heading)}` : '';
+  const body = 'slot' in c ? listHtml(acrossChart(c)) : c.columns ? gridHtml(platform, { ...c, columns: c.columns }, headingId) : listHtml(fitChart(platform, c.a, c.b, c.with));
   return `
     <section class="chart">
-      <h2>${esc(titleCase(c.heading))}</h2>
+      <h2${headingId ? ` id="${headingId}"` : ''}>${esc(titleCase(c.heading))}</h2>
       <p class="muted">${esc(c.intro)}</p>
       ${body}
     </section>`;
@@ -459,6 +465,8 @@ const GENERAL_FAQ: { section: string; items: { q: string; a: string; link?: { te
   ] },
 ];
 const FAQ_ITEMS = GENERAL_FAQ.flatMap((g) => g.items);
+/** Owner-approved wording (2026-12-12). */
+const ON_THIS_PAGE = 'On This Page';
 const answerHtml = (f: (typeof FAQ_ITEMS)[number]) => {
   const html = esc(f.a);
   if (!f.link) return html;
@@ -475,20 +483,23 @@ const answerHtml = (f: (typeof FAQ_ITEMS)[number]) => {
 export function indexPage() {
   const updated = GUIDES.map((g) => g.updated).sort().pop()!;
   const makers = [...new Set(GUIDES.map((g) => platformOf(g.platform).maker))];
+  const makerHeading = (m: string) => `${m} Fit Questions`;
+  const headings = [...GENERAL_FAQ.map((g) => g.section), ...makers.map(makerHeading)];
   const body = `
   <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> › <span>FAQ</span></nav>
   <h1>Frequently Asked Questions</h1>
   <p class="lede">How the site works, and straight answers to "will this fit?" for the most common pistol and rifle builds.</p>
+  <nav class="on-page" aria-labelledby="on-this-page"><h2 id="on-this-page">${ON_THIS_PAGE}</h2><ul class="guide-list cols">${headings.map((h) => `<li><a href="#${textId(h)}">${esc(h)}</a></li>`).join('')}</ul></nav>
   ${GENERAL_FAQ.map((g) => `
   <section>
-    <h2>${esc(g.section)}</h2>
+    <h2 id="${textId(g.section)}">${esc(g.section)}</h2>
     <div class="faq">${g.items.map((f) => `
       <details><summary>${esc(f.q)}</summary><p>${answerHtml(f)}</p></details>`).join('')}
     </div>
   </section>`).join('')}
   ${makers.map((m) => `
   <section>
-    <h2>${esc(m)} Fit Questions</h2>
+    <h2 id="${textId(makerHeading(m))}">${esc(makerHeading(m))}</h2>
     <ul class="guide-cards">${GUIDES.filter((g) => platformOf(g.platform).maker === m).map((g) => `
       <li><a href="/faq/${g.slug}/"><b>${esc(g.h1)}</b><span>${esc(g.description)}</span></a></li>`).join('')}
     </ul>
@@ -811,6 +822,7 @@ section{margin:0}
 .starter:hover{border-color:var(--cta)}
 .sources li,.guide-list li{margin:4px 0}
 .grid-wrap{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);margin:10px 0}
+.grid-wrap[tabindex]:focus-visible{outline:2px solid var(--cta);outline-offset:2px}
 .grid{border-collapse:collapse;font-size:14px;width:100%}
 @media (min-width:1140px){.grid-wrap{margin-left:-140px;margin-right:-140px}}
 .grid th,.grid td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:center;white-space:nowrap}
