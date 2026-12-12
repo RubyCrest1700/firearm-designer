@@ -107,19 +107,27 @@ const bigDrop = (was: number, now: number) => was - now >= Math.max(5, was * 0.0
 
 /**
  * Parts whose live best price fell the most over the last `days`, biggest dollar drop first. A part listed for
- * several platforms (same id, a copy and its main copy, or same brand and name) counts once.
+ * several platforms (same id, a copy and its main copy, or same brand and name) counts once: the first live part with
+ * history starts the product, a later part joins it when it shares that part's product key or brand and name, and the
+ * product is listed by whichever of them dropped the most (the first in `parts` on a tie), so a steady listing on one
+ * platform can't hide another's drop.
  */
 export function biggestDrops(parts: Part[], days = 7, max = 6): (Change & { part: Part })[] {
-  const seen = new Set<string>();
-  const drops: (Change & { part: Part })[] = [];
+  const product = new Map<string, number>();
+  const best: ((Change & { part: Part }) | undefined)[] = [];
   for (const part of parts) {
+    if (!hasHistory(part) || !bestOffer(part)?.checkedAt) continue;
     const name = `${part.brand} ${part.name}`;
     const key = productKey(part);
-    if (seen.has(key) || seen.has(name) || !hasHistory(part) || !bestOffer(part)?.checkedAt) continue;
-    seen.add(key).add(name);
+    let i = product.get(key) ?? product.get(name);
+    if (i === undefined) {
+      i = best.push(undefined) - 1;
+      product.set(key, i).set(name, i);
+    }
     const was = priceOn(part, daysAgo(days));
     const now = bestOffer(part)!.price;
-    if (bigDrop(was, now)) drops.push({ part, was, now, by: was - now });
+    if (bigDrop(was, now) && was - now > (best[i]?.by ?? -Infinity)) best[i] = { part, was, now, by: was - now };
   }
+  const drops = best.filter((d): d is Change & { part: Part } => d !== undefined);
   return drops.sort((a, b) => b.by - a.by).slice(0, max);
 }
