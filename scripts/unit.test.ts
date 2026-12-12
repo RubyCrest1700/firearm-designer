@@ -6010,6 +6010,66 @@ test('biggestDrops counts a copy and its main copy once, even under different na
   assert.equal(biggestDrops([main, { ...renamed, id: SYN_MAIN + '-x', sameAs: undefined }], 7, 10).length, 2);
 });
 
+/**
+ * Two made-up parts with one brand and name and no sameAs, as the catalog lists one product for the AR-15 and the AR-9,
+ * each with its own live price and history: `[was, now]` for each, `was` 30 days back and `now` two days back.
+ */
+function twinPair(t: TestContext, ar: [number, number], a9: [number, number]) {
+  const make = (id: string, [was, now]: [number, number]): Part => {
+    fileRow(t, RAW_HISTORY, id, [[daysAgo(30), was], [daysAgo(2), now]]);
+    return { ...part(ar15, MOVER), id, sameAs: undefined, pausedThrough: undefined, brand: 'Synthetic', name: 'Twin Handguard', offers: liveOffer(now) };
+  };
+  return { ar: make('syn-twin-ar', ar), a9: make('syn-twin-a9', a9) };
+}
+const dropRows = (parts: Part[]) => biggestDrops(parts, 7, 10).map((d) => [d.part.id, d.was, d.now]);
+
+test('biggestDrops lists a same-named part\'s drop when the part listed before it held its price', (t) => {
+  const { ar, a9 } = twinPair(t, [200, 200], [200, 100]);
+  assert.deepEqual(dropRows([ar, a9]), [['syn-twin-a9', 200, 100]]);
+  assert.deepEqual(dropRows([a9, ar]), [['syn-twin-a9', 200, 100]]);
+  // Neither dropped: nothing listed.
+  const steady = twinPair(t, [200, 200], [200, 200]);
+  assert.deepEqual(dropRows([steady.ar, steady.a9]), []);
+});
+
+test('biggestDrops lists one same-named part when both dropped: the bigger drop, ranked by its own size', (t) => {
+  const { ar, a9 } = twinPair(t, [200, 150], [200, 100]);
+  assert.deepEqual(dropRows([ar, a9]), [['syn-twin-a9', 200, 100]]);
+  assert.deepEqual(dropRows([a9, ar]), [['syn-twin-a9', 200, 100]]);
+  // Another product's drop between the two sizes ranks below the bigger one, not the smaller.
+  fileRow(t, RAW_HISTORY, 'syn-other', [[daysAgo(30), 200], [daysAgo(2), 130]]);
+  const other: Part = { ...ar, id: 'syn-other', name: 'Other Handguard', offers: liveOffer(130) };
+  assert.deepEqual(dropRows([ar, other, a9]), [['syn-twin-a9', 200, 100], ['syn-other', 200, 130]]);
+  // A member whose fall is too small to list is never picked over a listed one.
+  const small = twinPair(t, [200, 198], [200, 100]);
+  assert.deepEqual(dropRows([small.ar, small.a9]), [['syn-twin-a9', 200, 100]]);
+});
+
+test('biggestDrops keeps the same-named part first in catalog order when both dropped exactly as much', (t) => {
+  const { ar, a9 } = twinPair(t, [200, 100], [200, 100]);
+  assert.deepEqual(dropRows([ar, a9]), [['syn-twin-ar', 200, 100]]);
+  assert.deepEqual(dropRows([a9, ar]), [['syn-twin-a9', 200, 100]]);
+});
+
+test('the home page lists an AR-9 part\'s drop, under the AR-9, when its AR-15 namesake held its price', (t) => {
+  const render = () => renderToStaticMarkup(createElement(HomePage, { onPick: () => {}, onStart: () => {}, onBrowse: () => {} })).replace(/<!-- -->/g, '');
+  const ar9 = platform('ar9');
+  const steady = part(ar15, 'ar-ch-radian');
+  const dropped = part(ar9, 'a9-ch-radian');
+  assert.equal(`${steady.brand} ${steady.name}`, `${dropped.brand} ${dropped.name}`, 'the two still share a brand and name');
+  assert.notEqual(productKey(steady), productKey(dropped), 'and are not grouped with sameAs');
+  // Made-up prices: a drop no real part can outdo this week, so the list has it whatever tonight's prices are.
+  setPrice(t, liveOffer(100), [[daysAgo(30), 100], [daysAgo(2), 100]], steady.id, ar15);
+  setPrice(t, liveOffer(100), [[daysAgo(30), 100_000], [daysAgo(2), 100]], dropped.id, ar9);
+  const html = render();
+  const cards = html.split('class="drop-card card"').slice(1);
+  const shownName = dropped.name.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  const mine = cards.filter((c) => c.includes(`</span> ${shownName}</span>`));
+  assert.equal(mine.length, 1, 'the product is listed once');
+  assert.ok(mine[0].includes(`<span class="drop-meta">${ar9.name} · `), 'under the AR-9, the part that dropped');
+  assert.ok(cards[0] === mine[0], 'and first, as the biggest drop');
+});
+
 test('the home page counts a copy and its main copy as one part and lists their price drop once', (t) => {
   const render = () => renderToStaticMarkup(createElement(HomePage, { onPick: () => {}, onStart: () => {}, onBrowse: () => {} })).replace(/<!-- -->/g, '');
   const count = (html: string) => Number(html.match(/(\d+) parts · /)![1]);
