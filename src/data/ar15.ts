@@ -256,7 +256,7 @@ const allParts = [
     { id: 'ar-opt-holosun', brand: 'Holosun', name: 'HS510C Open Reflex', specs: ['Red dot', 'Solar', 'Mount included', 'Absolute co-witness'], attrs: { kind: 'dot', height: '1.41' },
       offers: [['PA', 299.99], ['OP', 294.99]], pick: pick('budget', 'Fast, rugged, and runs on solar plus battery.') },
     { id: 'ar-opt-aimpoint', brand: 'Aimpoint', name: 'PRO Patrol Rifle Optic', specs: ['Red dot', '2 MOA', 'QRP2 mount + spacer', 'Lower 1/3'], attrs: { kind: 'dot', height: '1.535' },
-      offers: [['BRN', 439.0], ['OP', 432.0], ['MID', 449.99]], pick: pick('premium', 'Battery lasts about 3 years left on. Duty-proven.') },
+      offers: [['BRN', 439.0], ['OP', 432.0], ['MID', 449.99], ['PA', 469.0], ['GRITR', 482]], pick: pick('premium', 'Battery lasts about 3 years left on. Duty-proven.') },
     { id: 'ar-opt-romeo5x', brand: 'Sig Sauer', name: 'ROMEO5X 1x20 Red Dot', specs: ['Red dot', '2 MOA', 'Mount included', 'Absolute (1.41") or lower 1/3 (1.63") riser'], attrs: { kind: 'dot', height: '1.41' },
       offers: [['SIG', 219.99], ['PA', 219.99], ['OP', 219.99]] },
     { id: 'ar-opt-slx16', sameAs: 'a10-opt-slx16', brand: 'Primary Arms', name: 'SLx 1-6x24 SFP Gen IV + Mount', specs: ['LPVO', '1-6x', 'Mount included'], attrs: { kind: 'lpvo' },
