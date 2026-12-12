@@ -4987,6 +4987,53 @@ test('each one-store cart opens to the parts that store carries, with links, and
   ]);
 });
 
+/** The Where to Buy build with each part still to buy given these offers (a slot not named gets none). Made-up prices only. */
+function oneStoreFixture(offers: Record<string, Offer[]>) {
+  const f = whereToBuyFixture();
+  const slotOf = new Map(['trigger', 'grip', 'barrel', 'handguard'].map((s) => [f.at(s).id, s]));
+  const platform: Platform = { ...f.platform, parts: f.platform.parts.map((x) => (slotOf.has(x.id) ? { ...x, offers: offers[slotOf.get(x.id)!] ?? [] } : x)) };
+  const build = toBuild(platform, f.sel);
+  return { platform, sel: f.sel, chosen: BuyList.buyRows(platform, build, ownedOf(f.sel)).map((r: { part: Part }) => r.part) as Part[] };
+}
+/** The one-store card's rows as [store, count, total], or null when the card isn't drawn. */
+const oneStoreRows = (platform: Platform, sel: Selection) => {
+  const card = strip(summaryHtml(platform, sel)).match(/<section class="card"><h2 class="card-title">Buy It All from One Store<\/h2>.*?<\/section>/)?.[0];
+  return card === undefined ? null : [...card.matchAll(/<tr>(.*?)<\/tr>/g)].map((r) => [...r[1].matchAll(/<td[^>]*>(.*?)<\/td>/g)]
+    .map((m) => m[1].replace(/<small.*?<\/small>|<span class="chev".*?<\/span>/g, '').replace(/<[^>]+>/g, '')));
+};
+
+test('a store that has none of the parts in stock gets no one-store row, and a store with one part still shows "1 of N"', () => {
+  const at = '2026-10-30T08:00:00Z';
+  const { platform, sel, chosen } = oneStoreFixture({
+    trigger: [{ retailer: 'FAX', price: 100, inStock: true, checkedAt: at }, { retailer: 'BRN', price: 130, inStock: false, checkedAt: at }],
+    grip: [{ retailer: 'NOPE', price: 20, inStock: true, checkedAt: at }, { retailer: 'BRN', price: 25, inStock: false, checkedAt: at }],
+    barrel: [{ retailer: 'NOPE', price: 90, inStock: true, checkedAt: at }],
+  });
+  assert.equal(chosen.length, 4);
+  // Brownells lists two of the parts, both out of stock: no row. Faxon has one in stock: its row stays, after NOPE's two.
+  const carts = singleRetailerCarts(chosen);
+  assert.deepEqual(carts.map((c) => [c.retailer, c.carried, c.total]), [['NOPE', 2, 110], ['FAX', 1, 100]]);
+  for (const c of carts) assert.equal(c.items.length + c.missing.length, chosen.length, c.retailer);
+  assert.deepEqual(oneStoreRows(platform, sel), [['NOPE', '2 of 4', '$110.00'], ['Faxon Firearms', '1 of 4', '$100.00']]);
+  // A store whose only offer is out of stock, alone: no row at all.
+  assert.deepEqual(singleRetailerCarts([chosen[1]].map((x) => ({ ...x, offers: [{ retailer: 'BRN', price: 25, inStock: false }] }))), []);
+});
+
+test('a build whose parts no store has in stock, or that have no price at all, has no one-store card', () => {
+  const at = '2026-10-30T08:00:00Z';
+  const cases: Record<string, Offer[]>[] = [{}, { trigger: [{ retailer: 'FAX', price: 100, inStock: false, checkedAt: at }], grip: [{ retailer: 'BRN', price: 25, inStock: false }] }];
+  for (const offers of cases) {
+    const { platform, sel, chosen } = oneStoreFixture(offers);
+    assert.equal(chosen.length, 4);
+    assert.deepEqual(singleRetailerCarts(chosen), []);
+    const html = strip(summaryHtml(platform, sel));
+    assert.equal(oneStoreRows(platform, sel), null, html);
+    // Neither the heading nor the note is drawn; the Where to Buy card still is.
+    assert.doesNotMatch(html, /Buy It All from One Store|Fewer shipments/);
+    assert.ok(html.includes('<h2 class="card-title">Where to Buy</h2>'), html);
+  }
+});
+
 /* ------------------------------------------------------------------ the error screen */
 
 const ERROR_SCREEN_TEXT = 'Something went wrong showing this page. Reload to try again. Your saved builds are still in this browser.';

@@ -195,7 +195,7 @@ export interface RetailerCart {
   items: { part: Part; offer: Offer }[];
 }
 
-/** What it costs to buy every selected part from a single retailer. */
+/** What it costs to buy every selected part from a single retailer. A store with none of the parts in stock gets no cart. */
 export function singleRetailerCarts(parts: Part[]): RetailerCart[] {
   const ids = new Set(parts.flatMap((p) => p.offers.map((o) => o.retailer)));
   return [...ids]
@@ -211,6 +211,7 @@ export function singleRetailerCarts(parts: Part[]): RetailerCart[] {
       }
       return { retailer: r, carried: parts.length - missing.length, total, missing, estimates, items };
     })
+    .filter((c) => c.carried > 0)
     .sort((a, b) => b.carried - a.carried || a.total - b.total);
 }
 
