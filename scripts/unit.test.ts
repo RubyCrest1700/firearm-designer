@@ -11539,7 +11539,7 @@ test('Compare: "Not on" takes the platform\'s own article, the one the platform 
     const [, parts] = compareTables(html);
     const cells = [...new Set(parts.rows.slice(1).map((r) => r.cells[1].text).filter((x) => x.startsWith('Not on')))];
     assert.equal(cells.length, 1, `${id}: ${cells.join(' | ')}`);
-    return cells[0];
+    return cells[0].replace(/&amp;/g, '&'); // the cell text is read from markup, so "S&W" comes back escaped
   };
   assert.equal(notOn('ar15'), 'Not on an AR-15');
   assert.equal(notOn('ar10'), 'Not on an AR-10');
