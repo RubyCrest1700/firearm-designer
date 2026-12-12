@@ -12717,3 +12717,60 @@ test('the slot tables\' option counts and price ranges still read lowest to high
     }
   }
 });
+
+// "More Fit Questions" at the foot of each guide: same platform first, then a guide on the same slot, then the same
+// maker, with ties going to the guide linked from the fewest guides so far, so every guide is reached from another.
+const relatedSlugs = (html: string) => {
+  const parts = html.split('<h2>More Fit Questions</h2>');
+  assert.equal(parts.length, 2, 'one More Fit Questions section');
+  return [...parts[1].split('</section>')[0].matchAll(/href="\/faq\/([^/"]+)\/"/g)].map((m) => m[1]);
+};
+const guideSlots = (g: (typeof GUIDES)[number]) =>
+  new Set([...g.picks, ...g.charts.flatMap((c) => ('slot' in c ? [c.slot] : [c.a, c.b]))]);
+
+test('every guide lists 4 other guides under More Fit Questions, never itself, and every guide is listed somewhere', () => {
+  const linkedFrom = new Map(GUIDES.map((g) => [g.slug, 0]));
+  for (const g of GUIDES) {
+    const slugs = relatedSlugs(guidePage(g));
+    assert.equal(slugs.length, Math.min(4, GUIDES.length - 1), g.slug);
+    assert.equal(new Set(slugs).size, slugs.length, `${g.slug} repeats a link`);
+    assert.ok(!slugs.includes(g.slug), `${g.slug} links to itself`);
+    for (const s of slugs) {
+      assert.ok(linkedFrom.has(s), `${g.slug} links to unknown ${s}`);
+      linkedFrom.set(s, linkedFrom.get(s)! + 1);
+    }
+  }
+  for (const [slug, n] of linkedFrom) assert.ok(n >= 1, `${slug} is linked from no other guide`);
+});
+
+test('the Hellcat red-dot guide lists another red-dot guide', () => {
+  const g = GUIDES.find((x) => x.slug === 'hellcat-red-dot-compatibility')!;
+  const slugs = relatedSlugs(guidePage(g));
+  const optic = slugs.filter((s) => guideSlots(GUIDES.find((x) => x.slug === s)!).has('optic'));
+  assert.ok(optic.length >= 1, slugs.join(', '));
+});
+
+test('guides list same-platform and same-topic guides before unrelated ones', () => {
+  // On the M&P and Hellcat guides, an unrelated guide (another platform, no shared slot), such as a Glock 19 one,
+  // fills a slot only when no related guide is left. The same holds for every guide.
+  for (const g of GUIDES) {
+    const mine = guideSlots(g);
+    const related = (x: (typeof GUIDES)[number]) => x.platform === g.platform || [...guideSlots(x)].some((s) => mine.has(s));
+    const available = GUIDES.filter((x) => x !== g && related(x)).length;
+    const slugs = relatedSlugs(guidePage(g));
+    const listed = slugs.filter((s) => related(GUIDES.find((x) => x.slug === s)!)).length;
+    assert.equal(listed, Math.min(available, slugs.length), `${g.slug}: ${slugs.join(', ')}`);
+    // Related guides come first in the list.
+    const flags = slugs.map((s) => related(GUIDES.find((x) => x.slug === s)!));
+    assert.deepEqual(flags, [...flags].sort((a, b) => Number(b) - Number(a)), `${g.slug} order`);
+  }
+  for (const slug of ['mp-2-0-red-dot-optic-plates', 'mp-2-0-full-size-vs-compact-parts', 'hellcat-red-dot-compatibility', 'hellcat-pro-slide-on-hellcat']) {
+    assert.ok(GUIDES.some((g) => g.slug === slug), slug);
+  }
+});
+
+test('More Fit Questions comes out the same on every build', () => {
+  const once = GUIDES.map((g) => relatedSlugs(guidePage(g)));
+  const twice = GUIDES.map((g) => relatedSlugs(guidePage(g)));
+  assert.deepEqual(twice, once);
+});
