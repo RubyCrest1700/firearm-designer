@@ -13,15 +13,40 @@ export const ALERTS_HEADING_ID = 'alerts-heading';
 /** The id of the sign-up form's error line, which the email input points at while it shows. */
 export const ALERTS_ERROR_ID = 'alert-email-error';
 
+type FocusPage = Pick<Document, 'activeElement' | 'body' | 'getElementById'>;
+
+/**
+ * Whether code may still move the focus to the alerts panel's heading, after an answer that took a while: the focus
+ * is on nothing (the page's body), or still inside the alerts panel. Anywhere else, the visitor has moved on.
+ */
+function alertsFocusFree(doc: FocusPage) {
+  const at = doc.activeElement;
+  if (!at || at === doc.body) return true;
+  const panel = doc.getElementById(ALERTS_HEADING_ID)?.closest('section');
+  return !!panel && panel.contains(at);
+}
+
 /**
  * Runs a sign-up or Turn Off. When it works, the heading of the panel that replaces the form (and the button that had
- * the focus) takes the focus, so it isn't lost to the page. Returns the error to show, or null.
+ * the focus) takes the focus, so it isn't lost to the page, unless the visitor has moved the focus elsewhere while it
+ * ran. Returns the error to show (its own words when it has text, else the general line), or null.
  */
-export async function alertsAction(run: () => Promise<void>, focus: (ids: readonly string[]) => void): Promise<string | null> {
-  try { await run(); } catch (err) { return (err as Error).message; }
-  focus([ALERTS_HEADING_ID]);
+export async function alertsAction(run: () => Promise<void>, focus: (ids: readonly string[]) => void, doc: FocusPage): Promise<string | null> {
+  try { await run(); } catch (err) {
+    const message = (err as { message?: unknown } | null | undefined)?.message;
+    return typeof message === 'string' && message ? message : 'Something went wrong. Please try again.';
+  }
+  if (alertsFocusFree(doc)) focus([ALERTS_HEADING_ID]);
   return null;
 }
+
+/** A failed sign-up or Turn Off, with the panel it came from (the signup then: its token and whether it was confirmed). */
+export type AlertsFailure = { panel: string; message: string };
+const alertsPanelOf = (signup: AlertSignup | null) => (signup ? `${signup.token} ${signup.confirmed}` : '');
+export const alertsFailure = (signup: AlertSignup | null, message: string): AlertsFailure => ({ panel: alertsPanelOf(signup), message });
+/** The error to show: only one from the panel now on the page, so an old Turn Off error never marks the email input. */
+export const alertsErrorFor = (failed: AlertsFailure | null, signup: AlertSignup | null) =>
+  failed && failed.panel === alertsPanelOf(signup) ? failed.message : null;
 
 /** Email alerts for every saved build in this browser: sign up, waiting to confirm, or on. */
 export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, onStop }: {
@@ -31,8 +56,16 @@ export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, on
 }) {
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<AlertsFailure | null>(null);
+  const error = alertsErrorFor(failed, signup);
   const focusLater = useFocusLater();
+  const act = async (run: () => Promise<void>) => {
+    const at = signup;
+    setBusy(true); setFailed(null);
+    const message = await alertsAction(run, focusLater, document);
+    setFailed(message === null ? null : alertsFailure(at, message));
+    setBusy(false);
+  };
   useEffect(() => {
     if (!signup || signup.confirmed) return;
     const onFocus = () => onRefresh();
@@ -49,11 +82,7 @@ export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, on
           : <>We sent a link to <b>{signup.email}</b>. Press it to turn on price alerts.</>}</p>
         {behind && <p className="alerts-behind" role="status">{ALERTS_BEHIND}</p>}
       </div>
-      <button className="btn ghost" disabled={busy} onClick={async () => {
-        setBusy(true); setError(null);
-        setError(await alertsAction(onStop, focusLater));
-        setBusy(false);
-      }}>{signup.confirmed ? 'Turn Off' : 'Cancel'}</button>
+      <button className="btn ghost" disabled={busy} onClick={() => void act(onStop)}>{signup.confirmed ? 'Turn Off' : 'Cancel'}</button>
       {error && <p className="form-error" role="alert">{error}</p>}
     </section>
   );
@@ -63,11 +92,9 @@ export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, on
         <h2 id={ALERTS_HEADING_ID} tabIndex={-1}>Get Price Alerts by Email</h2>
         <p>{hasBuilds ? 'We\'ll email you when parts in your saved builds get cheaper or more expensive.' : 'Save a build, then get an email when its parts get cheaper or more expensive.'} One email a day at most, only when something changed. We only use your address for these alerts. See our <a href="/privacy/">Privacy Policy</a>.</p>
       </div>
-      <form onSubmit={async (e) => {
+      <form onSubmit={(e) => {
         e.preventDefault();
-        setBusy(true); setError(null);
-        setError(await alertsAction(() => onSignUp(email.trim()), focusLater));
-        setBusy(false);
+        void act(() => onSignUp(email.trim()));
       }}>
         <label className="sr" htmlFor="alert-email">Email address</label>
         <input id="alert-email" type="email" required autoComplete="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254}
