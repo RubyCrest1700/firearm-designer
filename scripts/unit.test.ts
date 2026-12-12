@@ -12717,3 +12717,70 @@ test('the slot tables\' option counts and price ranges still read lowest to high
     }
   }
 });
+
+// "More Fit Questions" at the foot of each guide: same platform first, then a guide on the same slot, then the same
+// maker, with ties going to the guide linked from the fewest guides so far, so every guide is reached from another.
+const relatedSlugs = (html: string) => {
+  const parts = html.split('<h2>More Fit Questions</h2>');
+  assert.equal(parts.length, 2, 'one More Fit Questions section');
+  return [...parts[1].split('</section>')[0].matchAll(/href="\/faq\/([^/"]+)\/"/g)].map((m) => m[1]);
+};
+const guideSlots = (g: (typeof GUIDES)[number]) =>
+  new Set([...g.picks, ...g.charts.flatMap((c) => ('slot' in c ? [c.slot] : [c.a, c.b]))]);
+
+test('every guide lists 4 other guides under More Fit Questions, never itself, and every guide is listed somewhere', () => {
+  const linkedFrom = new Map(GUIDES.map((g) => [g.slug, 0]));
+  for (const g of GUIDES) {
+    const slugs = relatedSlugs(guidePage(g));
+    assert.equal(slugs.length, Math.min(4, GUIDES.length - 1), g.slug);
+    assert.equal(new Set(slugs).size, slugs.length, `${g.slug} repeats a link`);
+    assert.ok(!slugs.includes(g.slug), `${g.slug} links to itself`);
+    for (const s of slugs) {
+      assert.ok(linkedFrom.has(s), `${g.slug} links to unknown ${s}`);
+      linkedFrom.set(s, linkedFrom.get(s)! + 1);
+    }
+  }
+  for (const [slug, n] of linkedFrom) assert.ok(n >= 1, `${slug} is linked from no other guide`);
+});
+
+const guideBySlugRel = (slug: string) => GUIDES.find((x) => x.slug === slug)!;
+const guideFamily = (g: (typeof GUIDES)[number]) => PAGE_VIEWS.find((v) => v.pageId === g.platform)!.family;
+
+test('the Hellcat red-dot guide lists red-dot guides from at least two other platforms', () => {
+  // The old ranking reached only the Glock red-dot guide, by GUIDES order.
+  const slugs = relatedSlugs(guidePage(guideBySlugRel('hellcat-red-dot-compatibility')));
+  const optic = slugs.filter((s) => guideBySlugRel(s).platform !== 'hellcat' && guideSlots(guideBySlugRel(s)).has('optic'));
+  assert.ok(optic.length >= 2, slugs.join(', '));
+});
+
+test('guides list same-platform, then same-family same-topic, then other same-family guides, and never another family while their own has enough', () => {
+  // Tier 3: same platform. Tier 2: same family (Rifle or Pistol) and a shared slot. Tier 1: same family. Tier 0: another family.
+  for (const g of GUIDES) {
+    const mine = guideSlots(g);
+    const tier = (x: (typeof GUIDES)[number]) =>
+      x.platform === g.platform ? 3 : guideFamily(x) !== guideFamily(g) ? 0 : [...guideSlots(x)].some((s) => mine.has(s)) ? 2 : 1;
+    const slugs = relatedSlugs(guidePage(g));
+    const listed = slugs.map((s) => tier(guideBySlugRel(s)));
+    const best = GUIDES.filter((x) => x !== g).map(tier).sort((a, b) => b - a).slice(0, slugs.length);
+    assert.deepEqual(listed, best, `${g.slug}: ${slugs.join(', ')}`);
+    const sameFamily = GUIDES.filter((x) => x !== g && guideFamily(x) === guideFamily(g)).length;
+    if (sameFamily >= 4) for (const s of slugs) assert.equal(guideFamily(guideBySlugRel(s)), guideFamily(g), `${g.slug} links ${s} from another family`);
+  }
+});
+
+test('a guide that is not in GUIDES fails the page build instead of showing no related guides', () => {
+  assert.throws(() => guidePage({ ...GUIDES[0], slug: 'not-a-guide' }), /not-a-guide is not in GUIDES/);
+  // A copy of a real guide (as the picks tests use) gets that guide's own links.
+  assert.deepEqual(relatedSlugs(guidePage({ ...GUIDES[0] })), relatedSlugs(guidePage(GUIDES[0])));
+});
+
+test('More Fit Questions: exact lists for a pistol, a Sig, a rifle and a Glock guide', () => {
+  // Pinned so a change to the ranking (dropping the maker term, reordering the tiers, the tie rule) shows up here.
+  const pins: Record<string, string[]> = {
+    'mp-2-0-full-size-vs-compact-parts': ['mp-2-0-red-dot-optic-plates', 'sig-p365-slide-grip-compatibility', 'sig-p320-red-dot-compatibility', 'glock-20-vs-21-parts-compatibility'],
+    'sig-p320-grip-module-compatibility': ['sig-p320-red-dot-compatibility', 'sig-p365-slide-grip-compatibility', 'glock-43x-48-slide-swap', 'mp-2-0-red-dot-optic-plates'],
+    'ar-10-dpms-vs-armalite': ['ar-9-glock-vs-colt-magazines', 'ar-9-handguard-length-chart', 'ar-9-last-round-bolt-hold-open', 'ar-15-barrel-compatibility'],
+    'glock-43x-48-slide-swap': ['glock-20-vs-21-parts-compatibility', 'glock-20-red-dot-mos', 'glock-19-slide-compatibility', 'glock-red-dot-footprints'],
+  };
+  for (const [slug, want] of Object.entries(pins)) assert.deepEqual(relatedSlugs(guidePage(guideBySlugRel(slug))), want, slug);
+});
