@@ -1,7 +1,7 @@
 import type { Build, Platform } from './types';
 
 /** Slots that aren't on the gun when you carry it. */
-const OFF_GUN = new Set(['case', 'holster']);
+export const OFF_GUN = new Set(['case', 'holster']);
 
 export interface BuildWeight {
   oz: number;
