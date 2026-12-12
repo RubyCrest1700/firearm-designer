@@ -12800,17 +12800,20 @@ test('the alerts panel heading takes the focus after a sign-up or Turn Off works
   // keeps it where it is and gives its error.
   const focused: (readonly string[])[] = [];
   const focus = (ids: readonly string[]) => focused.push(ids);
-  assert.equal(await SavedForms.alertsAction(async () => {}, focus), null);
+  // The focus is on nothing (the page) once the form it was in is gone.
+  const onPage = { body: {}, activeElement: null, getElementById: () => null } as unknown as Document;
+  assert.equal(await SavedForms.alertsAction(async () => {}, focus, onPage), null);
   assert.deepEqual(focused, [[ID]]);
-  assert.equal(await SavedForms.alertsAction(async () => { throw new Error('That email address doesn\'t look right.'); }, focus), 'That email address doesn\'t look right.');
+  assert.equal(await SavedForms.alertsAction(async () => { throw new Error('That email address doesn\'t look right.'); }, focus, onPage), 'That email address doesn\'t look right.');
   assert.deepEqual(focused, [[ID]]);
   // The focus moves only once the action has finished (the new panel is drawn by then).
   let done = false;
-  await SavedForms.alertsAction(async () => { await Promise.resolve(); done = true; }, () => assert.ok(done));
+  await SavedForms.alertsAction(async () => { await Promise.resolve(); done = true; }, () => assert.ok(done), onPage);
   // Both buttons go through it, sign-up and Turn Off (or Cancel).
   const src = readFileSync('src/SavedPage.tsx', 'utf8').replace(/\r\n/g, '\n');
-  assert.ok(src.includes('setError(await alertsAction(onStop, focusLater));'), 'Turn Off');
-  assert.ok(src.includes('setError(await alertsAction(() => onSignUp(email.trim()), focusLater));'), 'sign-up');
+  assert.ok(src.includes('const message = await alertsAction(run, focusLater, document);'));
+  assert.ok(src.includes('onClick={() => void act(onStop)}'), 'Turn Off');
+  assert.ok(src.includes('void act(() => onSignUp(email.trim()));'), 'sign-up');
   // The error line is tied to the input while it shows, and the input is marked invalid only then.
   assert.ok(src.includes('aria-invalid={error ? true : undefined} aria-describedby={error ? ALERTS_ERROR_ID : undefined}'));
   assert.ok(src.includes('{error && <p className="form-error" id={ALERTS_ERROR_ID} role="alert">{error}</p>}'));
@@ -12918,4 +12921,62 @@ test('feedback: still sends, with no time limit, where AbortSignal.timeout does 
   const sends: { signal?: AbortSignal }[] = [];
   await feedbackRun((_, init) => { sends.push(init); return answer(200, { ok: true }); }).send();
   assert.ok(sends[0].signal instanceof AbortSignal);
+});
+
+test('alerts: a sign-up or Turn Off that works leaves the focus alone when the visitor has moved it out of the panel', async () => {
+  const ID = 'alerts-heading';
+  // A made-up page: the alerts section, something inside it, and something elsewhere.
+  const body = { name: 'body' };
+  const inside = { name: 'button in the panel' };
+  const outside = { name: 'link elsewhere' };
+  const section = { contains: (el: unknown) => el === inside };
+  const heading = { closest: (q: string) => (q === 'section' ? section : null) };
+  const page = (activeElement: unknown, drawn = true) =>
+    ({ body, activeElement, getElementById: (id: string) => (id === ID && drawn ? heading : null) }) as unknown as Document;
+  const moved = async (doc: Document) => {
+    const focused: (readonly string[])[] = [];
+    assert.equal(await SavedForms.alertsAction(async () => {}, (ids) => focused.push(ids), doc), null);
+    return focused;
+  };
+  // Focus on the page, on nothing, or still in the panel: the heading takes it.
+  assert.deepEqual(await moved(page(body)), [[ID]]);
+  assert.deepEqual(await moved(page(null)), [[ID]]);
+  assert.deepEqual(await moved(page(inside)), [[ID]]);
+  // The visitor has moved on while the answer came: the focus stays where they put it.
+  assert.deepEqual(await moved(page(outside)), []);
+  assert.deepEqual(await moved(page(outside, false)), []);
+  // A failure never moves it.
+  const focused: unknown[] = [];
+  await SavedForms.alertsAction(async () => { throw new Error('No.'); }, (ids) => focused.push(ids), page(body));
+  assert.deepEqual(focused, []);
+});
+
+test('alerts: a failure with no text reason shows the general line, never an empty error', async () => {
+  const onPage = { body: {}, activeElement: null, getElementById: () => null } as unknown as Document;
+  const shown = (thrown: unknown) => SavedForms.alertsAction(async () => { throw thrown; }, noop, onPage);
+  for (const thrown of [new Error(''), {}, { message: 42 }, { message: { a: 1 } }, null, undefined, 'text', 7])
+    assert.equal(await shown(thrown), 'Something went wrong. Please try again.', String(thrown));
+  assert.equal(await shown(new Error('That email address doesn\'t look right.')), 'That email address doesn\'t look right.');
+  assert.equal(await shown({ message: 'Too many sign-ups. Try again later.' }), 'Too many sign-ups. Try again later.');
+});
+
+test('alerts: an error belongs to the panel it came from, so a Turn Off error never marks the sign-up email invalid', () => {
+  const on = { ...signupX, confirmed: true };
+  // A Turn Off that failed while alerts were on.
+  const failed = SavedForms.alertsFailure(on, 'Something went wrong. Please try again.');
+  assert.equal(SavedForms.alertsErrorFor(failed, on), 'Something went wrong. Please try again.');
+  assert.equal(SavedForms.alertsErrorFor(failed, { ...on }), 'Something went wrong. Please try again.', 'the same signup read again');
+  // Alerts turned off another way (another tab, the link expired), confirmed, or replaced: the error goes.
+  assert.equal(SavedForms.alertsErrorFor(failed, null), null);
+  assert.equal(SavedForms.alertsErrorFor(SavedForms.alertsFailure(signupX, 'x'), on), null);
+  assert.equal(SavedForms.alertsErrorFor(failed, { ...on, token: 'another-token' }), null);
+  // A sign-up that failed stays shown on the sign-up form, and goes once a signup exists.
+  const signUpFailed = SavedForms.alertsFailure(null, 'That email address doesn\'t look right.');
+  assert.equal(SavedForms.alertsErrorFor(signUpFailed, null), 'That email address doesn\'t look right.');
+  assert.equal(SavedForms.alertsErrorFor(signUpFailed, signupX), null);
+  assert.equal(SavedForms.alertsErrorFor(null, null), null);
+  // The panel shows only that error; the input's invalid mark and description follow it.
+  const src = readFileSync('src/SavedPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes('const error = alertsErrorFor(failed, signup);'));
+  assert.ok(src.includes('setFailed(message === null ? null : alertsFailure(at, message));'));
 });
