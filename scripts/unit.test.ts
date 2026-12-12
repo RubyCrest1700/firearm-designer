@@ -12628,3 +12628,159 @@ test('Compare: an own-part mark for a slot the platform does not have holds back
   assert.ok(rows.get('Weight, Unloaded')![0].text.endsWith(`${formatWeight(fb.weight.oz - fa.weight.oz, true)} lighter`), rows.get('Weight, Unloaded')![0].text);
   assert.ok(rows.get('Full Price, New')![0].text.endsWith(`${money(fb.full - fa.full)} less`), rows.get('Full Price, New')![0].text);
 });
+
+/* ------------------------------------------------------------------ unpriced parts last ("cheapest first") */
+
+// The slot tables on the platform and model pages, as [slot heading, [part id, priced?][]], in page order.
+const slotTables = (html: string) =>
+  [...html.matchAll(/<section class="slot">\s*<h3>([^<]*)<\/h3>([\s\S]*?)<\/section>/g)].map(
+    ([, name, body]) => [name, [...body.matchAll(/<tr><th scope="row"><span id="pn-([^"]+)">[\s\S]*?<td>(<p class="price">)?/g)].map(([, id, priced]) => [id, !!priced] as const)] as const,
+  );
+// The cards under "Parts Worth a Look" on a guide page, by part id.
+const pickIds = (html: string) => {
+  const section = html.match(/<h2>Parts Worth a Look<\/h2>([\s\S]*?)<\/section>/)![1];
+  return [...section.matchAll(/<p class="pname" id="pn-([^"]+)">/g)].map(([, id]) => id);
+};
+const offerAt = (price: number) => [{ retailer: 'BRN', price, inStock: true }];
+
+test('slot tables put parts with no price last, keeping the catalog order among the unpriced and among equal prices', () => {
+  const view = PAGE_VIEWS.find((v) => v.pageId === 'ar9')!;
+  const bcgs = view.parts.filter((x) => x.slot === 'bcg');
+  assert.ok(bcgs.length >= 5, 'five AR-9 bolts to work with');
+  // Catalog order: no price, $300, no price, $100, $100. Cheapest first, the two $100s in catalog order, the
+  // two with no price after every priced part, also in catalog order.
+  const prices = [undefined, 300, undefined, 100, 100];
+  const made = bcgs.slice(0, 5).map((x, i) => ({ ...x, offers: prices[i] == null ? [] : offerAt(prices[i]!) }));
+  const synthetic = { ...view, parts: [...view.parts.filter((x) => x.slot !== 'bcg'), ...made] };
+  const table = slotTables(platformPage(synthetic)).find(([name]) => name === 'Bolt Carrier Group')!;
+  assert.ok(table, 'the bolt table');
+  const ids = made.map((x) => x.id);
+  assert.deepEqual(table[1], [[ids[3], true], [ids[4], true], [ids[1], true], [ids[0], false], [ids[2], false]]);
+  // The range text still reads lowest to highest priced part.
+  assert.ok(platformPage(synthetic).includes(`5 options, ${money(100)} to ${money(300)}`), 'range text');
+});
+
+test('the guide picks fallback puts parts with no price last', () => {
+  // A slot with no Pick parts shows its three cheapest parts. Here the AR-9 bolts have no picks and the first two
+  // in catalog order have no price, so they go after the priced ones (and drop off the three-card list).
+  const view = PAGE_VIEWS.find((v) => v.pageId === 'ar9')!;
+  const saved = view.parts;
+  const bcgs = saved.filter((x) => x.slot === 'bcg');
+  const prices = [undefined, undefined, 250, 150, 200];
+  const made = bcgs.slice(0, 5).map((x, i) => ({ ...x, pick: undefined, offers: prices[i] == null ? [] : offerAt(prices[i]!) }));
+  const guide = { ...GUIDES[0], platform: 'ar9', charts: [], picks: ['bcg'] };
+  try {
+    view.parts = [...saved.filter((x) => x.slot !== 'bcg'), ...made];
+    assert.deepEqual(pickIds(guidePage(guide)), [made[3].id, made[4].id, made[2].id]);
+    // With only one priced bolt, the two with no price follow it, in catalog order.
+    view.parts = [...saved.filter((x) => x.slot !== 'bcg'), ...made.slice(0, 2), made[3]];
+    assert.deepEqual(pickIds(guidePage(guide)), [made[3].id, made[0].id, made[1].id]);
+  } finally {
+    view.parts = saved;
+  }
+  assert.equal(PAGE_VIEWS.find((v) => v.pageId === 'ar9')!.parts, saved);
+});
+
+test('on the real pages, no slot table lists a part with no price above a priced one', () => {
+  for (const v of PAGE_VIEWS)
+    for (const [name, rows] of slotTables(platformPage(v))) {
+      const firstUnpriced = rows.findIndex(([, priced]) => !priced);
+      if (firstUnpriced >= 0) assert.deepEqual(rows.slice(firstUnpriced).filter(([, priced]) => priced), [], `${v.pageId} ${name}`);
+      // Among the unpriced, catalog order.
+      const unpriced = rows.filter(([, priced]) => !priced).map(([id]) => id);
+      assert.deepEqual(unpriced, v.parts.filter((x) => unpriced.includes(x.id)).map((x) => x.id), `${v.pageId} ${name} unpriced order`);
+    }
+  // The tables that led with a part with no price before this fix: the AR-9 bolts and the Glock optic plates
+  // (the Glock builder page and its seven model pages). Their first row has a price whenever any of their parts has one.
+  const first = (pageId: string, slot: string, heading: string) => {
+    const v = PAGE_VIEWS.find((x) => x.pageId === pageId)!;
+    const table = slotTables(platformPage(v)).find(([name]) => name === heading)!;
+    assert.ok(table, `${pageId} ${heading}`);
+    if (v.parts.some((x) => x.slot === slot && bestOffer(x))) assert.equal(table[1][0][1], true, `${pageId} ${heading} first row`);
+  };
+  first('ar9', 'bcg', 'Bolt Carrier Group');
+  for (const id of ['glock9', 'glock17', 'glock19', 'glock19x', 'glock26', 'glock34', 'glock45', 'glock47']) first(id, 'plate', 'Optic Plate');
+});
+
+test('the slot tables\' option counts and price ranges still read lowest to highest priced part', () => {
+  for (const pageId of ['ar15', 'ar9', 'ar10', 'glock19', 'glock20', 'hellcat']) {
+    const v = PAGE_VIEWS.find((x) => x.pageId === pageId)!;
+    const html = platformPage(v);
+    for (const slot of v.slots) {
+      const parts = v.parts.filter((x) => x.slot === slot.id);
+      if (!parts.length) continue;
+      const prices = parts.map((x) => bestOffer(x)?.price).filter((n): n is number => n != null);
+      const lo = Math.min(...prices);
+      const hi = Math.max(...prices);
+      const range = !prices.length ? '' : lo === hi ? `, ${money(lo)}` : `, ${money(lo)} to ${money(hi)}`;
+      assert.ok(html.includes(`<p class="muted">${parts.length} option${parts.length > 1 ? 's' : ''}${range}`), `${pageId} ${slot.id}`);
+    }
+  }
+});
+
+// "More Fit Questions" at the foot of each guide: same platform first, then a guide on the same slot, then the same
+// maker, with ties going to the guide linked from the fewest guides so far, so every guide is reached from another.
+const relatedSlugs = (html: string) => {
+  const parts = html.split('<h2>More Fit Questions</h2>');
+  assert.equal(parts.length, 2, 'one More Fit Questions section');
+  return [...parts[1].split('</section>')[0].matchAll(/href="\/faq\/([^/"]+)\/"/g)].map((m) => m[1]);
+};
+const guideSlots = (g: (typeof GUIDES)[number]) =>
+  new Set([...g.picks, ...g.charts.flatMap((c) => ('slot' in c ? [c.slot] : [c.a, c.b]))]);
+
+test('every guide lists 4 other guides under More Fit Questions, never itself, and every guide is listed somewhere', () => {
+  const linkedFrom = new Map(GUIDES.map((g) => [g.slug, 0]));
+  for (const g of GUIDES) {
+    const slugs = relatedSlugs(guidePage(g));
+    assert.equal(slugs.length, Math.min(4, GUIDES.length - 1), g.slug);
+    assert.equal(new Set(slugs).size, slugs.length, `${g.slug} repeats a link`);
+    assert.ok(!slugs.includes(g.slug), `${g.slug} links to itself`);
+    for (const s of slugs) {
+      assert.ok(linkedFrom.has(s), `${g.slug} links to unknown ${s}`);
+      linkedFrom.set(s, linkedFrom.get(s)! + 1);
+    }
+  }
+  for (const [slug, n] of linkedFrom) assert.ok(n >= 1, `${slug} is linked from no other guide`);
+});
+
+const guideBySlugRel = (slug: string) => GUIDES.find((x) => x.slug === slug)!;
+const guideFamily = (g: (typeof GUIDES)[number]) => PAGE_VIEWS.find((v) => v.pageId === g.platform)!.family;
+
+test('the Hellcat red-dot guide lists red-dot guides from at least two other platforms', () => {
+  // The old ranking reached only the Glock red-dot guide, by GUIDES order.
+  const slugs = relatedSlugs(guidePage(guideBySlugRel('hellcat-red-dot-compatibility')));
+  const optic = slugs.filter((s) => guideBySlugRel(s).platform !== 'hellcat' && guideSlots(guideBySlugRel(s)).has('optic'));
+  assert.ok(optic.length >= 2, slugs.join(', '));
+});
+
+test('guides list same-platform, then same-family same-topic, then other same-family guides, and never another family while their own has enough', () => {
+  // Tier 3: same platform. Tier 2: same family (Rifle or Pistol) and a shared slot. Tier 1: same family. Tier 0: another family.
+  for (const g of GUIDES) {
+    const mine = guideSlots(g);
+    const tier = (x: (typeof GUIDES)[number]) =>
+      x.platform === g.platform ? 3 : guideFamily(x) !== guideFamily(g) ? 0 : [...guideSlots(x)].some((s) => mine.has(s)) ? 2 : 1;
+    const slugs = relatedSlugs(guidePage(g));
+    const listed = slugs.map((s) => tier(guideBySlugRel(s)));
+    const best = GUIDES.filter((x) => x !== g).map(tier).sort((a, b) => b - a).slice(0, slugs.length);
+    assert.deepEqual(listed, best, `${g.slug}: ${slugs.join(', ')}`);
+    const sameFamily = GUIDES.filter((x) => x !== g && guideFamily(x) === guideFamily(g)).length;
+    if (sameFamily >= 4) for (const s of slugs) assert.equal(guideFamily(guideBySlugRel(s)), guideFamily(g), `${g.slug} links ${s} from another family`);
+  }
+});
+
+test('a guide that is not in GUIDES fails the page build instead of showing no related guides', () => {
+  assert.throws(() => guidePage({ ...GUIDES[0], slug: 'not-a-guide' }), /not-a-guide is not in GUIDES/);
+  // A copy of a real guide (as the picks tests use) gets that guide's own links.
+  assert.deepEqual(relatedSlugs(guidePage({ ...GUIDES[0] })), relatedSlugs(guidePage(GUIDES[0])));
+});
+
+test('More Fit Questions: exact lists for a pistol, a Sig, a rifle and a Glock guide', () => {
+  // Pinned so a change to the ranking (dropping the maker term, reordering the tiers, the tie rule) shows up here.
+  const pins: Record<string, string[]> = {
+    'mp-2-0-full-size-vs-compact-parts': ['mp-2-0-red-dot-optic-plates', 'sig-p365-slide-grip-compatibility', 'sig-p320-red-dot-compatibility', 'glock-20-vs-21-parts-compatibility'],
+    'sig-p320-grip-module-compatibility': ['sig-p320-red-dot-compatibility', 'sig-p365-slide-grip-compatibility', 'glock-43x-48-slide-swap', 'mp-2-0-red-dot-optic-plates'],
+    'ar-10-dpms-vs-armalite': ['ar-9-glock-vs-colt-magazines', 'ar-9-handguard-length-chart', 'ar-9-last-round-bolt-hold-open', 'ar-15-barrel-compatibility'],
+    'glock-43x-48-slide-swap': ['glock-20-vs-21-parts-compatibility', 'glock-20-red-dot-mos', 'glock-19-slide-compatibility', 'glock-red-dot-footprints'],
+  };
+  for (const [slug, want] of Object.entries(pins)) assert.deepEqual(relatedSlugs(guidePage(guideBySlugRel(slug))), want, slug);
+});

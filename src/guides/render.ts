@@ -211,7 +211,7 @@ function picksHtml(platform: PageView, slots: string[]) {
     .map((slot) => {
       const all = platform.parts.filter((p) => p.slot === slot);
       const picked = all.filter((p) => p.pick).sort((x, y) => TIERS.indexOf(x.pick!.tier) - TIERS.indexOf(y.pick!.tier));
-      const list = picked.length ? picked : [...all].sort((x, y) => (bestOffer(x)?.price ?? 0) - (bestOffer(y)?.price ?? 0)).slice(0, 3);
+      const list = picked.length ? picked : partsByPrice(all).slice(0, 3);
       const name = platform.slots.find((s) => s.id === slot)?.name ?? slot;
       return `
       <h3>${esc(titleCase(name))}</h3>
@@ -385,11 +385,41 @@ export function guidePage(g: Guide) {
   });
 }
 
+/** The slots a guide is about: its picks and the slots its charts check. */
+const guideSlots = (g: Guide) => new Set([...g.picks, ...g.charts.flatMap((c) => ('slot' in c ? [c.slot] : [c.a, c.b]))]);
+
+let relatedCache: Map<Guide, Guide[]> | undefined;
+/**
+ * Each guide's 4 "More Fit Questions" links, worked out once over all guides in GUIDES order: the same platform first,
+ * then, within the same family (rifle or pistol), a guide on a slot it shares, then the same maker, then any other.
+ * Another family's guides fill in only when the family has too few. Ties go to the guide linked from the fewest
+ * guides so far (then GUIDES order), so every guide is linked from another and the result is the same on every build.
+ */
+function relatedGuides(g: Guide) {
+  if (!relatedCache) {
+    relatedCache = new Map();
+    const linkedFrom = new Map(GUIDES.map((x) => [x, 0]));
+    for (const h of GUIDES) {
+      const { maker, family } = platformOf(h.platform);
+      const slots = guideSlots(h);
+      const kin = (x: Guide) =>
+        0.5 + 2 * Number([...guideSlots(x)].some((s) => slots.has(s))) + Number(platformOf(x.platform).maker === maker);
+      const score = (x: Guide) => 4 * Number(x.platform === h.platform) + (platformOf(x.platform).family === family ? kin(x) : 0);
+      const picked = GUIDES.filter((x) => x !== h)
+        .sort((x, y) => score(y) - score(x) || linkedFrom.get(x)! - linkedFrom.get(y)! || GUIDES.indexOf(x) - GUIDES.indexOf(y))
+        .slice(0, 4);
+      for (const x of picked) linkedFrom.set(x, linkedFrom.get(x)! + 1);
+      relatedCache.set(h, picked);
+    }
+  }
+  // By slug (each guide's own URL), so a test's copy of a guide gets that guide's links.
+  const picked = relatedCache.get(GUIDES.find((x) => x.slug === g.slug)!);
+  if (!picked) throw new Error(`Guide ${g.slug} is not in GUIDES`);
+  return picked;
+}
+
 function relatedHtml(g: Guide) {
-  const maker = platformOf(g.platform).maker;
-  // Same platform first, then the same maker's other platforms.
-  const same = (x: Guide) => 2 * Number(x.platform === g.platform) + Number(platformOf(x.platform).maker === maker);
-  const others = GUIDES.filter((x) => x !== g).sort((x, y) => same(y) - same(x)).slice(0, 4);
+  const others = relatedGuides(g);
   return `<section><h2>More Fit Questions</h2><ul class="guide-list">${others.map((x) => `<li><a href="/faq/${x.slug}/">${esc(x.h1)}</a></li>`).join('')}</ul></section>`;
 }
 
@@ -502,7 +532,9 @@ export const PAGE_VIEWS: PageView[] = PLATFORMS.flatMap((p) => [
 export const platformSlug = (p: Platform & { pageId?: string }) =>
   PLATFORM_SLUGS[p.pageId ?? p.id] ?? p.name.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-const partsByPrice = (parts: Part[]) => [...parts].sort((x, y) => (bestOffer(x)?.price ?? 0) - (bestOffer(y)?.price ?? 0));
+/** Cheapest first, parts with no price last (as in the builder's picker); ties keep their catalog order. */
+const sortPrice = (p: Part) => bestOffer(p)?.price ?? Infinity;
+const partsByPrice = (parts: Part[]) => [...parts].sort((x, y) => (sortPrice(x) === sortPrice(y) ? 0 : sortPrice(x) - sortPrice(y)));
 
 function starterListHtml(platform: Platform) {
   return TIERS.map((tier) => {
