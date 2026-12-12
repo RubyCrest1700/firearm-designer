@@ -12628,3 +12628,459 @@ test('Compare: an own-part mark for a slot the platform does not have holds back
   assert.ok(rows.get('Weight, Unloaded')![0].text.endsWith(`${formatWeight(fb.weight.oz - fa.weight.oz, true)} lighter`), rows.get('Weight, Unloaded')![0].text);
   assert.ok(rows.get('Full Price, New')![0].text.endsWith(`${money(fb.full - fa.full)} less`), rows.get('Full Price, New')![0].text);
 });
+
+/* ------------------------------------------------------------------ unpriced parts last ("cheapest first") */
+
+// The slot tables on the platform and model pages, as [slot heading, [part id, priced?][]], in page order.
+const slotTables = (html: string) =>
+  [...html.matchAll(/<section class="slot">\s*<h3>([^<]*)<\/h3>([\s\S]*?)<\/section>/g)].map(
+    ([, name, body]) => [name, [...body.matchAll(/<tr><th scope="row"><span id="pn-([^"]+)">[\s\S]*?<td>(<p class="price">)?/g)].map(([, id, priced]) => [id, !!priced] as const)] as const,
+  );
+// The cards under "Parts Worth a Look" on a guide page, by part id.
+const pickIds = (html: string) => {
+  const section = html.match(/<h2>Parts Worth a Look<\/h2>([\s\S]*?)<\/section>/)![1];
+  return [...section.matchAll(/<p class="pname" id="pn-([^"]+)">/g)].map(([, id]) => id);
+};
+const offerAt = (price: number) => [{ retailer: 'BRN', price, inStock: true }];
+
+test('slot tables put parts with no price last, keeping the catalog order among the unpriced and among equal prices', () => {
+  const view = PAGE_VIEWS.find((v) => v.pageId === 'ar9')!;
+  const bcgs = view.parts.filter((x) => x.slot === 'bcg');
+  assert.ok(bcgs.length >= 5, 'five AR-9 bolts to work with');
+  // Catalog order: no price, $300, no price, $100, $100. Cheapest first, the two $100s in catalog order, the
+  // two with no price after every priced part, also in catalog order.
+  const prices = [undefined, 300, undefined, 100, 100];
+  const made = bcgs.slice(0, 5).map((x, i) => ({ ...x, offers: prices[i] == null ? [] : offerAt(prices[i]!) }));
+  const synthetic = { ...view, parts: [...view.parts.filter((x) => x.slot !== 'bcg'), ...made] };
+  const table = slotTables(platformPage(synthetic)).find(([name]) => name === 'Bolt Carrier Group')!;
+  assert.ok(table, 'the bolt table');
+  const ids = made.map((x) => x.id);
+  assert.deepEqual(table[1], [[ids[3], true], [ids[4], true], [ids[1], true], [ids[0], false], [ids[2], false]]);
+  // The range text still reads lowest to highest priced part.
+  assert.ok(platformPage(synthetic).includes(`5 options, ${money(100)} to ${money(300)}`), 'range text');
+});
+
+test('the guide picks fallback puts parts with no price last', () => {
+  // A slot with no Pick parts shows its three cheapest parts. Here the AR-9 bolts have no picks and the first two
+  // in catalog order have no price, so they go after the priced ones (and drop off the three-card list).
+  const view = PAGE_VIEWS.find((v) => v.pageId === 'ar9')!;
+  const saved = view.parts;
+  const bcgs = saved.filter((x) => x.slot === 'bcg');
+  const prices = [undefined, undefined, 250, 150, 200];
+  const made = bcgs.slice(0, 5).map((x, i) => ({ ...x, pick: undefined, offers: prices[i] == null ? [] : offerAt(prices[i]!) }));
+  const guide = { ...GUIDES[0], platform: 'ar9', charts: [], picks: ['bcg'] };
+  try {
+    view.parts = [...saved.filter((x) => x.slot !== 'bcg'), ...made];
+    assert.deepEqual(pickIds(guidePage(guide)), [made[3].id, made[4].id, made[2].id]);
+    // With only one priced bolt, the two with no price follow it, in catalog order.
+    view.parts = [...saved.filter((x) => x.slot !== 'bcg'), ...made.slice(0, 2), made[3]];
+    assert.deepEqual(pickIds(guidePage(guide)), [made[3].id, made[0].id, made[1].id]);
+  } finally {
+    view.parts = saved;
+  }
+  assert.equal(PAGE_VIEWS.find((v) => v.pageId === 'ar9')!.parts, saved);
+});
+
+test('on the real pages, no slot table lists a part with no price above a priced one', () => {
+  for (const v of PAGE_VIEWS)
+    for (const [name, rows] of slotTables(platformPage(v))) {
+      const firstUnpriced = rows.findIndex(([, priced]) => !priced);
+      if (firstUnpriced >= 0) assert.deepEqual(rows.slice(firstUnpriced).filter(([, priced]) => priced), [], `${v.pageId} ${name}`);
+      // Among the unpriced, catalog order.
+      const unpriced = rows.filter(([, priced]) => !priced).map(([id]) => id);
+      assert.deepEqual(unpriced, v.parts.filter((x) => unpriced.includes(x.id)).map((x) => x.id), `${v.pageId} ${name} unpriced order`);
+    }
+  // The tables that led with a part with no price before this fix: the AR-9 bolts and the Glock optic plates
+  // (the Glock builder page and its seven model pages). Their first row has a price whenever any of their parts has one.
+  const first = (pageId: string, slot: string, heading: string) => {
+    const v = PAGE_VIEWS.find((x) => x.pageId === pageId)!;
+    const table = slotTables(platformPage(v)).find(([name]) => name === heading)!;
+    assert.ok(table, `${pageId} ${heading}`);
+    if (v.parts.some((x) => x.slot === slot && bestOffer(x))) assert.equal(table[1][0][1], true, `${pageId} ${heading} first row`);
+  };
+  first('ar9', 'bcg', 'Bolt Carrier Group');
+  for (const id of ['glock9', 'glock17', 'glock19', 'glock19x', 'glock26', 'glock34', 'glock45', 'glock47']) first(id, 'plate', 'Optic Plate');
+});
+
+test('the slot tables\' option counts and price ranges still read lowest to highest priced part', () => {
+  for (const pageId of ['ar15', 'ar9', 'ar10', 'glock19', 'glock20', 'hellcat']) {
+    const v = PAGE_VIEWS.find((x) => x.pageId === pageId)!;
+    const html = platformPage(v);
+    for (const slot of v.slots) {
+      const parts = v.parts.filter((x) => x.slot === slot.id);
+      if (!parts.length) continue;
+      const prices = parts.map((x) => bestOffer(x)?.price).filter((n): n is number => n != null);
+      const lo = Math.min(...prices);
+      const hi = Math.max(...prices);
+      const range = !prices.length ? '' : lo === hi ? `, ${money(lo)}` : `, ${money(lo)} to ${money(hi)}`;
+      assert.ok(html.includes(`<p class="muted">${parts.length} option${parts.length > 1 ? 's' : ''}${range}`), `${pageId} ${slot.id}`);
+    }
+  }
+});
+
+// "More Fit Questions" at the foot of each guide: same platform first, then a guide on the same slot, then the same
+// maker, with ties going to the guide linked from the fewest guides so far, so every guide is reached from another.
+const relatedSlugs = (html: string) => {
+  const parts = html.split('<h2>More Fit Questions</h2>');
+  assert.equal(parts.length, 2, 'one More Fit Questions section');
+  return [...parts[1].split('</section>')[0].matchAll(/href="\/faq\/([^/"]+)\/"/g)].map((m) => m[1]);
+};
+const guideSlots = (g: (typeof GUIDES)[number]) =>
+  new Set([...g.picks, ...g.charts.flatMap((c) => ('slot' in c ? [c.slot] : [c.a, c.b]))]);
+
+test('every guide lists 4 other guides under More Fit Questions, never itself, and every guide is listed somewhere', () => {
+  const linkedFrom = new Map(GUIDES.map((g) => [g.slug, 0]));
+  for (const g of GUIDES) {
+    const slugs = relatedSlugs(guidePage(g));
+    assert.equal(slugs.length, Math.min(4, GUIDES.length - 1), g.slug);
+    assert.equal(new Set(slugs).size, slugs.length, `${g.slug} repeats a link`);
+    assert.ok(!slugs.includes(g.slug), `${g.slug} links to itself`);
+    for (const s of slugs) {
+      assert.ok(linkedFrom.has(s), `${g.slug} links to unknown ${s}`);
+      linkedFrom.set(s, linkedFrom.get(s)! + 1);
+    }
+  }
+  for (const [slug, n] of linkedFrom) assert.ok(n >= 1, `${slug} is linked from no other guide`);
+});
+
+const guideBySlugRel = (slug: string) => GUIDES.find((x) => x.slug === slug)!;
+const guideFamily = (g: (typeof GUIDES)[number]) => PAGE_VIEWS.find((v) => v.pageId === g.platform)!.family;
+
+test('the Hellcat red-dot guide lists red-dot guides from at least two other platforms', () => {
+  // The old ranking reached only the Glock red-dot guide, by GUIDES order.
+  const slugs = relatedSlugs(guidePage(guideBySlugRel('hellcat-red-dot-compatibility')));
+  const optic = slugs.filter((s) => guideBySlugRel(s).platform !== 'hellcat' && guideSlots(guideBySlugRel(s)).has('optic'));
+  assert.ok(optic.length >= 2, slugs.join(', '));
+});
+
+test('guides list same-platform, then same-family same-topic, then other same-family guides, and never another family while their own has enough', () => {
+  // Tier 3: same platform. Tier 2: same family (Rifle or Pistol) and a shared slot. Tier 1: same family. Tier 0: another family.
+  for (const g of GUIDES) {
+    const mine = guideSlots(g);
+    const tier = (x: (typeof GUIDES)[number]) =>
+      x.platform === g.platform ? 3 : guideFamily(x) !== guideFamily(g) ? 0 : [...guideSlots(x)].some((s) => mine.has(s)) ? 2 : 1;
+    const slugs = relatedSlugs(guidePage(g));
+    const listed = slugs.map((s) => tier(guideBySlugRel(s)));
+    const best = GUIDES.filter((x) => x !== g).map(tier).sort((a, b) => b - a).slice(0, slugs.length);
+    assert.deepEqual(listed, best, `${g.slug}: ${slugs.join(', ')}`);
+    const sameFamily = GUIDES.filter((x) => x !== g && guideFamily(x) === guideFamily(g)).length;
+    if (sameFamily >= 4) for (const s of slugs) assert.equal(guideFamily(guideBySlugRel(s)), guideFamily(g), `${g.slug} links ${s} from another family`);
+  }
+});
+
+test('a guide that is not in GUIDES fails the page build instead of showing no related guides', () => {
+  assert.throws(() => guidePage({ ...GUIDES[0], slug: 'not-a-guide' }), /not-a-guide is not in GUIDES/);
+  // A copy of a real guide (as the picks tests use) gets that guide's own links.
+  assert.deepEqual(relatedSlugs(guidePage({ ...GUIDES[0] })), relatedSlugs(guidePage(GUIDES[0])));
+});
+
+test('More Fit Questions: exact lists for a pistol, a Sig, a rifle and a Glock guide', () => {
+  // Pinned so a change to the ranking (dropping the maker term, reordering the tiers, the tie rule) shows up here.
+  const pins: Record<string, string[]> = {
+    'mp-2-0-full-size-vs-compact-parts': ['mp-2-0-red-dot-optic-plates', 'sig-p365-slide-grip-compatibility', 'sig-p320-red-dot-compatibility', 'glock-20-vs-21-parts-compatibility'],
+    'sig-p320-grip-module-compatibility': ['sig-p320-red-dot-compatibility', 'sig-p365-slide-grip-compatibility', 'glock-43x-48-slide-swap', 'mp-2-0-red-dot-optic-plates'],
+    'ar-10-dpms-vs-armalite': ['ar-9-glock-vs-colt-magazines', 'ar-9-handguard-length-chart', 'ar-9-last-round-bolt-hold-open', 'ar-15-barrel-compatibility'],
+    'glock-43x-48-slide-swap': ['glock-20-vs-21-parts-compatibility', 'glock-20-red-dot-mos', 'glock-19-slide-compatibility', 'glock-red-dot-footprints'],
+  };
+  for (const [slug, want] of Object.entries(pins)) assert.deepEqual(relatedSlugs(guidePage(guideBySlugRel(slug))), want, slug);
+});
+
+// ---- Form focus, feedback time limit, required build name (fix/form-focus-timeout) ----
+import * as SavedForms from '../src/SavedPage';
+
+test('the alerts panel heading takes the focus after a sign-up or Turn Off works, and the error is tied to the email input', async () => {
+  const ID = 'alerts-heading';
+  assert.equal(SavedForms.ALERTS_HEADING_ID, ID);
+  // Each panel's heading can take the focus by code (not by Tab), under the one id.
+  const panel = (signup: AlertSignup | null) => strip(renderToStaticMarkup(createElement(AlertsPanel, { signup, hasBuilds: true, onSignUp: async () => {}, onRefresh: noop, onStop: async () => {} })));
+  assert.ok(panel(null).includes(`<h2 id="${ID}" tabindex="-1">Get Price Alerts by Email</h2>`));
+  assert.ok(panel(signupX).includes(`<h2 id="${ID}" tabindex="-1">Check Your Inbox</h2>`));
+  assert.ok(panel({ ...signupX, confirmed: true }).includes(`<h2 id="${ID}" tabindex="-1">Price Alert Emails Are On</h2>`));
+  // A sign-up or Turn Off that works moves the focus to the heading of the panel that replaces the form; one that fails
+  // keeps it where it is and gives its error.
+  const focused: (readonly string[])[] = [];
+  const focus = (ids: readonly string[]) => focused.push(ids);
+  // The focus is on nothing (the page) once the form it was in is gone.
+  const onPage = { body: {}, activeElement: null, getElementById: () => null } as unknown as Document;
+  assert.equal(await SavedForms.alertsAction(async () => {}, focus, onPage), null);
+  assert.deepEqual(focused, [[ID]]);
+  assert.equal(await SavedForms.alertsAction(async () => { throw new Error('That email address doesn\'t look right.'); }, focus, onPage), 'That email address doesn\'t look right.');
+  assert.deepEqual(focused, [[ID]]);
+  // The focus moves only once the action has finished (the new panel is drawn by then).
+  let done = false;
+  await SavedForms.alertsAction(async () => { await Promise.resolve(); done = true; }, () => assert.ok(done), onPage);
+  // Both buttons go through it, sign-up and Turn Off (or Cancel).
+  const src = readFileSync('src/SavedPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes('const message = await alertsAction(run, focusLater, document);'));
+  assert.ok(src.includes('onClick={() => void act(onStop)}'), 'Turn Off');
+  assert.ok(src.includes('void act(() => onSignUp(email.trim()));'), 'sign-up');
+  // The error line is tied to the input while it shows, and the input is marked invalid only then.
+  assert.ok(src.includes('aria-invalid={error ? true : undefined} aria-describedby={error ? ALERTS_ERROR_ID : undefined}'));
+  assert.ok(src.includes('{error && <p className="form-error" id={ALERTS_ERROR_ID} role="alert">{error}</p>}'));
+  assert.equal(SavedForms.ALERTS_ERROR_ID, 'alert-email-error');
+  assert.doesNotMatch(panel(null), /aria-invalid|aria-describedby/);
+});
+
+test('Save Build: the Build Name input is required, and Save as New and Cancel are not form submits', () => {
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes('<input id="build-name" value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={60} required />'));
+  // Save as New and Cancel don't submit the form, so an empty name never blocks Cancel; Update Saved Build and Save Build
+  // submit it, which is where the browser's own message shows.
+  const form = src.slice(src.indexOf('<form className="save-form" onSubmit={(e) => { e.preventDefault(); submit(!openSaved); }}>'));
+  const save = form.slice(0, form.indexOf('</form>'));
+  assert.ok(save.includes('<button type="submit" className="btn primary">Update Saved Build</button>'));
+  assert.ok(save.includes('<button type="button" className="btn" onClick={() => submit(true)}>Save as New</button>'));
+  assert.ok(save.includes('<button type="button" className="btn ghost" onClick={() => setSaving(false)}>Cancel</button>'));
+  assert.ok(save.includes('<button type="submit" className="btn primary">Save Build</button>'));
+});
+
+/**
+ * Runs public/feedback.js against a made-up page and fetch; `send()` fills the form and submits it. `abortSignal` stands
+ * in for the page's AbortSignal (null: the page has none).
+ */
+function feedbackRun(fetch: (url: string, init: { signal?: AbortSignal; body: string }) => Promise<unknown>, abortSignal: unknown = AbortSignal) {
+  const code = readFileSync('public/feedback.js', 'utf8');
+  let onSubmit: ((e: { preventDefault(): void }) => Promise<void>) | null = null;
+  const error = { textContent: '', hidden: true };
+  const button = { disabled: false, textContent: 'Send Feedback' };
+  const heading = { focused: false, focus() { heading.focused = true; } };
+  const field = (value: string) => ({ value, focus: noop, checkValidity: () => true });
+  const elements = { message: field('The handguard picker is slow.'), email: field(''), page: field(''), website: field('') };
+  const form = { hidden: false, elements, dataset: { api: 'https://api.example' }, querySelector: (q: string) => (q === '.form-error' ? error : button),
+    addEventListener: (_: string, fn: typeof onSubmit) => { onSubmit = fn; } };
+  const sent = { hidden: true, querySelector: (q: string) => (q === 'h2' ? heading : { setAttribute: noop }) };
+  const document = { referrer: '', getElementById: (id: string) => (id === 'feedback' ? form : sent) };
+  const context: Record<string, unknown> = { document, location: { search: '', origin: 'https://site.example' }, URL, URLSearchParams, fetch, JSON, TypeError, Error };
+  if (abortSignal !== null) context.AbortSignal = abortSignal;
+  runInNewContext(code, context);
+  const send = () => onSubmit!({ preventDefault: noop });
+  return { send, error, button, form, sent, heading };
+}
+const FEEDBACK_UNREACHABLE = 'We couldn\'t reach the server. Check your connection and try again.';
+const FEEDBACK_FAILED = 'Something went wrong. Please try again.';
+const answer = (status: number, body: unknown) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: () => Promise.resolve(body) });
+
+test('feedback: a send that hangs is given up on after 10 seconds, shows the could-not-reach line and frees the button', async () => {
+  // A stand-in for AbortSignal.timeout that runs out when the test says so.
+  const limits: number[] = [];
+  const timers: (() => void)[] = [];
+  const FakeSignal = { timeout(ms: number) { limits.push(ms); const c = new AbortController(); timers.push(() => c.abort(new DOMException('signal timed out', 'TimeoutError'))); return c.signal; } };
+  const hang = (_: string, init: { signal?: AbortSignal }) => new Promise((_ok, fail) => init.signal?.addEventListener('abort', () => fail(init.signal!.reason)));
+  const page = feedbackRun(hang, FakeSignal);
+  const sending = page.send();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual([page.button.disabled, page.button.textContent], [true, 'Sending…']);
+  assert.deepEqual(limits, [10000]);
+  timers.forEach((fire) => fire());
+  await sending;
+  assert.deepEqual([page.error.textContent, page.error.hidden], [FEEDBACK_UNREACHABLE, false]);
+  assert.deepEqual([page.button.disabled, page.button.textContent], [false, 'Send Feedback']);
+  assert.deepEqual([page.form.hidden, page.sent.hidden], [false, true]);
+
+  // Time runs out while the answer is still arriving: there's no answer to read, so it's the same line.
+  const late = feedbackRun((_, init) => Promise.resolve({ ok: true, status: 200, json: () => { timers.at(-1)!(); return Promise.reject(init.signal!.reason); } }), FakeSignal);
+  await late.send();
+  assert.deepEqual([late.error.textContent, late.form.hidden, late.button.disabled], [FEEDBACK_UNREACHABLE, false, false]);
+
+  // No network at all: the same line, as before.
+  const offline = feedbackRun(() => Promise.reject(new TypeError('Failed to fetch')));
+  await offline.send();
+  assert.deepEqual([offline.error.textContent, offline.button.disabled], [FEEDBACK_UNREACHABLE, false]);
+});
+
+test('feedback: only a text error from the server is shown; anything else gives the general line, never [object Object]', async () => {
+  const shown = async (status: number, body: unknown) => {
+    const page = feedbackRun(() => answer(status, body));
+    await page.send();
+    assert.equal(page.button.disabled, false);
+    assert.equal(page.form.hidden, false);
+    return page.error.textContent;
+  };
+  assert.equal(await shown(429, { error: 'Too many messages. Try again later.' }), 'Too many messages. Try again later.');
+  for (const body of [{ error: { code: 1 } }, { error: ['x'] }, { error: 5 }, { error: '' }, {}, null, 'text', []])
+    assert.equal(await shown(500, body), FEEDBACK_FAILED, JSON.stringify(body));
+  // An answer that isn't JSON at all.
+  const page = feedbackRun(() => Promise.resolve({ ok: false, status: 502, json: () => Promise.reject(new SyntaxError('Unexpected token')) }));
+  await page.send();
+  assert.equal(page.error.textContent, FEEDBACK_FAILED);
+  assert.doesNotMatch(page.error.textContent, /object Object/);
+});
+
+test('feedback: still sends, with no time limit, where AbortSignal.timeout does not exist', async () => {
+  // No AbortSignal at all, and one without timeout.
+  for (const signal of [null, {}]) {
+    const sends: { signal?: AbortSignal; body: string }[] = [];
+    const page = feedbackRun((_, init) => { sends.push(init); return answer(200, { ok: true }); }, signal);
+    await page.send();
+    assert.equal(sends.length, 1);
+    assert.equal('signal' in sends[0], false);
+    assert.deepEqual(JSON.parse(sends[0].body), { message: 'The handguard picker is slow.', email: '', page: '', website: '' });
+    assert.deepEqual([page.form.hidden, page.sent.hidden, page.heading.focused, page.error.hidden], [true, false, true, true]);
+  }
+  // Where it exists, the request carries the signal.
+  const sends: { signal?: AbortSignal }[] = [];
+  await feedbackRun((_, init) => { sends.push(init); return answer(200, { ok: true }); }).send();
+  assert.ok(sends[0].signal instanceof AbortSignal);
+});
+
+test('alerts: a sign-up or Turn Off that works leaves the focus alone when the visitor has moved it out of the panel', async () => {
+  const ID = 'alerts-heading';
+  // A made-up page: the alerts section, something inside it, and something elsewhere.
+  const body = { name: 'body' };
+  const inside = { name: 'button in the panel' };
+  const outside = { name: 'link elsewhere' };
+  const section = { contains: (el: unknown) => el === inside };
+  const heading = { closest: (q: string) => (q === 'section' ? section : null) };
+  const page = (activeElement: unknown, drawn = true) =>
+    ({ body, activeElement, getElementById: (id: string) => (id === ID && drawn ? heading : null) }) as unknown as Document;
+  const moved = async (doc: Document) => {
+    const focused: (readonly string[])[] = [];
+    assert.equal(await SavedForms.alertsAction(async () => {}, (ids) => focused.push(ids), doc), null);
+    return focused;
+  };
+  // Focus on the page, on nothing, or still in the panel: the heading takes it.
+  assert.deepEqual(await moved(page(body)), [[ID]]);
+  assert.deepEqual(await moved(page(null)), [[ID]]);
+  assert.deepEqual(await moved(page(inside)), [[ID]]);
+  // The visitor has moved on while the answer came: the focus stays where they put it.
+  assert.deepEqual(await moved(page(outside)), []);
+  assert.deepEqual(await moved(page(outside, false)), []);
+  // A failure never moves it.
+  const focused: unknown[] = [];
+  await SavedForms.alertsAction(async () => { throw new Error('No.'); }, (ids) => focused.push(ids), page(body));
+  assert.deepEqual(focused, []);
+});
+
+test('alerts: a failure with no text reason shows the general line, never an empty error', async () => {
+  const onPage = { body: {}, activeElement: null, getElementById: () => null } as unknown as Document;
+  const shown = (thrown: unknown) => SavedForms.alertsAction(async () => { throw thrown; }, noop, onPage);
+  for (const thrown of [new Error(''), {}, { message: 42 }, { message: { a: 1 } }, null, undefined, 'text', 7])
+    assert.equal(await shown(thrown), 'Something went wrong. Please try again.', String(thrown));
+  assert.equal(await shown(new Error('That email address doesn\'t look right.')), 'That email address doesn\'t look right.');
+  assert.equal(await shown({ message: 'Too many sign-ups. Try again later.' }), 'Too many sign-ups. Try again later.');
+});
+
+test('alerts: an error belongs to the panel it came from, so a Turn Off error never marks the sign-up email invalid', () => {
+  const on = { ...signupX, confirmed: true };
+  // A Turn Off that failed while alerts were on.
+  const failed = SavedForms.alertsFailure(on, 'Something went wrong. Please try again.');
+  assert.equal(SavedForms.alertsErrorFor(failed, on), 'Something went wrong. Please try again.');
+  assert.equal(SavedForms.alertsErrorFor(failed, { ...on }), 'Something went wrong. Please try again.', 'the same signup read again');
+  // Alerts turned off another way (another tab, the link expired), confirmed, or replaced: the error goes.
+  assert.equal(SavedForms.alertsErrorFor(failed, null), null);
+  assert.equal(SavedForms.alertsErrorFor(SavedForms.alertsFailure(signupX, 'x'), on), null);
+  assert.equal(SavedForms.alertsErrorFor(failed, { ...on, token: 'another-token' }), null);
+  // A sign-up that failed stays shown on the sign-up form, and goes once a signup exists.
+  const signUpFailed = SavedForms.alertsFailure(null, 'That email address doesn\'t look right.');
+  assert.equal(SavedForms.alertsErrorFor(signUpFailed, null), 'That email address doesn\'t look right.');
+  assert.equal(SavedForms.alertsErrorFor(signUpFailed, signupX), null);
+  assert.equal(SavedForms.alertsErrorFor(null, null), null);
+  // The panel shows only that error; the input's invalid mark and description follow it.
+  const src = readFileSync('src/SavedPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes('const error = alertsErrorFor(failed, signup);'));
+  assert.ok(src.includes('setFailed(message === null ? null : alertsFailure(at, message));'));
+});
+
+
+/* ------------------------------------------------- distinct names for new saves (2026-12-12) */
+
+test('a new save is offered the plain name, or the lowest free number from 2 when a saved build already has it', () => {
+  const name = Builder.freeBuildName;
+  assert.equal(name('My AR-15 build', []), 'My AR-15 build', 'nothing saved');
+  assert.equal(name('My AR-15 build', ['My AR-15 build']), 'My AR-15 build 2');
+  assert.equal(name('My AR-15 build', ['My AR-15 build', 'My AR-15 build 2']), 'My AR-15 build 3');
+  assert.equal(name('My AR-15 build', ['My AR-15 build 2', 'My AR-15 build', 'My AR-15 build 3']), 'My AR-15 build 4', 'in any order');
+  assert.equal(name('My AR-15 build', ['My AR-15 build', 'My AR-15 build 3']), 'My AR-15 build 2', 'a gap is filled');
+  assert.equal(name('My AR-15 build', ['My AR-15 build 2']), 'My AR-15 build', 'only a numbered one saved: the plain name is free');
+  // Case and spaces around a saved name don't make it a different name.
+  assert.equal(name('My AR-15 build', ['  my ar-15 BUILD ']), 'My AR-15 build 2');
+  assert.equal(name('My AR-15 build', ['MY AR-15 BUILD', ' my ar-15 build 2\t']), 'My AR-15 build 3');
+  // Names that only look alike are other names.
+  assert.equal(name('My AR-15 build', ['My AR-15  build', 'My AR-15 build (copy)', 'My AR-15 builds', 'My AR-15 build 02']), 'My AR-15 build');
+  // Builds on other platforms count only when their name is the same text.
+  assert.equal(name('My AR-15 build', ['My AR-10 build', 'My Glock 19 build', 'My AR-9 build 2']), 'My AR-15 build');
+  assert.equal(name('My Glock 19 build', ['My Glock 17 build', 'My Glock 19X build']), 'My Glock 19 build');
+  assert.equal(name('My AR-15 build', ['My AR-15 build']), 'My AR-15 build 2', 'a name is a name, whatever build it is on');
+  // The wording is marked as the owner's.
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.match(src, /\/\*\* Owner-approved wording \(2026-12-12\)\.[^\n]*\*\/\nexport function freeBuildName\(/);
+});
+
+/** The Build Name the summary's Save form offers once Save Build (or Save Changes) is pressed. */
+function offeredSaveName(p: Platform, sel: Selection, savedNames?: string[], openSaved: SavedBuild | null = null): string {
+  const build = toBuild(p, sel);
+  const { issues, states } = statesFor(p, build);
+  const props = {
+    platform: p, build, issues, aware: [], states, status: buildStatus(p, build, issues), total: totalOf(p, build), owned: ownedOf(sel), openSaved,
+    onSave: noop, onShare: async () => {}, onCopyLink: noop, onOpen: noop, onCompare: noop, onFindOwned: noop, ...(savedNames ? { savedNames } : {}),
+  };
+  const label = openSaved ? 'Save Changes' : 'Save Build';
+  const tree = treeAfter(Summary, props, [(t) => {
+    const save = t.filter((e) => e.type === 'button' && e.props.children === label);
+    assert.equal(save.length, 1, label);
+    save[0].props.onClick();
+  }]);
+  const input = tree.filter((e) => e.type === 'input' && e.props.id === 'build-name');
+  assert.equal(input.length, 1, 'the Save form is open');
+  return input[0].props.value;
+}
+
+test("the builder's Save form offers the free name, with the platform or model label as it is today", () => {
+  for (const p of PLATFORMS) {
+    const sel = baseSelection(p);
+    const build = toBuild(p, sel);
+    // The label is formed as before: the model the parts make where the builder covers several, else the platform name.
+    const plain = `My ${p.modelOf?.(build)?.name ?? p.name} build`;
+    assert.equal(offeredSaveName(p, sel), plain, `${p.id}: no saved builds handed in`);
+    assert.equal(offeredSaveName(p, sel, []), plain, `${p.id}: nothing saved`);
+    assert.equal(offeredSaveName(p, sel, [plain]), `${plain} 2`, p.id);
+    assert.equal(offeredSaveName(p, sel, [` ${plain.toUpperCase()} `, `${plain} 2`]), `${plain} 3`, p.id);
+    assert.equal(offeredSaveName(p, sel, [plain, `${plain} 3`]), `${plain} 2`, p.id);
+  }
+  // A few worked by hand.
+  assert.equal(offeredSaveName(ar15, baseSelection(ar15), ['My AR-15 build']), 'My AR-15 build 2');
+  assert.equal(offeredSaveName(ar15, baseSelection(ar15), ['My AR-10 build', 'My AR-9 build']), 'My AR-15 build');
+  const g = baseSelection(glock);
+  const model = glock.modelOf!(toBuild(glock, g))!.name;
+  assert.equal(offeredSaveName(glock, g, [`My ${model} build`]), `My ${model} build 2`);
+  assert.equal(offeredSaveName(glock, g, ['My Glock build']), `My ${model} build`, 'the model name, not the family');
+});
+
+test("Save Changes on an open saved build offers that build's own name, even though a saved build has it", () => {
+  const sel = baseSelection(ar15);
+  const open = { id: 's1', name: 'My AR-15 build', platform: 'ar15', savedAt: '2026-12-01T00:00:00.000Z', selection: sel } as unknown as SavedBuild;
+  assert.equal(offeredSaveName(ar15, sel, ['My AR-15 build', 'My AR-15 build 2'], open), 'My AR-15 build');
+  const other = { ...open, name: '  Range day ' } as SavedBuild;
+  assert.equal(offeredSaveName(ar15, sel, ['  Range day ', 'My AR-15 build'], other), '  Range day ', 'as saved, untouched');
+});
+
+test('the saved build names reach the Save form: App hands every saved name to the builder, which hands them to the summary', () => {
+  const app = readFileSync('src/App.tsx', 'utf8');
+  assert.ok(app.includes('savedNames={saved.map((s) => s.name)}'));
+  assert.equal(app.match(/savedNames=/g)?.length, 1);
+  const builder = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.equal(builder.match(/savedNames=\{savedNames\}/g)?.length, 1);
+  // The builder page passes what it's given to its one summary.
+  const page = { platformId: 'ar15', startPart: null, setPlatformId: noop, selection: baseSelection(ar15), setSelection: noop, startOver: noop, openSaved: null,
+    communityOpen: null, onSave: noop, onShare: async () => {}, onCopyLink: noop, onBuyClick: noop, onBrowseFeatured: noop, onCompare: noop };
+  const names = ['My AR-15 build', 'Range day'];
+  const drawn = treeAfter(Builder.BuilderPage, { ...page, savedNames: names }).filter((e) => e.type === Summary);
+  assert.equal(drawn.length, 1);
+  assert.deepEqual(drawn[0].props.savedNames, names);
+  // Only the offered default changes: the save still takes whatever name is typed, trimmed, repeats included.
+  assert.ok(builder.includes('const submit = (asNew: boolean) => { if (name.trim()) { onSave(name.trim(), asNew); setSaving(false); } };'));
+});
+
+test('Share to Community, Duplicate and the copied parts list keep their names as they were', () => {
+  const builder = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  // Share offers the plain name; numbering is for telling saved builds apart in My Builds.
+  assert.ok(builder.includes('const startShare = () => { setName(openSaved?.name ?? defaultName); setNote(\'\'); setShareError(null); setSharing(true); setSaving(false); };'));
+  assert.ok(builder.includes('const defaultName = `My ${platform.modelOf?.(build)?.name ?? platform.name} build`;'));
+  // Duplicate: "(copy)", as pinned (owner's decision, 2026-12-08).
+  const app = readFileSync('src/App.tsx', 'utf8');
+  assert.ok(app.includes('onDuplicate={(s) => setSaved((list) => [{ ...s, id: newId(), name: `${s.name} (copy)`, savedAt: new Date().toISOString() }, ...list])}'));
+  // The parts list's first line is the plain name, as before.
+  const sel = baseSelection(ar15);
+  const build = toBuild(ar15, sel);
+  assert.ok(BuyList.partsListText(ar15, build, ownedOf(sel), []).startsWith(`My AR-15 build: ${money(totalOf(ar15, build))} at the best prices we found\n`));
+});
