@@ -3729,8 +3729,10 @@ test('the picker marks estimates: the row label, the Lowest (estimate) badge, an
   // One estimate among the offers is enough to drop the saving: part of it would be a rough figure.
   assert.doesNotMatch(strip(candidate({ ...p, offers: [LIVE, { ...SAMPLE, price: 120 }] })), /Save Up to/);
   // A dated Factory Part keeps its plain label and date; an undated one says Estimate.
+  // Since 2026-12-12 the card's top line gives the day too, as the price table does ("Factory Part Oct 1").
   assert.match(strip(candidate({ ...p, offers: [FACTORY_UNDATED] })), /· Factory Part, Estimate<\/span>/);
-  assert.match(strip(candidate({ ...p, offers: [FACTORY_DATED] })), /· Factory Part<\/span>/);
+  assert.match(strip(candidate({ ...p, offers: [FACTORY_DATED] })), /· Factory Part Oct 1<\/span>/);
+  assert.match(strip(candidate({ ...p, offers: [LIST] })), /· List Price Oct 1<\/span>/);
   const css = readFileSync('src/styles.css', 'utf8');
   assert.match(css, /\.offers tr\.best td:first-child::after \{ content: 'Best';/);
   assert.match(css, /\.offers tr\.best\.est td:first-child::after \{ content: 'Lowest \(estimate\)';/);
@@ -3805,9 +3807,10 @@ test('the builder rows, Compare cells and the owned finder label an estimate; sa
   // Since 2026-11-27 the store name is a link (P3), so the label follows the link's closing tag.
   // Since 2026-12-10 (PR C) a link to the store's search (every one here: none has a product page) says so, and ends
   // with the screen-reader-only new-tab words.
+  // Since 2026-12-12 a price checked by hand carries its day, in the picker price table's words ("List Price Oct 1").
   assert.match(rows(allPriced([SAMPLE])), /<span class="src"><a [^>]*>Search Brownells<span aria-hidden="true"> ↗<\/span><span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· Estimate<\/span>/);
-  assert.match(rows(allPriced([LIST])), /<span class="src"><a [^>]*>Search Faxon Firearms<span aria-hidden="true"> ↗<\/span><span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· List Price<\/span>/);
-  assert.match(rows(allPriced([FACTORY_DATED])), /<span class="src"><a [^>]*>Search Faxon Firearms<span aria-hidden="true"> ↗<\/span><span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· Factory Part<\/span>/);
+  assert.match(rows(allPriced([LIST])), /<span class="src"><a [^>]*>Search Faxon Firearms<span aria-hidden="true"> ↗<\/span><span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· List Price Oct 1<\/span>/);
+  assert.match(rows(allPriced([FACTORY_DATED])), /<span class="src"><a [^>]*>Search Faxon Firearms<span aria-hidden="true"> ↗<\/span><span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· Factory Part Oct 1<\/span>/);
   assert.match(rows(allPriced([FACTORY_UNDATED])), /<span class="src"><a [^>]*>Search Faxon Firearms<span aria-hidden="true"> ↗<\/span><span class="sr"> \(opens in a new tab\)<\/span><\/a>\u00a0· Factory Part, Estimate<\/span>/);
   // The link's own screen-reader words sit inside it, so the skipped link takes them too.
   assert.doesNotMatch(rows(allPriced([LIVE])), /<span class="src">(?:<a [^>]*>[^<]*<span aria-hidden="true"> ↗<\/span><span class="sr">[^<]*<\/span><\/a>)?[^<]*\s· /);
@@ -4656,6 +4659,41 @@ test('a live in-stock price, an Estimate, a List Price or a Factory Part out of 
   const { buy, line } = stockSurfaces(LIVE);
   assert.equal(buy, `<span class="buy-slot">Pistol grip:</span> <span class="amt">$100.00</span> at <a href="${amp(buyUrl(LIVE, 'Acme Test grip')!)}" target="_blank" rel="sponsored noopener">Search Faxon Firearms<span aria-hidden="true"> ↗</span><span class="sr"> (opens in a new tab)</span></a>`);
   assert.ok(line.endsWith(' <span class="muted">(checked Oct 30, 2026)</span></p>'), line);
+});
+
+test('a price checked by hand shows its day beside its label in the builder row, Where to Buy, the one-store cart and the picker card, as the price table does', () => {
+  const dot = ' · ';
+  const cases: [string, Offer, string][] = [
+    ['list price', LIST, 'List Price Oct 1'],
+    ['dated factory part', FACTORY_DATED, 'Factory Part Oct 1'],
+    // Not checked by hand: no day, as before.
+    ['undated factory part', FACTORY_UNDATED, 'Factory Part, Estimate'],
+    ['estimate', { ...SAMPLE, retailer: 'FAX' }, 'Estimate'],
+  ];
+  for (const [name, o, want] of cases) {
+    // The picker's price table already said it this way; every other place now uses the same words.
+    const p: Part = { ...part(ar15, 'ar-mz-vg6'), offers: [o] };
+    const picker = strip(candidate(p));
+    assert.deepEqual(whenRows(picker).map((r) => r.when), [want], name);
+    assert.ok(picker.includes(`<span class="src">Faxon Firearms · ${want}</span>`), `${name}: picker card`);
+    assert.equal(Ui.datedPriceLabel(o), want, name);
+    const { row, buy, platform, build, owned } = stockSurfaces(o);
+    const amt = `<span class="amt">${money(o.price)}</span>`;
+    assert.ok(row.includes(`</a>${dot}${want}</span>`), `${name}: parts-list row ${row}`);
+    assert.ok(buy.startsWith(`<span class="buy-slot">Pistol grip:</span> ${amt} at <a `), `${name}: ${buy}`);
+    assert.ok(buy.endsWith(`</a>${dot}${want}`), `${name}: Where to Buy ${buy}`);
+    const fax = singleRetailerCarts(BuyList.buyRows(platform, build, owned).map((r: { part: Part }) => r.part)).find((c) => c.retailer === 'FAX')!;
+    const lis = [...strip(renderToStaticMarkup(createElement(Builder.CartParts, { platform, cart: fax, onBuyClick: noop }))).matchAll(/<li>(.*?)<\/li>/g)].map((m) => m[1]);
+    const grip = lis.find((li) => li.startsWith('<span class="buy-slot">Pistol grip:</span>'));
+    assert.ok(grip?.endsWith(`</a> ${amt}${dot}${want}`), `${name}: one-store cart ${grip}`);
+  }
+  // The day is the one on file, read as that day everywhere (never the visitor's time zone).
+  assert.equal(Ui.datedPriceLabel({ ...LIST, asOf: '2026-10-09' }), 'List Price Oct 9');
+  assert.equal(Ui.datedPriceLabel(LIVE), '');
+  // The hand-checked prices on file (data/list-prices.json, which the nightly job never writes) each get their day.
+  const filed = Object.values(RAW_LIST.parts);
+  assert.ok(filed.length > 0);
+  for (const f of filed) assert.equal(Ui.datedPriceLabel({ retailer: f.retailer, price: f.price, inStock: true, basis: f.basis, asOf: f.asOf }), `${f.basis === 'list' ? 'List Price' : 'Factory Part'} ${shortDate(f.asOf)}`);
 });
 
 test('the copied parts list is unchanged for a live out-of-stock part, and the one-store carts leave that part out', () => {
@@ -8895,7 +8933,13 @@ test('with no live prices at all the catalog still builds and every page still r
       // Since 2026-12-10 (PR C) the link ends with its screen-reader-only words, taken off with it.
       const labels = [...list.matchAll(/<span class="src">((?:<a [^>]*>[^<]*<span aria-hidden="true"> ↗<\/span><span class="sr">[^<]*<\/span><\/a>)?[^<]*)<\/span>/g)].map((m) => m[1].replace(/<span class="sr">[^<]*<\/span>/, '').replace(/<[^>]*>/g, ''));
       assert.equal(labels.length, chosen.length - none, where);
-      for (const label of labels) assert.ok(NOT_LIVE_LABELS.some((l) => label.endsWith(`\u00a0· ${l}`)), `${where}: ${label}`);
+      // Since 2026-12-12 each row's label is exactly its own part's: a price checked by hand with its day, as the
+      // picker's price table gives it ("List Price Oct 9"); every other label as before.
+      const dot = `\u00a0· `;
+      const tails = labels.map((label) => { const at = label.lastIndexOf(dot); assert.ok(at >= 0, `${where}: ${label}`); return label.slice(at + dot.length); });
+      const wantTails = chosen.map((x) => bestOffer(x)).filter((o): o is Offer => !!o).map((o) => (o.asOf ? `${priceLabel(o)} ${shortDate(o.asOf)}` : priceLabel(o)));
+      assert.deepEqual([...tails].sort(), [...wantTails].sort(), where);
+      for (const tail of tails) assert.ok(NOT_LIVE_LABELS.some((l) => tail === l || tail.startsWith(`${l} `)), `${where}: ${tail}`);
     }
 
   // The picker, every part: each offer's row carries its label (and the day, for a hand-checked price), never Live or Checked.
