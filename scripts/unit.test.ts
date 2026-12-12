@@ -1023,7 +1023,7 @@ test('an answer about a signup that has since been replaced or stopped changes n
   assert.equal(app.match(/checkAlertSignup\(/g)?.length, 2);
   assert.equal(app.match(/syncAlertBuilds\(/g)?.length, 1);
   assert.equal(app.match(/setSignup\(null\)/g)?.length, 1);
-  assert.ok(app.includes("onStop={async () => { if (signup) await stopAlerts(signup); setSignup(null); setToast('Price alert emails are off.'); }} />"));
+  assert.ok(app.includes('onStop={async () => { const stopped = alertsStoppedText(signup); if (signup) await stopAlerts(signup); setSignup(null); setToast(stopped); }} />'));
 });
 
 test('a stored alert signup loads only when it has the shape the alert service gives one', (t) => {
@@ -13949,4 +13949,83 @@ test("the FAQ index's FAQPage structured data is unchanged, byte for byte", () =
   assert.equal(scripts.length, 1);
   assert.equal(scripts[0].length, 5956);
   assert.equal(createHash('sha256').update(scripts[0]).digest('hex'), 'a36dc0228db3ccf6ffc528724d36f96c4b3de6242fc5e7644b222c29c76a551e');
+});
+
+// ---- Alert panel words (copy/alert-panel-words; owner-approved wording, 2026-12-12) ----
+import * as AlertWords from '../src/alerts';
+
+const ALERTS_OFF_TEXT = 'Price alert emails are off.';
+const ALERTS_CANCELED_TEXT = 'Price alert sign-up canceled.';
+const ALERT_RULE_TEXT = 'moves by $20 and 10% or more';
+const SIGNUP_RULE_TEXT = 'One email a day at most, only when a part moves by $20 and 10% or more.';
+const alertsPanelText = (signup: AlertSignup | null, hasBuilds = true) =>
+  strip(renderToStaticMarkup(createElement(AlertsPanel, { signup, hasBuilds, onSignUp: async () => {}, onRefresh: noop, onStop: async () => {} })));
+const alertsStoppedText = () => (AlertWords as Record<string, unknown>).alertsStoppedText as ((s: AlertSignup | null) => string) | undefined;
+
+test('Cancel on a sign-up that was never confirmed toasts "Price alert sign-up canceled.", in the owner-approved words', () => {
+  const stopped = alertsStoppedText();
+  assert.equal(typeof stopped, 'function', 'alertsStoppedText is exported from src/alerts.ts');
+  // The panel showed "Check Your Inbox" with Cancel: the emails were never on, so the toast doesn't say they are off.
+  assert.ok(alertsPanelText(signupX).includes('<h2 id="alerts-heading" tabindex="-1">Check Your Inbox</h2>'));
+  assert.ok(alertsPanelText(signupX).includes('>Cancel</button>'));
+  assert.equal(stopped!(signupX), ALERTS_CANCELED_TEXT);
+  assert.equal((AlertWords as Record<string, unknown>).ALERTS_CANCELED, ALERTS_CANCELED_TEXT);
+  assert.match(readFileSync('src/alerts.ts', 'utf8'), /\/\*\* Owner-approved wording \(2026-12-12\)\. \*\/\r?\nexport const ALERTS_CANCELED = 'Price alert sign-up canceled\.';/);
+  // The app decides from the signup as it was before Cancel clears it, and shows nothing else.
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(app.includes('onStop={async () => { const stopped = alertsStoppedText(signup); if (signup) await stopAlerts(signup); setSignup(null); setToast(stopped); }} />'));
+  assert.equal(app.match(/alertsStoppedText\(/g)?.length, 1);
+  assert.ok(!app.includes(ALERTS_OFF_TEXT), 'the toast words live in src/alerts.ts only');
+  assert.ok(!app.includes(ALERTS_CANCELED_TEXT), 'the toast words live in src/alerts.ts only');
+});
+
+test('Turn Off on confirmed price alerts still toasts "Price alert emails are off.", unchanged', () => {
+  const stopped = alertsStoppedText();
+  assert.equal(typeof stopped, 'function', 'alertsStoppedText is exported from src/alerts.ts');
+  const confirmed = { ...signupX, confirmed: true };
+  assert.ok(alertsPanelText(confirmed).includes('<h2 id="alerts-heading" tabindex="-1">Price Alert Emails Are On</h2>'));
+  assert.ok(alertsPanelText(confirmed).includes('>Turn Off</button>'));
+  assert.equal(stopped!(confirmed), ALERTS_OFF_TEXT);
+  assert.equal((AlertWords as Record<string, unknown>).ALERTS_OFF, ALERTS_OFF_TEXT);
+  // No signup at all (the panel has no button then) keeps today's words.
+  assert.equal(stopped!(null), ALERTS_OFF_TEXT);
+});
+
+test('the sign-up panel says one email a day at most, only when a part moves by $20 and 10% or more (owner-approved, 2026-12-12)', () => {
+  const tail = ` ${SIGNUP_RULE_TEXT} We only use your address for these alerts. See our <a href="/privacy/">Privacy Policy</a>.</p>`;
+  assert.ok(alertsPanelText(null, true).includes(`<p>We&#x27;ll email you when parts in your saved builds get cheaper or more expensive.${tail}`), 'with saved builds');
+  assert.ok(alertsPanelText(null, false).includes(`<p>Save a build, then get an email when its parts get cheaper or more expensive.${tail}`), 'without saved builds');
+  for (const hasBuilds of [true, false]) assert.doesNotMatch(alertsPanelText(null, hasBuilds), /something changed/);
+  assert.equal((SavedForms as Record<string, unknown>).ALERTS_SIGNUP_RULE, SIGNUP_RULE_TEXT);
+  assert.match(readFileSync('src/SavedPage.tsx', 'utf8'), /\/\*\* Owner-approved wording \(2026-12-12\)\. \*\/\r?\nexport const ALERTS_SIGNUP_RULE = 'One email a day at most, only when a part moves by \$20 and 10% or more\.';/);
+});
+
+test('the confirmed panel says a part in your saved builds moves by $20 and 10% or more, at most once a day (owner-approved, 2026-12-12)', () => {
+  const html = alertsPanelText({ ...signupX, confirmed: true });
+  assert.ok(html.includes('<p>We&#x27;ll email <b>builder@example.com</b> when a part in your saved builds moves by $20 and 10% or more, at most once a day. Builds you save here are added automatically.</p>'), html);
+  assert.doesNotMatch(html, /go up or down/);
+  // The waiting panel is unchanged.
+  assert.ok(alertsPanelText(signupX).includes('<p>We sent a link to <b>builder@example.com</b>. Press it to turn on price alerts.</p>'));
+  const src = readFileSync('src/SavedPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes("? /** Owner-approved wording (2026-12-12). */ <>We'll email <b>{signup.email}</b> when a part in your saved builds moves by $20 and 10% or more, at most once a day. Builds you save here are added automatically.</>"));
+});
+
+test("the site's \"$20 and 10%\" alert wording matches the Worker's email rule (FAQ, both panels, worker/src/alerts.js)", () => {
+  // The Worker decides which moves get emailed. Its file is read as text, never imported or changed here, so if its rule
+  // changes, the site's wording fails loudly until both are brought back together.
+  const worker = readFileSync('worker/src/alerts.js', 'utf8');
+  const one = (re: RegExp, what: string) => { const all = [...worker.matchAll(re)]; assert.equal(all.length, 1, what); return all[0][1]; };
+  const dollars = Number(one(/^export const EMAIL_MIN_DOLLARS = (\S+);\r?$/gm, 'EMAIL_MIN_DOLLARS declared once'));
+  const share = Number(one(/^export const EMAIL_MIN_SHARE = (\S+);\r?$/gm, 'EMAIL_MIN_SHARE declared once'));
+  assert.equal(dollars, 20);
+  assert.equal(share, 0.1);
+  const rule = one(/^export const worthTelling = (.*);\r?$/gm, 'worthTelling declared once, on one line');
+  assert.equal(rule, '(was, now) => Math.abs(was - now) >= Math.max(EMAIL_MIN_DOLLARS, was * EMAIL_MIN_SHARE)');
+  // The words every page uses, built from the Worker's own figures.
+  const words = `moves by $${dollars} and ${Math.round(share * 100)}% or more`;
+  assert.equal(words, ALERT_RULE_TEXT);
+  const faq = indexPage();
+  assert.ok(faq.includes(`only when a part in a saved build ${words}.`), 'FAQ');
+  assert.ok(alertsPanelText(null).includes(`only when a part ${words}.`), 'sign-up panel');
+  assert.ok(alertsPanelText({ ...signupX, confirmed: true }).includes(`when a part in your saved builds ${words}, at most once a day.`), 'confirmed panel');
 });
