@@ -331,6 +331,12 @@ export async function linkedCommunityBuild(id: string, loaded: CommunityBuild[] 
   return { build: hit };
 }
 
+/** Marks a form busy while `work` runs, and clears the mark however it ends: an answer or an error. */
+export async function whileBusy<T>(setBusy: (busy: boolean) => void, work: () => Promise<T>): Promise<T> {
+  setBusy(true);
+  try { return await work(); } finally { setBusy(false); }
+}
+
 /** `skipCurrent`: open on another source than the build in progress, so both sides don't start on the same build. */
 function Chooser({ label, titleId, saved, current, other, lastPlatform, skipCurrent, onPick, onNote }: {
   label: string; titleId: string; saved: SavedBuild[]; current: { platform: string; selection: Selection; name?: string } | null;
@@ -348,6 +354,8 @@ function Chooser({ label, titleId, saved, current, other, lastPlatform, skipCurr
   const [failed, setFailed] = useState(false);
   const [link, setLink] = useState('');
   const [error, setError] = useState<string | null>(null);
+  /** A pasted community link is being checked (up to 10 seconds): the form says it's busy and Compare waits. */
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (src !== 'community' || community || failed) return;
     listBuilds(null, 'top').then(setCommunity).catch(() => setFailed(true));
@@ -370,11 +378,12 @@ function Chooser({ label, titleId, saved, current, other, lastPlatform, skipCurr
   /** Says so when a pasted link named parts the site no longer lists. */
   const leftOut = (n: number) => { const note = unlistedNote(n); if (note) onNote?.(note); };
   const pasteLink = async () => {
+    if (busy) return;
     setError(null);
     const got = parseBuildLink(link);
     if (!got) { setError("That doesn't look like a Drop-In Builds link. Use Copy Link on a build, then paste it here."); return; }
     if ('communityId' in got) {
-      const found = await linkedCommunityBuild(got.communityId, community);
+      const found = await whileBusy(setBusy, async () => await linkedCommunityBuild(got.communityId, community));
       if ('error' in found) { setError(found.error); return; }
       const hit = found.build;
       onPick({ kind: 'Community', name: hit.name, platform: canonicalPlatform(hit.platform), selection: selectionFromParts(hit.platform, hit.parts) });
@@ -425,10 +434,10 @@ function Chooser({ label, titleId, saved, current, other, lastPlatform, skipCurr
         }} />
       )}
       {src === 'link' && (
-        <form className="cmp-link" onSubmit={(e) => { e.preventDefault(); void pasteLink(); }}>
+        <form className="cmp-link" aria-busy={busy || undefined} onSubmit={(e) => { e.preventDefault(); void pasteLink(); }}>
           <label className="sr" htmlFor={`cmp-link-${label}`}>Build link</label>
           <input id={`cmp-link-${label}`} type="url" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://dropinbuilds.com/?b=…" />
-          <button className="btn primary" type="submit" disabled={!link.trim()}>Compare</button>
+          <button className="btn primary" type="submit" disabled={busy || !link.trim()}>Compare</button>
           {error && <p className="form-error" role="alert">{error}</p>}
         </form>
       )}
