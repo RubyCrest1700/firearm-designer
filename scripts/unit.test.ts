@@ -13215,7 +13215,7 @@ test("Parts I Own: a result already owned is the same Owned toggle as the builde
   // Described by the part's name, then a hidden copy of the tooltip, like the builder's row.
   const [nameId, hintId] = describedby.split(' ');
   assert.ok(nameId && hintId && nameId !== hintId, describedby);
-  assert.ok(html.includes(`<span class="part-name" id="${nameId}"><span class="brand-dim">${reactEsc(barrel.brand)}</span> ${reactEsc(barrel.name)}</span>`), html);
+  assert.ok(html.includes(`<span class="sr" id="${nameId}" aria-hidden="true">${reactEsc(barrel.brand)} ${reactEsc(barrel.name)}</span>`), html);
   assert.ok(html.includes(`<span class="sr" id="${hintId}" aria-hidden="true">${title}</span>`), html);
   assert.doesNotMatch(html, /<span class="own-btn/);
   assert.doesNotMatch(html, /I Own This/);
@@ -13226,8 +13226,10 @@ test("Parts I Own: a result already owned is the same Owned toggle as the builde
   assert.deepEqual(toggled, [barrel]);
   // The builder hands Parts I Own its own toggle, by the part's slot.
   const src = readFileSync('src/BuilderPage.tsx', 'utf8');
-  assert.match(src, /<OwnedFinder [^>]*onToggleOwn=\{\(part\) => toggleOwn\(part\.slot\)\}/);
-  assert.match(readFileSync('src/OwnedFinder.tsx', 'utf8'), /<FoundRow [^>]*onToggleOwn=\{onToggleOwn\}/);
+  assert.equal(src.split('<OwnedFinder ').length - 1, 1);
+  const finderTag = src.slice(src.indexOf('<OwnedFinder '), src.indexOf('/>', src.indexOf('<OwnedFinder ')));
+  assert.ok(finderTag.includes('onToggleOwn={(part) => toggleOwn(part.slot)}'), finderTag);
+  assert.ok(readFileSync('src/OwnedFinder.tsx', 'utf8').includes(' onOwn={onOwn} onToggleOwn={onToggleOwn} />'));
 });
 
 test('Parts I Own: a result not owned keeps its I Own This button as it was, and the button stays in place when it turns into Owned', () => {
