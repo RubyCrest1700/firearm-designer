@@ -2,17 +2,18 @@ import { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ESTIMATE_LABEL, bestOffer, isEstimate, money, type Owned } from './engine';
 import { findParts, isLink, type Found } from './find';
+import { ownHint } from './BuilderPage';
 import { titleCase } from './text';
 import type { Build, Part, Platform } from './types';
-import { useDrawer } from './ui';
+import { titleId, useDrawer } from './ui';
 
 /**
  * "Parts I Own": search the catalog by what's on the box or paste a product link, then mark the part as owned.
  * Owned parts stay in the build and its fit checks but leave the total. A part we don't list can still be
  * marked as owned by slot; it fills the slot without a fit check.
  */
-export function OwnedFinder({ platform, build, owned, onOwn, onOwnOther, onSwitch, onClose }: {
-  platform: Platform; build: Build; owned: Owned; onOwn: (p: Part) => void; onOwnOther: (slot: string) => void;
+export function OwnedFinder({ platform, build, owned, onOwn, onToggleOwn, onOwnOther, onSwitch, onClose }: {
+  platform: Platform; build: Build; owned: Owned; onOwn: (p: Part) => void; onToggleOwn: (p: Part) => void; onOwnOther: (slot: string) => void;
   onSwitch: (platformId: string) => void; onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
@@ -46,7 +47,7 @@ export function OwnedFinder({ platform, build, owned, onOwn, onOwnOther, onSwitc
 
         {searched ? (
           <ul className="finder-results">
-            {shown.map((f) => <FoundRow key={f.part.id} f={f} build={build} owned={owned} onOwn={onOwn} />)}
+            {shown.map((f) => <FoundRow key={f.part.id} f={f} build={build} owned={owned} onOwn={onOwn} onToggleOwn={onToggleOwn} />)}
             {here.length > shown.length && <li className="dim finder-more">{here.length - shown.length} more. Add a word to narrow it down.</li>}
             {here.length === 0 && (
               <li className="finder-empty">
@@ -91,13 +92,21 @@ export function OwnedFinder({ platform, build, owned, onOwn, onOwnOther, onSwitc
   );
 }
 
-export function FoundRow({ f, build, owned, onOwn }: { f: Found; build: Build; owned: Owned; onOwn: (p: Part) => void }) {
+/**
+ * One search result. A part already marked as owned shows the builder row's Owned toggle (when given `onToggleOwn`), so a
+ * wrong mark can be undone here. Owned or not, the control is a button in the same place, so React keeps the element
+ * and keyboard focus stays on it when it turns.
+ */
+export function FoundRow({ f, build, owned, onOwn, onToggleOwn }: { f: Found; build: Build; owned: Owned; onOwn: (p: Part) => void; onToggleOwn?: (p: Part) => void }) {
   const { part, platform } = f;
   const slot = platform.slots.find((s) => s.id === part.slot)!;
   const inBuild = build[part.slot]?.id === part.id;
   const isOwned = inBuild && owned.owned.has(part.slot);
   const replaces = !inBuild && build[part.slot];
   const best = bestOffer(part);
+  const toggle = isOwned && !!onToggleOwn;
+  const nameId = titleId('found', part.id);
+  const hintId = `${nameId}-hint`;
   return (
     <li className={'found' + (isOwned ? ' on' : '')}>
       <div className="found-body">
@@ -108,7 +117,12 @@ export function FoundRow({ f, build, owned, onOwn }: { f: Found; build: Build; o
       </div>
       <div className="found-act">
         {best && <span className="src">{money(best.price)} new{isEstimate(best) ? ` · ${ESTIMATE_LABEL}` : ''}</span>}
-        {isOwned ? <span className="own-btn on">✓ Owned</span> : <button className="btn primary" onClick={() => onOwn(part)}>I Own This</button>}
+        {toggle ? <button className="own-btn on" aria-pressed={true} aria-describedby={`${nameId} ${hintId}`} onClick={() => onToggleOwn(part)} title={ownHint(true)}>✓ Owned</button>
+          : isOwned ? <span className="own-btn on">✓ Owned</span>
+          : <button className="btn primary" onClick={() => onOwn(part)}>I Own This</button>}
+        {/* The part's name, then the tooltip's words, for a screen reader, as on the builder's row. Read only through the button. */}
+        {toggle && <span className="sr" id={nameId} aria-hidden="true">{part.brand} {part.name}</span>}
+        {toggle && <span className="sr" id={hintId} aria-hidden="true">{ownHint(true)}</span>}
       </div>
     </li>
   );

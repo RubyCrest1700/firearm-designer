@@ -662,7 +662,7 @@ export function notFoundPage() {
     jsonLd: [],
     body: `<h1>Page Not Found</h1>
   <p>That address doesn't match a page on Drop-In Builds. It may have been mistyped, or the page may have moved.</p>
-  <p><a href="/">Go to the Home Page</a> · <a href="/#build">Start a Build</a> · <a href="/faq/">Read the FAQ</a></p>`,
+  <p><a href="/">Go to the Home Page</a> · <a href="/#build">Start a Build</a> · <a href="/build/">See All Platforms</a> · <a href="/faq/">Read the FAQ</a></p>`,
   });
 }
 
