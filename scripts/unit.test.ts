@@ -12784,3 +12784,138 @@ test('More Fit Questions: exact lists for a pistol, a Sig, a rifle and a Glock g
   };
   for (const [slug, want] of Object.entries(pins)) assert.deepEqual(relatedSlugs(guidePage(guideBySlugRel(slug))), want, slug);
 });
+
+// ---- Form focus, feedback time limit, required build name (fix/form-focus-timeout) ----
+import * as SavedForms from '../src/SavedPage';
+
+test('the alerts panel heading takes the focus after a sign-up or Turn Off works, and the error is tied to the email input', async () => {
+  const ID = 'alerts-heading';
+  assert.equal(SavedForms.ALERTS_HEADING_ID, ID);
+  // Each panel's heading can take the focus by code (not by Tab), under the one id.
+  const panel = (signup: AlertSignup | null) => strip(renderToStaticMarkup(createElement(AlertsPanel, { signup, hasBuilds: true, onSignUp: async () => {}, onRefresh: noop, onStop: async () => {} })));
+  assert.ok(panel(null).includes(`<h2 id="${ID}" tabindex="-1">Get Price Alerts by Email</h2>`));
+  assert.ok(panel(signupX).includes(`<h2 id="${ID}" tabindex="-1">Check Your Inbox</h2>`));
+  assert.ok(panel({ ...signupX, confirmed: true }).includes(`<h2 id="${ID}" tabindex="-1">Price Alert Emails Are On</h2>`));
+  // A sign-up or Turn Off that works moves the focus to the heading of the panel that replaces the form; one that fails
+  // keeps it where it is and gives its error.
+  const focused: (readonly string[])[] = [];
+  const focus = (ids: readonly string[]) => focused.push(ids);
+  assert.equal(await SavedForms.alertsAction(async () => {}, focus), null);
+  assert.deepEqual(focused, [[ID]]);
+  assert.equal(await SavedForms.alertsAction(async () => { throw new Error('That email address doesn\'t look right.'); }, focus), 'That email address doesn\'t look right.');
+  assert.deepEqual(focused, [[ID]]);
+  // The focus moves only once the action has finished (the new panel is drawn by then).
+  let done = false;
+  await SavedForms.alertsAction(async () => { await Promise.resolve(); done = true; }, () => assert.ok(done));
+  // Both buttons go through it, sign-up and Turn Off (or Cancel).
+  const src = readFileSync('src/SavedPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes('setError(await alertsAction(onStop, focusLater));'), 'Turn Off');
+  assert.ok(src.includes('setError(await alertsAction(() => onSignUp(email.trim()), focusLater));'), 'sign-up');
+  // The error line is tied to the input while it shows, and the input is marked invalid only then.
+  assert.ok(src.includes('aria-invalid={error ? true : undefined} aria-describedby={error ? ALERTS_ERROR_ID : undefined}'));
+  assert.ok(src.includes('{error && <p className="form-error" id={ALERTS_ERROR_ID} role="alert">{error}</p>}'));
+  assert.equal(SavedForms.ALERTS_ERROR_ID, 'alert-email-error');
+  assert.doesNotMatch(panel(null), /aria-invalid|aria-describedby/);
+});
+
+test('Save Build: the Build Name input is required, and Save as New and Cancel are not form submits', () => {
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes('<input id="build-name" value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={60} required />'));
+  // Save as New and Cancel don't submit the form, so an empty name never blocks Cancel; Update Saved Build and Save Build
+  // submit it, which is where the browser's own message shows.
+  const form = src.slice(src.indexOf('<form className="save-form" onSubmit={(e) => { e.preventDefault(); submit(!openSaved); }}>'));
+  const save = form.slice(0, form.indexOf('</form>'));
+  assert.ok(save.includes('<button type="submit" className="btn primary">Update Saved Build</button>'));
+  assert.ok(save.includes('<button type="button" className="btn" onClick={() => submit(true)}>Save as New</button>'));
+  assert.ok(save.includes('<button type="button" className="btn ghost" onClick={() => setSaving(false)}>Cancel</button>'));
+  assert.ok(save.includes('<button type="submit" className="btn primary">Save Build</button>'));
+});
+
+/**
+ * Runs public/feedback.js against a made-up page and fetch; `send()` fills the form and submits it. `abortSignal` stands
+ * in for the page's AbortSignal (null: the page has none).
+ */
+function feedbackRun(fetch: (url: string, init: { signal?: AbortSignal; body: string }) => Promise<unknown>, abortSignal: unknown = AbortSignal) {
+  const code = readFileSync('public/feedback.js', 'utf8');
+  let onSubmit: ((e: { preventDefault(): void }) => Promise<void>) | null = null;
+  const error = { textContent: '', hidden: true };
+  const button = { disabled: false, textContent: 'Send Feedback' };
+  const heading = { focused: false, focus() { heading.focused = true; } };
+  const field = (value: string) => ({ value, focus: noop, checkValidity: () => true });
+  const elements = { message: field('The handguard picker is slow.'), email: field(''), page: field(''), website: field('') };
+  const form = { hidden: false, elements, dataset: { api: 'https://api.example' }, querySelector: (q: string) => (q === '.form-error' ? error : button),
+    addEventListener: (_: string, fn: typeof onSubmit) => { onSubmit = fn; } };
+  const sent = { hidden: true, querySelector: (q: string) => (q === 'h2' ? heading : { setAttribute: noop }) };
+  const document = { referrer: '', getElementById: (id: string) => (id === 'feedback' ? form : sent) };
+  const context: Record<string, unknown> = { document, location: { search: '', origin: 'https://site.example' }, URL, URLSearchParams, fetch, JSON, TypeError, Error };
+  if (abortSignal !== null) context.AbortSignal = abortSignal;
+  runInNewContext(code, context);
+  const send = () => onSubmit!({ preventDefault: noop });
+  return { send, error, button, form, sent, heading };
+}
+const FEEDBACK_UNREACHABLE = 'We couldn\'t reach the server. Check your connection and try again.';
+const FEEDBACK_FAILED = 'Something went wrong. Please try again.';
+const answer = (status: number, body: unknown) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: () => Promise.resolve(body) });
+
+test('feedback: a send that hangs is given up on after 10 seconds, shows the could-not-reach line and frees the button', async () => {
+  // A stand-in for AbortSignal.timeout that runs out when the test says so.
+  const limits: number[] = [];
+  const timers: (() => void)[] = [];
+  const FakeSignal = { timeout(ms: number) { limits.push(ms); const c = new AbortController(); timers.push(() => c.abort(new DOMException('signal timed out', 'TimeoutError'))); return c.signal; } };
+  const hang = (_: string, init: { signal?: AbortSignal }) => new Promise((_ok, fail) => init.signal?.addEventListener('abort', () => fail(init.signal!.reason)));
+  const page = feedbackRun(hang, FakeSignal);
+  const sending = page.send();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual([page.button.disabled, page.button.textContent], [true, 'Sending…']);
+  assert.deepEqual(limits, [10000]);
+  timers.forEach((fire) => fire());
+  await sending;
+  assert.deepEqual([page.error.textContent, page.error.hidden], [FEEDBACK_UNREACHABLE, false]);
+  assert.deepEqual([page.button.disabled, page.button.textContent], [false, 'Send Feedback']);
+  assert.deepEqual([page.form.hidden, page.sent.hidden], [false, true]);
+
+  // Time runs out while the answer is still arriving: there's no answer to read, so it's the same line.
+  const late = feedbackRun((_, init) => Promise.resolve({ ok: true, status: 200, json: () => { timers.at(-1)!(); return Promise.reject(init.signal!.reason); } }), FakeSignal);
+  await late.send();
+  assert.deepEqual([late.error.textContent, late.form.hidden, late.button.disabled], [FEEDBACK_UNREACHABLE, false, false]);
+
+  // No network at all: the same line, as before.
+  const offline = feedbackRun(() => Promise.reject(new TypeError('Failed to fetch')));
+  await offline.send();
+  assert.deepEqual([offline.error.textContent, offline.button.disabled], [FEEDBACK_UNREACHABLE, false]);
+});
+
+test('feedback: only a text error from the server is shown; anything else gives the general line, never [object Object]', async () => {
+  const shown = async (status: number, body: unknown) => {
+    const page = feedbackRun(() => answer(status, body));
+    await page.send();
+    assert.equal(page.button.disabled, false);
+    assert.equal(page.form.hidden, false);
+    return page.error.textContent;
+  };
+  assert.equal(await shown(429, { error: 'Too many messages. Try again later.' }), 'Too many messages. Try again later.');
+  for (const body of [{ error: { code: 1 } }, { error: ['x'] }, { error: 5 }, { error: '' }, {}, null, 'text', []])
+    assert.equal(await shown(500, body), FEEDBACK_FAILED, JSON.stringify(body));
+  // An answer that isn't JSON at all.
+  const page = feedbackRun(() => Promise.resolve({ ok: false, status: 502, json: () => Promise.reject(new SyntaxError('Unexpected token')) }));
+  await page.send();
+  assert.equal(page.error.textContent, FEEDBACK_FAILED);
+  assert.doesNotMatch(page.error.textContent, /object Object/);
+});
+
+test('feedback: still sends, with no time limit, where AbortSignal.timeout does not exist', async () => {
+  // No AbortSignal at all, and one without timeout.
+  for (const signal of [null, {}]) {
+    const sends: { signal?: AbortSignal; body: string }[] = [];
+    const page = feedbackRun((_, init) => { sends.push(init); return answer(200, { ok: true }); }, signal);
+    await page.send();
+    assert.equal(sends.length, 1);
+    assert.equal('signal' in sends[0], false);
+    assert.deepEqual(JSON.parse(sends[0].body), { message: 'The handguard picker is slow.', email: '', page: '', website: '' });
+    assert.deepEqual([page.form.hidden, page.sent.hidden, page.heading.focused, page.error.hidden], [true, false, true, true]);
+  }
+  // Where it exists, the request carries the signal.
+  const sends: { signal?: AbortSignal }[] = [];
+  await feedbackRun((_, init) => { sends.push(init); return answer(200, { ok: true }); }).send();
+  assert.ok(sends[0].signal instanceof AbortSignal);
+});
