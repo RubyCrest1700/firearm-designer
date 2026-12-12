@@ -11522,11 +11522,54 @@ test('Compare: a slot one platform lacks and an own part not in our list still f
   assert.equal(own.cells[1].text, 'Your own part, not in our listYou Own It');
   assert.match(own.cells[1].attrs, /^class="cmp-cell" role="cell"$/);
   const notOnGlock = `Not on a ${glock.name}`;
-  const notOnAr = `Not on a ${ar15.name}`;
+  // Was `Not on a ${ar15.name}`, which pinned the wrong article ("Not on a AR-15"); since 2026-12-13 it reads "an".
+  const notOnAr = `Not on an ${ar15.name}`;
   assert.ok(rows.some((r) => r.cells[2].text === notOnGlock && r.cells[2].attrs === 'class="cmp-cell dim" role="cell"'), notOnGlock);
   assert.ok(rows.some((r) => r.cells[1].text === notOnAr && r.cells[1].attrs === 'class="cmp-cell dim" role="cell"'), notOnAr);
   assert.ok(html.includes(`<span class="cmp-cell dim" role="cell">${notOnGlock}</span>`));
   assert.ok(html.includes('<span class="cmp-cell" role="cell"><span class="dim">Your own part, not in our list</span>'));
+});
+
+test('Compare: "Not on" takes the platform\'s own article, the one the platform pages use ("an AR-15", "an S&W M&P 2.0", "a Glock")', () => {
+  // Each platform against one that has slots it lacks: a rifle against the Glock, a pistol against the AR-15.
+  const notOn = (id: string) => {
+    const p = platform(id);
+    const other = p.slots.some((s) => s.id === 'stock') ? glock : ar15;
+    const html = comparePair({ name: 'Mine', selection: baseSelection(p), platform: p.id }, { name: 'Other', selection: baseSelection(other), platform: other.id });
+    const [, parts] = compareTables(html);
+    const cells = [...new Set(parts.rows.slice(1).map((r) => r.cells[1].text).filter((x) => x.startsWith('Not on')))];
+    assert.equal(cells.length, 1, `${id}: ${cells.join(' | ')}`);
+    return cells[0];
+  };
+  assert.equal(notOn('ar15'), 'Not on an AR-15');
+  assert.equal(notOn('ar10'), 'Not on an AR-10');
+  assert.equal(notOn('ar9'), 'Not on an AR-9');
+  assert.equal(notOn('mp2'), 'Not on an S&W M&P 2.0');
+  assert.equal(notOn('glock9'), `Not on a ${glock.name}`);
+  assert.equal(notOn('p320'), 'Not on a Sig P320');
+  assert.equal(notOn('hellcat'), 'Not on a Springfield Hellcat');
+  // Every platform reads the same as the shared helper.
+  for (const p of PLATFORMS) assert.equal(notOn(p.id), `Not on ${nameWithArticle(p.name)}`, p.id);
+  // No hand-built article is left in front of a platform name.
+  assert.doesNotMatch(readFileSync('src/Compare.tsx', 'utf8'), /\ban? \{[^}]*platform\.name\}/);
+});
+
+test('contrast: conflicting picker options and the old price in My Builds are not faded; the line through the old price stays', (t) => {
+  const css = readFileSync('src/styles.css', 'utf8').replace(/\r\n/g, '\n');
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
+  // The 82% fade on .cand.error and the 70% fade on the struck-out price are gone, and nothing fades a picker card or the list.
+  for (const r of rules.filter((x) => /\.cand\b|\.since-saved\b/.test(x.sel))) assert.doesNotMatch(r.body, /opacity/, r.sel);
+  assert.ok(!rules.some((r) => r.sel === '.cand.error'), 'no rule left for .cand.error alone');
+  // Nothing takes the line off the old price.
+  for (const r of rules.filter((x) => /\.since-saved[^,]*\bs\b/.test(x.sel))) assert.doesNotMatch(r.body, /text-decoration/, r.sel);
+  // A conflicting option still carries its Conflict class (so the red tag and reason still show).
+  assert.match(readFileSync('src/Picker.tsx', 'utf8'), /<li className=\{'cand ' \+ fit/);
+  // The old price is still drawn in <s>, beside the new one. A real part given a live price by the test, saved at a higher one.
+  const x = ar15.parts[1];
+  setPrice(t, liveOffer(70), LONG_HISTORY, x.id);
+  const s: SavedBuild = { id: 's', name: 'N', platform: 'ar15', selection: { [x.slot]: x.id }, prices: { [x.id]: 120 }, savedAt: '2099-01-01T00:00:00Z' };
+  const html = renderToStaticMarkup(createElement(SavedPage, { saved: [s], alerts: null, onOpen: noop, onRename: noop, onDuplicate: noop, onDelete: noop, onCopyLink: noop, onCompare: noop, onCompareAll: noop, onStart: noop, onBrowse: noop }));
+  assert.ok(html.includes(`<s>${money(120)}</s><b>${money(70)}</b>`), html.slice(html.indexOf('since-saved'), html.indexOf('since-saved') + 400));
 });
 
 /* ------------------------------------------------------------------ card drawings wait until the card comes near the screen */
