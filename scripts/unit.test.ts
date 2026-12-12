@@ -13596,30 +13596,23 @@ test('Compare: Change brings back the chooser and the focus goes to its Choose a
   assert.deepEqual(focused, ['x', 'y']);
 });
 
-test('Compare: picking a build focuses that side\'s new card, named by the words the table\'s header row uses, unless the visitor has moved the focus', () => {
+test('Compare: picking a build focuses that side\'s new card container (a group with no name of its own), unless the visitor has moved the focus', () => {
   const A = { kind: 'Saved', name: 'Side "One" & Co', platform: 'ar15', selection: baseSelection(ar15) };
   const B = { ...A, name: 'Side Two' };
   const html = strip(renderToStaticMarkup(createElement(ComparePage, { items: [A, B], onSet: noop, saved: [], current: null, lastPlatform: 'ar15', onOpen: noop })));
   assert.equal(typeof compareModule.cardId, 'function');
-  assert.equal(typeof compareModule.columnName, 'function');
   assert.notEqual(compareModule.cardId(0), compareModule.cardId(1));
-  // The table's hidden header row: the names each column already reads out.
-  const headers = [...html.matchAll(/<span role="columnheader">([^<]*)<\/span>/g)].slice(0, 2).map((m) => m[1]);
-  assert.deepEqual(headers, [reactEsc('Build A: Side "One" & Co'), 'Build B: Side Two']);
   for (const i of [0, 1]) {
     const open = html.match(new RegExp(`<div class="cmp-head card"[^>]* id="${compareModule.cardId(i)}"[^>]*>`))?.[0];
     assert.ok(open, html);
     assert.match(open, / tabindex="-1"/);
     assert.match(open, / role="group"/);
-    assert.equal(open.match(/ aria-label="([^"]*)"/)?.[1], headers[i], 'the same words as its column header');
-    assert.equal(compareModule.columnName(i, [A, B][i].name), ['Build A: Side "One" & Co', 'Build B: Side Two'][i]);
+    // No name of its own: a screen reader reads on into the card (its kicker, then its heading). No new words.
+    assert.doesNotMatch(open, /aria-label/);
   }
   // The heading itself is untouched.
   assert.ok(html.includes(`<h2>${reactEsc(A.name)}</h2>`) && html.includes('<h2>Side Two</h2>'));
-  // One source for the words: the header row and the card's name both come from columnName.
   const src = readFileSync('src/Compare.tsx', 'utf8');
-  assert.ok(!src.includes('Build A:') && !src.includes('Build B:'));
-  assert.equal(src.split('columnName(').length - 1, 4, 'defined once, used for the card and both header cells');
   // A pick on either side hands the build on and asks for that side's card once the page has drawn it.
   for (const i of [0, 1]) {
     const set: unknown[] = [];
