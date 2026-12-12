@@ -8,6 +8,21 @@ import { ALERTS_BEHIND, type AlertSignup } from './alerts';
 import { BuildCard, nextFocus, shortDate, titleId, useFocusLater } from './ui';
 import { useLinkLabel } from './sendLink';
 
+/** The id of the alerts panel's heading, which takes the focus when a sign-up or Turn Off swaps the panel. */
+export const ALERTS_HEADING_ID = 'alerts-heading';
+/** The id of the sign-up form's error line, which the email input points at while it shows. */
+export const ALERTS_ERROR_ID = 'alert-email-error';
+
+/**
+ * Runs a sign-up or Turn Off. When it works, the heading of the panel that replaces the form (and the button that had
+ * the focus) takes the focus, so it isn't lost to the page. Returns the error to show, or null.
+ */
+export async function alertsAction(run: () => Promise<void>, focus: (ids: readonly string[]) => void): Promise<string | null> {
+  try { await run(); } catch (err) { return (err as Error).message; }
+  focus([ALERTS_HEADING_ID]);
+  return null;
+}
+
 /** Email alerts for every saved build in this browser: sign up, waiting to confirm, or on. */
 export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, onStop }: {
   signup: AlertSignup | null; hasBuilds: boolean; onSignUp: (email: string) => Promise<void>; onRefresh: () => void; onStop: () => Promise<void>;
@@ -17,6 +32,7 @@ export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, on
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const focusLater = useFocusLater();
   useEffect(() => {
     if (!signup || signup.confirmed) return;
     const onFocus = () => onRefresh();
@@ -27,7 +43,7 @@ export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, on
   if (signup) return (
     <section className="alerts-panel card on">
       <div>
-        <h2>{signup.confirmed ? 'Price Alert Emails Are On' : 'Check Your Inbox'}</h2>
+        <h2 id={ALERTS_HEADING_ID} tabIndex={-1}>{signup.confirmed ? 'Price Alert Emails Are On' : 'Check Your Inbox'}</h2>
         <p>{signup.confirmed
           ? <>We'll email <b>{signup.email}</b> when parts in your saved builds go up or down in price, at most once a day. Builds you save here are added automatically.</>
           : <>We sent a link to <b>{signup.email}</b>. Press it to turn on price alerts.</>}</p>
@@ -35,7 +51,7 @@ export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, on
       </div>
       <button className="btn ghost" disabled={busy} onClick={async () => {
         setBusy(true); setError(null);
-        try { await onStop(); } catch (err) { setError((err as Error).message); }
+        setError(await alertsAction(onStop, focusLater));
         setBusy(false);
       }}>{signup.confirmed ? 'Turn Off' : 'Cancel'}</button>
       {error && <p className="form-error" role="alert">{error}</p>}
@@ -44,19 +60,20 @@ export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, on
   return (
     <section className="alerts-panel card">
       <div>
-        <h2>Get Price Alerts by Email</h2>
+        <h2 id={ALERTS_HEADING_ID} tabIndex={-1}>Get Price Alerts by Email</h2>
         <p>{hasBuilds ? 'We\'ll email you when parts in your saved builds get cheaper or more expensive.' : 'Save a build, then get an email when its parts get cheaper or more expensive.'} One email a day at most, only when something changed. We only use your address for these alerts. See our <a href="/privacy/">Privacy Policy</a>.</p>
       </div>
       <form onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true); setError(null);
-        try { await onSignUp(email.trim()); } catch (err) { setError((err as Error).message); }
+        setError(await alertsAction(() => onSignUp(email.trim()), focusLater));
         setBusy(false);
       }}>
         <label className="sr" htmlFor="alert-email">Email address</label>
-        <input id="alert-email" type="email" required autoComplete="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} />
+        <input id="alert-email" type="email" required autoComplete="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254}
+          aria-invalid={error ? true : undefined} aria-describedby={error ? ALERTS_ERROR_ID : undefined} />
         <button className="btn primary" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Email Me'}</button>
-        {error && <p className="form-error" role="alert">{error}</p>}
+        {error && <p className="form-error" id={ALERTS_ERROR_ID} role="alert">{error}</p>}
       </form>
     </section>
   );
