@@ -13625,3 +13625,233 @@ test('Compare: picking a build focuses that side\'s new card container (a group 
   // No new focus ring: like the tabIndex -1 headings, the card has no :focus rule of its own, only the page's :focus-visible.
   assert.doesNotMatch(readFileSync('src/styles.css', 'utf8'), /\.cmp-head[^{]*:focus/);
 });
+
+/* ------------------------------------------------ Compare busy link check and phone column labels (PR 4, 2026-12-12) */
+
+/** Side A's chooser on an empty Compare page, run as a component with its own props, plus what it picked. */
+function linkChooser() {
+  const page = treeAfter(ComparePage, { items: [null, null], onSet: noop, saved: [], current: null, lastPlatform: 'ar15', onOpen: noop });
+  const el = page.filter((e) => typeof e.props.onPick === 'function' && typeof e.props.label === 'string')[0];
+  const picked: unknown[] = [];
+  const props = { ...el.props, onPick: (item: unknown) => picked.push(item), onNote: noop };
+  return { component: el.type as (p: typeof props) => unknown, props, picked };
+}
+/** The steps that open Paste a Link, type `link` and press Compare. */
+const pasteSteps = (link: string): ((tree: ReactElement[]) => void)[] => [
+  (tree) => tree.find((e) => e.type === 'button' && e.props.children === 'Paste a Link')!.props.onClick(),
+  (tree) => tree.find((e) => e.type === 'input' && e.props.type === 'url')!.props.onChange({ target: { value: link } }),
+  (tree) => {
+    // Typed, not yet pressed: nothing is busy.
+    assert.equal(tree.find((e) => e.type === 'form')!.props['aria-busy'], undefined);
+    assert.equal(tree.find((e) => e.type === 'button' && e.props.type === 'submit')!.props.disabled, false);
+    tree.find((e) => e.type === 'form')!.props.onSubmit({ preventDefault: noop });
+  },
+];
+const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+
+test('Compare: while a pasted community link is checked, the Compare button is disabled and the form is busy, with no new words', async (t) => {
+  const COMMUNITY_LINK = 'https://share.dropinbuilds.com/c/abc123def0';
+  for (const [what, answer, picks] of [['found', { ok: true, status: 200, json: async () => ({ build: sentBuild('abc123def0') }) }, 1], ['not found', { ok: false, status: 404, json: async () => ({ error: 'Not found' }) }, 0]] as const) {
+    let release!: (x: unknown) => void;
+    const waiting = new Promise((r) => { release = r; });
+    await withFakeFetch(t, () => waiting, async (seen) => {
+      const { component, props, picked } = linkChooser();
+      const tree = treeAfter(component, props, [
+        ...pasteSteps(COMMUNITY_LINK),
+        // Pressing Compare (or Enter) again while it is checked sends nothing more.
+        (tree) => tree.find((e) => e.type === 'form')!.props.onSubmit({ preventDefault: noop }),
+      ]);
+      const form = tree.find((e) => e.type === 'form')!;
+      const html = renderToStaticMarkup(form);
+      assert.ok(html.startsWith('<form class="cmp-link" aria-busy="true">'), html);
+      assert.ok(html.includes('<button class="btn primary" type="submit" disabled="">Compare</button>'), html);
+      // No new words: the form's text is the hidden label and the button, as before, and no error line yet.
+      assert.equal(strip(html).replace(/<[^>]+>/g, ''), 'Build linkCompare', what);
+      assert.equal(seen.calls.length, 1, what);
+      // The answer comes: the build is picked, or nothing is (the chooser shows the error it already had words for).
+      release(answer);
+      await settle();
+      assert.equal(picked.length, picks, what);
+    });
+  }
+  // A link that isn't one never goes busy: its error is said at once.
+  await withFakeFetch(t, async () => { throw new Error('nothing is asked'); }, async (seen) => {
+    const { component, props } = linkChooser();
+    const tree = treeAfter(component, props, [...pasteSteps('not a link'), noop]);
+    assert.equal(tree.find((e) => e.type === 'form')!.props['aria-busy'], undefined);
+    assert.equal(tree.find((e) => e.type === 'button' && e.props.type === 'submit')!.props.disabled, false);
+    assert.equal(seen.calls.length, 0);
+  });
+});
+
+test('Compare: the busy mark goes on before a pasted link is checked and comes off after an answer and after an error', async () => {
+  const { whileBusy } = compareModule as unknown as { whileBusy?: <T>(setBusy: (b: boolean) => void, work: () => Promise<T>) => Promise<T> };
+  assert.equal(typeof whileBusy, 'function');
+  // An answer.
+  let marks: boolean[] = [];
+  let release!: (x: string) => void;
+  const done = whileBusy!((b) => marks.push(b), () => new Promise<string>((r) => { release = r; }));
+  assert.deepEqual(marks, [true], 'busy while it waits');
+  release('answer');
+  assert.equal(await done, 'answer');
+  assert.deepEqual(marks, [true, false], 'clear after an answer');
+  // An error.
+  marks = [];
+  let fail!: (e: Error) => void;
+  const failed = whileBusy!((b) => marks.push(b), () => new Promise<string>((_, no) => { fail = no; }));
+  assert.deepEqual(marks, [true]);
+  fail(new Error('no answer'));
+  await assert.rejects(failed, /no answer/);
+  assert.deepEqual(marks, [true, false], 'clear after an error');
+  // The chooser wraps the community check in it, keeps the form and button marks on that one flag, and ignores a
+  // second press while busy. The error lines are the ones it already had (the test above for linkedCommunityBuild).
+  const src = readFileSync('src/Compare.tsx', 'utf8');
+  assert.ok(src.includes('const found = await whileBusy(setBusy, async () => await linkedCommunityBuild(got.communityId, community));'));
+  assert.ok(src.includes('<form className="cmp-link" aria-busy={busy || undefined} onSubmit={(e) => { e.preventDefault(); void pasteLink(); }}>'));
+  assert.ok(src.includes('<button className="btn primary" type="submit" disabled={busy || !link.trim()}>Compare</button>'));
+  assert.ok(src.includes('    if (busy) return;\n') || src.includes('    if (busy) return;\r\n'));
+  assert.equal(src.match(/setBusy\(/g)?.length, 2, 'only whileBusy sets it (its definition, and nothing else by hand)');
+});
+
+test('Compare: on phone screens the Build A / Build B row shows at the top of both tables, one line each, cut short; desktop and print still hide it', () => {
+  const css = readFileSync('src/styles.css', 'utf8').replace(/\r\n/g, '\n');
+  const ROW = '.cmp-table .sr[role="row"]';
+  // The app-wide .sr rule is unchanged, so every other hidden label stays hidden.
+  const sr = css.match(/^\.sr \{ (.*) \}$/m)![1];
+  assert.equal(sr, 'position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;');
+  // One block for it, screens below 720px only: print never matches it, so a printed page is as it was.
+  const blocks = [...css.matchAll(/\n@media ([^{]*)\{\n((?:  .*\n)*?)\}\n/g)].filter((m) => m[2].includes('.sr[role="row"]'));
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0][1], 'screen and (max-width: 719px) ');
+  const phone = blocks[0][2];
+  // Nothing outside that block names the row, so on desktop (and in the print block) .sr keeps hiding it.
+  assert.equal(css.split('.sr[role="row"]').length, phone.split('.sr[role="row"]').length);
+  const rule = (sel: string) => phone.match(new RegExp(`^  ${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{ (.*) \\}$`, 'm'))?.[1];
+  const decls = (body: string | undefined) => Object.fromEntries((body ?? '').split(';').map((d) => d.trim()).filter(Boolean).map((d) => [d.slice(0, d.indexOf(':')), d.slice(d.indexOf(':') + 1).trim()]));
+  const row = decls(rule(ROW));
+  // Every property .sr sets is undone for the row.
+  for (const d of sr.split(';').map((x) => x.trim()).filter(Boolean)) {
+    const prop = d.slice(0, d.indexOf(':'));
+    assert.ok(prop in row, `the row sets ${prop}`);
+    assert.notEqual(`${prop}: ${row[prop]}`, d, prop);
+  }
+  assert.equal(row.position, 'static');
+  // Laid out like the rows under it on a phone: two build columns.
+  assert.equal(row.display, 'grid');
+  assert.equal(row['grid-template-columns'], 'minmax(0, 1fr) minmax(0, 1fr)');
+  // Each build's label: one line, cut short with an ellipsis.
+  const head = decls(rule(`${ROW} > [role="columnheader"]`));
+  assert.equal(head['white-space'], 'nowrap');
+  assert.equal(head.overflow, 'hidden');
+  assert.equal(head['text-overflow'], 'ellipsis');
+  assert.equal(head['min-width'], '0');
+  // The empty corner stays in the row (a screen reader still counts three cells) and takes up no column of its own.
+  const corner = decls(rule(`${ROW} > [role="cell"]`));
+  assert.equal(corner['grid-column'], '1 / -1');
+  assert.ok(!('display' in corner));
+  // The phone layout's other rules are as they were.
+  assert.ok(css.includes('\n@media (max-width: 719px) {\n  .cmp-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }\n  .cmp-grid > .cmp-label { grid-column: 1 / -1; }\n'));
+});
+
+test('Compare: the phone column labels are the hidden header row itself, its words unchanged and never cut short in the page', () => {
+  const sa = { ...baseSelection(ar15), ...CLEAN_SHORT_AR15['ar-bbl-ba115'] };
+  const longName = 'My Very Long Lightweight Eleven and a Half Inch Rifle Build';
+  const html = comparePair({ name: longName, selection: sa }, { name: 'Basic Rifle', selection: baseSelection(ar15) });
+  const tables = compareTables(html);
+  assert.equal(tables.length, 2);
+  for (const t of tables) {
+    // The row the phone rule shows is each table's first row, inside its .cmp-table section, with the whole names.
+    assert.equal(t.rows[0].tag, '<div class="sr" role="row">');
+    assert.deepEqual(t.rows[0].cells.map((c) => [c.role, c.attrs, c.text]), [
+      ['cell', 'role="cell"', ''], ['columnheader', 'role="columnheader"', `Build A: ${longName}`], ['columnheader', 'role="columnheader"', 'Build B: Basic Rifle'],
+    ]);
+  }
+  assert.equal(html.split('<section class="card cmp-table"').length - 1, 2);
+  for (const chunk of html.split('<section class="card cmp-table"').slice(1)) assert.ok(chunk.slice(0, chunk.indexOf('</section>')).includes('<div class="sr" role="row">'));
+  // The one .sr row on the page per table: nothing else picks up the phone rule.
+  assert.equal(html.split('class="sr" role="row"').length - 1, 2);
+  // Written once in the source, as before.
+  const src = readFileSync('src/Compare.tsx', 'utf8');
+  assert.ok(src.includes('      <div className="sr" role="row">'));
+  assert.ok(src.includes('        <span role="columnheader">{`Build A: ${fa.item.name}`}</span>'));
+  assert.ok(src.includes('        <span role="columnheader">{`Build B: ${fb.item.name}`}</span>'));
+});
+
+test('Compare: an answer for a pasted link is dropped when the visitor has changed the link or the tab meanwhile', async (t) => {
+  const COMMUNITY_LINK = 'https://share.dropinbuilds.com/c/abc123def0';
+  const found = { ok: true, status: 200, json: async () => ({ build: sentBuild('abc123def0') }) };
+  const changes: [string, ((tree: ReactElement[]) => void)[]][] = [
+    ['an edit to the link', [(tree) => tree.find((e) => e.type === 'input' && e.props.type === 'url')!.props.onChange({ target: { value: `${COMMUNITY_LINK}x` } })]],
+    ['another tab', [(tree) => tree.find((e) => e.type === 'button' && e.props.children === 'Starter Builds')!.props.onClick()]],
+    // Away and back again still counts: the answer is for a box the visitor left.
+    ['another tab and back', [
+      (tree) => tree.find((e) => e.type === 'button' && e.props.children === 'Starter Builds')!.props.onClick(),
+      (tree) => tree.find((e) => e.type === 'button' && e.props.children === 'Paste a Link')!.props.onClick(),
+    ]],
+  ];
+  for (const [what, change] of changes) {
+    let release!: (x: unknown) => void;
+    const waiting = new Promise((r) => { release = r; });
+    await withFakeFetch(t, () => waiting, async (seen) => {
+      const { component, props, picked } = linkChooser();
+      treeAfter(component, props, [...pasteSteps(COMMUNITY_LINK), ...change]);
+      assert.equal(seen.calls.length, 1, what);
+      release(found);
+      await settle();
+      assert.equal(picked.length, 0, what);
+    });
+  }
+  // Nothing changed: the same answer is picked (the first busy test shows it too).
+  let release!: (x: unknown) => void;
+  const waiting = new Promise((r) => { release = r; });
+  await withFakeFetch(t, () => waiting, async () => {
+    const { component, props, picked } = linkChooser();
+    treeAfter(component, props, [...pasteSteps(COMMUNITY_LINK), noop]);
+    release(found);
+    await settle();
+    assert.equal(picked.length, 1);
+  });
+  // A dropped answer says nothing and moves no focus: the check for it comes before the error line and the refocus,
+  // and the busy mark is cleared by whileBusy before it (the test above).
+  const src = readFileSync('src/Compare.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes([
+    '      const asked = changed.current.n;',
+    '      const found = await whileBusy(setBusy, async () => await linkedCommunityBuild(got.communityId, community));',
+    '      // The visitor changed the link or the tab while it was checked: the answer is for a box they have left.',
+    '      if (changed.current.n !== asked) return;',
+    "      if ('error' in found) { setError(found.error); setRefocus(true); return; }",
+  ].join('\n')));
+  assert.ok(src.includes('  const changed = useRef({ link, src, n: 0 });\n  if (changed.current.link !== link || changed.current.src !== src) changed.current = { link, src, n: changed.current.n + 1 };\n'));
+});
+
+test('Compare: after a pasted link fails, the focus goes back to the Compare button, only if it was lost; a pick still goes to the card', () => {
+  const { focusLinkButtonIfLost } = compareModule as unknown as { focusLinkButtonIfLost?: (doc: unknown, inputId: string) => void };
+  assert.equal(typeof focusLinkButtonIfLost, 'function');
+  // The button has no id of its own (its markup is pinned): it is found as the submit button of the box's own form.
+  const focused: string[] = [];
+  const button = { focus: () => focused.push('button') };
+  const input = { form: { querySelector: (sel: string) => (sel === 'button[type="submit"]' ? button : null) } };
+  const page = (active: 'body' | null | object, has = true) => {
+    const body = { nodeType: 1 };
+    return { body, activeElement: active === 'body' ? body : active, getElementById: (id: string) => (has && id === 'cmp-link-A' ? input : null) } as never;
+  };
+  focusLinkButtonIfLost!(page('body'), 'cmp-link-A');
+  focusLinkButtonIfLost!(page(null), 'cmp-link-A');
+  assert.deepEqual(focused, ['button', 'button'], 'the disabled button lost the focus to the page');
+  focusLinkButtonIfLost!(page({ nodeType: 1 }), 'cmp-link-A');
+  focusLinkButtonIfLost!(page('body', false), 'cmp-link-A');
+  focusLinkButtonIfLost!(page('body'), 'cmp-link-B');
+  assert.deepEqual(focused, ['button', 'button'], 'the visitor moved on, or the box is gone');
+  // The page's box is that input, in the same form as its Compare button.
+  const html = strip(renderToStaticMarkup(createElement(ComparePage, { items: [null, null], onSet: noop, saved: [], current: null, lastPlatform: 'ar15', onOpen: noop })));
+  assert.ok(!html.includes('cmp-link-A'), 'the link box shows only on its tab');
+  const { component, props } = linkChooser();
+  const form = renderToStaticMarkup(treeAfter(component, props, [(tree) => tree.find((e) => e.type === 'button' && e.props.children === 'Paste a Link')!.props.onClick()]).find((e) => e.type === 'form')!);
+  assert.match(form, /^<form class="cmp-link"><label class="sr" for="cmp-link-A">Build link<\/label><input id="cmp-link-A" [^>]*\/><button class="btn primary" type="submit" disabled="">Compare<\/button><\/form>$/);
+  // Once the page has drawn the cleared form (the button enabled again), only the error path asks for it; a pick still
+  // focuses the card (#198), and a parse error never disabled the button.
+  const src = readFileSync('src/Compare.tsx', 'utf8');
+  assert.ok(src.includes('  useEffect(() => { if (!refocus) return; focusLinkButtonIfLost(document, `cmp-link-${label}`); setRefocus(false); }, [refocus, label]);'));
+  assert.equal(src.match(/setRefocus\(true\)/g)?.length, 1);
+  assert.ok(src.includes('onPick={(item) => { onSet(i, item); setFocusTo(cardId(i)); }}'));
+});

@@ -891,6 +891,13 @@ a.link { text-decoration: none; }
   .cmp-cell { font-size: 13px; }
   .cmp-heads:has(.cmp-chooser) { grid-template-columns: minmax(0, 1fr); }
 }
+/* On phone screens the build cards scroll out of view, so each table's hidden header row ("Build A: <name>",
+   "Build B: <name>") shows at its top, one line per build, cut short. Screens only: desktop and print keep it hidden. */
+@media screen and (max-width: 719px) {
+  .cmp-table .sr[role="row"] { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: normal; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 10px; padding: 4px 0 8px; }
+  .cmp-table .sr[role="row"] > [role="cell"] { grid-column: 1 / -1; }
+  .cmp-table .sr[role="row"] > [role="columnheader"] { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-size: 12.5px; font-weight: 700; color: var(--ink); }
+}
 
 /* Home: link to the static per-platform pages (/build/<platform>/), mainly so search engines find them. */
 .platform-pages { margin: 14px 0 0; color: var(--muted); font-size: 14.5px; }
