@@ -4,13 +4,21 @@ import { productKey } from './data/helpers';
 import { bestOffer, estimateNote, money, noPriceNote, presetSelection, pricedRetailerCount, baseSelection, toBuild } from './engine';
 import { Blueprint } from './drawings';
 import { statesFor } from './status';
-import { buildOf, estimatedOf, totalOf, unpricedOf } from './store';
+import { buildOf, estimatedOf, priceChanges, totalOf, unpricedOf, type SavedBuild } from './store';
 import { biggestDrops } from './data/history';
 import { FAQ_ALL, FAQ_HEADING, FAQ_PICKS } from './guides/picks';
 import type { Part } from './types';
-import { FAMILIES } from './ui';
+import { BuildCard, FAMILIES, shortDate, titleId } from './ui';
+import { plainClick } from './nav';
 
-export function HomePage({ onPick, onStart, onBrowse }: { onPick: (id: string, part?: Part) => void; onStart: () => void; onBrowse: () => void }) {
+/** How many saved builds the home page shows: the first ones My Builds lists, its newest. */
+const HOME_SAVED = 3;
+
+export function HomePage({ onPick, onStart, onBrowse, saved = [], onOpen = () => {}, onSaved = () => {} }: {
+  onPick: (id: string, part?: Part) => void; onStart: () => void; onBrowse: () => void;
+  /** This browser's saved builds, as My Builds lists them. None on the pre-built page, so it draws as it always has. */
+  saved?: SavedBuild[]; onOpen?: (s: SavedBuild) => void; onSaved?: () => void;
+}) {
   // Shared add-ons (lights, cases) are listed under several platforms, under one id or as a copy of a main copy
   // (Part.sameAs); count each once. A retailer counts when it shows a real price on some part, not only estimates;
   // paused retailers (data/sources.json) aren't listed, so they aren't counted.
@@ -39,6 +47,32 @@ export function HomePage({ onPick, onStart, onBrowse }: { onPick: (id: string, p
       </section>
 
       <div className="wrap">
+        {saved.length > 0 && (
+          <section className="home-section">
+            <h2 className="home-h2">Your Saved Builds</h2>
+            <div className="card-grid">
+              {saved.slice(0, HOME_SAVED).map((s) => {
+                const platform = PLATFORMS.find((p) => p.id === s.platform)!;
+                const tid = titleId('home', s.id);
+                const { drop } = priceChanges(s);
+                return (
+                  <BuildCard
+                    key={s.id}
+                    platformId={s.platform}
+                    selection={s.selection}
+                    titleId={tid}
+                    title={s.name}
+                    meta={<>{platform.name} · Saved {shortDate(s.savedAt, true)}</>}
+                    body={drop >= 1 ? <div className="since-saved down"><p className="since-total">↓ {money(drop)} less than when you saved it</p></div> : undefined}
+                    actions={<button className="btn primary" id={`${tid}-open`} aria-labelledby={`${tid}-open ${tid}`} onClick={() => onOpen(s)}>Open</button>}
+                  />
+                );
+              })}
+            </div>
+            <p className="platform-pages"><a className="link" href="#saved" onClick={(e) => { if (plainClick(e)) { e.preventDefault(); onSaved(); } }}>My Builds</a></p>
+          </section>
+        )}
+
         <section className="home-section">
           <h2 className="home-h2">Pick a Platform</h2>
           {FAMILIES.map((fam) => (
