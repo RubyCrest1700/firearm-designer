@@ -9,7 +9,7 @@ import { getBuild, listBuilds, type CommunityBuild } from './community';
 import { buildStatus, partsCount, partsCountText, statesFor } from './status';
 import { OFF_GUN, buildWeight, formatWeight } from './weight';
 import type { Issue, Part, Slot } from './types';
-import { LegalNotice, issueClass } from './ui';
+import { LegalNotice, focusById, issueClass } from './ui';
 import { OPEN_IN_BUILDER } from './nav';
 
 /** One side of the comparison: where the build came from, its name, and its parts. */
@@ -87,6 +87,20 @@ export function factsOf(item: CompareItem) {
 }
 type Facts = ReturnType<typeof factsOf>;
 
+/** The id of a side's "Choose a Build" heading (0 is A, 1 is B), which takes the focus after Change. */
+export const chooserTitleId = (i: number) => `cmp-choose-title-${'ab'[i]}`;
+/** The id of a side's build card, which takes the focus after a pick. */
+export const cardId = (i: number) => `cmp-card-${'ab'[i]}`;
+
+/**
+ * After a swap has drawn: when the focus is on nothing (the pressed button went with the swap), it goes to this
+ * element. Anywhere else, the visitor has moved on, and it stays.
+ */
+export function focusIfLost(doc: Pick<Document, 'activeElement' | 'body' | 'getElementById'>, id: string) {
+  if (doc.activeElement && doc.activeElement !== doc.body) return;
+  focusById(doc, [id]);
+}
+
 export function ComparePage({ items, onSet, saved, current, lastPlatform, onOpen, onNote }: {
   items: (CompareItem | null)[]; onSet: (i: number, item: CompareItem | null) => void; saved: SavedBuild[];
   current: { platform: string; selection: Selection; name?: string } | null; lastPlatform: string; onOpen: (item: CompareItem) => void;
@@ -97,9 +111,12 @@ export function ComparePage({ items, onSet, saved, current, lastPlatform, onOpen
   const fa = useMemo(() => (a ? factsOf(a) : null), [a]);
   const fb = useMemo(() => (b ? factsOf(b) : null), [b]);
   const [onlyDiff, setOnlyDiff] = useState(false);
+  /** The heading to focus once a swap has drawn (focusIfLost). None on first load. */
+  const [focusTo, setFocusTo] = useState<string | null>(null);
+  useEffect(() => { if (focusTo === null) return; focusIfLost(document, focusTo); setFocusTo(null); }, [focusTo]);
 
   const side = (i: number, f: Facts | null) => f ? (
-    <div className="cmp-head card" key={i}>
+    <div className="cmp-head card" key={i} id={cardId(i)} tabIndex={-1} role="group">
       <p className="kicker">{'AB'[i]} · {f.item.kind}</p>
       <h2>{f.item.name}</h2>
       <p className="meta">{f.platform.name}</p>
@@ -107,12 +124,12 @@ export function ComparePage({ items, onSet, saved, current, lastPlatform, onOpen
       <div className="thumb"><Blueprint platform={f.platform} build={f.build} place={f.place} states={f.states} compact /></div>
       <div className="build-card-actions">
         <button className="btn primary" onClick={() => onOpen(f.item)}>{OPEN_IN_BUILDER}</button>
-        <button className="btn ghost" onClick={() => onSet(i, null)}>Change</button>
+        <button className="btn ghost" onClick={() => { onSet(i, null); setFocusTo(chooserTitleId(i)); }}>Change</button>
       </div>
     </div>
   ) : (
-    <Chooser key={i} label={'AB'[i]} saved={saved} current={current} other={i === 0 ? b : a} lastPlatform={lastPlatform}
-      skipCurrent={i === 1 || (i === 0 ? b : a)?.kind === 'Current Build'} onPick={(item) => onSet(i, item)} onNote={onNote} />
+    <Chooser key={i} label={'AB'[i]} titleId={chooserTitleId(i)} saved={saved} current={current} other={i === 0 ? b : a} lastPlatform={lastPlatform}
+      skipCurrent={i === 1 || (i === 0 ? b : a)?.kind === 'Current Build'} onPick={(item) => { onSet(i, item); setFocusTo(cardId(i)); }} onNote={onNote} />
   );
 
   return (
@@ -315,8 +332,8 @@ export async function linkedCommunityBuild(id: string, loaded: CommunityBuild[] 
 }
 
 /** `skipCurrent`: open on another source than the build in progress, so both sides don't start on the same build. */
-function Chooser({ label, saved, current, other, lastPlatform, skipCurrent, onPick, onNote }: {
-  label: string; saved: SavedBuild[]; current: { platform: string; selection: Selection; name?: string } | null;
+function Chooser({ label, titleId, saved, current, other, lastPlatform, skipCurrent, onPick, onNote }: {
+  label: string; titleId: string; saved: SavedBuild[]; current: { platform: string; selection: Selection; name?: string } | null;
   other: CompareItem | null; lastPlatform: string; skipCurrent: boolean; onPick: (item: CompareItem) => void; onNote?: (text: string) => void;
 }) {
   const sources: [Source, string][] = [
@@ -372,7 +389,7 @@ function Chooser({ label, saved, current, other, lastPlatform, skipCurrent, onPi
   return (
     <div className="cmp-chooser card">
       <p className="kicker">Build {label}</p>
-      <h2>Choose a Build</h2>
+      <h2 id={titleId} tabIndex={-1}>Choose a Build</h2>
       <div className="filters" role="group" aria-label="Where the build comes from">
         {sources.map(([k, name]) => (
           <button key={k} aria-pressed={src === k} className={'chip' + (src === k ? ' on' : '')} onClick={() => setSrc(k)}>{name}</button>
