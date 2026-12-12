@@ -6,7 +6,7 @@ import { CONFIRM_PRICE_NOTE, COPY_BY_HAND_LABEL, COPY_PARTS_LABEL, WHERE_TO_BUY_
 import type { Offer } from './types';
 import type { RegionState } from './Blueprint';
 import { Blueprint, useDrawings } from './drawings';
-import { buildStatus, nextPartLabel, nextRequired, partsCountText, statesFor } from './status';
+import { buildStatus, missingCount, missingText, nextPartLabel, nextRequired, partsCountText, statesFor } from './status';
 import { TIER_LABEL, estimatedOf, totalOf, unpricedOf, type SavedBuild } from './store';
 import { type CommunityBuild } from './community';
 import { awarenessFor, type Aware } from './awareness';
@@ -467,13 +467,21 @@ export function PartsList({ platform, build, issues, states, hover, onHover, onO
   );
 }
 
-function WeightLine({ platform, build }: { platform: Platform; build: Build }) {
+// While required parts are missing, these words follow "unloaded" on the weight line (in place of the rifle's bare weight).
+/** Owner-approved wording (2026-12-12). */
+export const weightSoFar = (missing: number) => `so far (${missingText(missing)})`;
+// And the parts and retailers line under the total ends " · 3 required parts missing".
+/** Owner-approved wording (2026-12-12). */
+export const totalMissing = (missing: number) => ` · ${missingText(missing)}`;
+
+/** `missing`: required parts still missing. While any are, the line gives the chosen parts' weight and that count, without the rifle's bare weight. */
+function WeightLine({ platform, build, missing }: { platform: Platform; build: Build; missing: number }) {
   const rifle = platform.family === 'Rifle';
   const w = buildWeight(platform, build);
   const bare = buildWeight(platform, build, true);
   return (
     <p className="weight-line">
-      <b>{w.estimated ? 'About ' : ''}{formatWeight(w.oz, rifle)}</b> unloaded{rifle && bare.oz < w.oz ? `, ${formatWeight(bare.oz, rifle)} without optic, magazine and add-ons` : ''}.
+      <b>{w.estimated ? 'About ' : ''}{formatWeight(w.oz, rifle)}</b> unloaded{missing ? ` ${weightSoFar(missing)}` : rifle && bare.oz < w.oz ? `, ${formatWeight(bare.oz, rifle)} without optic, magazine and add-ons` : ''}.
       {w.estimated > 0 && <span className="dim"> {w.estimated === w.counted ? 'Part weights are estimates' : `${w.estimated} of ${w.counted} part weights are estimates`} until we confirm the makers' listings.</span>}
     </p>
   );
@@ -541,6 +549,8 @@ export function Summary({ platform, build, issues, aware, states, status, total,
   const noPrice = noPriceNote(unpricedCount(chosen));
   const estimates = estimateNote(estimatedCount(chosen));
   const carts = singleRetailerCarts(chosen).slice(0, 4);
+  // Required parts still missing, counted as the status line counts them.
+  const missing = missingCount(platform, build, owned.other);
   const [openCart, setOpenCart] = useState<string | null>(null);
   /** Whether the parts list is shown as text for copying by hand. It follows the build while it's up. */
   const [partsShown, setPartsShown] = useState(false);
@@ -570,6 +580,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
           {below > 0 && <> · {money(below)} below the highest prices</>}
           {estimates && <> · <span className="est-note">{estimates}</span></>}
           {noPrice && <> · <span className="no-price">{noPrice}</span></>}
+          {missing > 0 && totalMissing(missing)}
         </p>
         <p className="total-sub">{TOTAL_EXCLUDES}</p>
         {ownedCount > 0 && (
@@ -577,7 +588,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
             You already own {ownedCount} part{ownedCount === 1 ? '' : 's'}{ownedWorth > 0 && <>, about {money(ownedWorth)} at today's prices</>}. {ownedCount === 1 ? "It's" : "They're"} left out of the total but still checked for fit{owned.other.size ? ', except parts that aren\'t in our list' : ''}.
           </p>
         )}
-        {all.length > 0 && <WeightLine platform={platform} build={build} />}
+        {all.length > 0 && <WeightLine platform={platform} build={build} missing={missing} />}
         <div className="segments" aria-hidden="true">
           {platform.slots.map((s) => (
             <button key={s.id} tabIndex={-1} className={'seg ' + states[s.id] + (s.required ? '' : ' optional')} title={s.name} onClick={() => onOpen(s.id)} />

@@ -18,15 +18,26 @@ export function statesFor(platform: Platform, build: Build, place: Placement = {
 }
 
 /**
+ * How many required parts the build still lacks. A slot filled with the builder's own unlisted part (`other`) counts
+ * as filled. The status line and the builder summary's weight and total lines all count with this.
+ */
+export function missingCount(platform: Platform, build: Build, other?: Set<string>): number {
+  return platform.slots.filter((s) => s.required && !build[s.id] && !other?.has(s.id)).length;
+}
+
+/** "1 required part missing", "3 required parts missing". */
+export const missingText = (missing: number) => `${missing} required part${missing > 1 ? 's' : ''} missing`;
+
+/**
  * `other` holds slots filled with the builder's own part that isn't in our catalog: present, but not checked.
  * `complete` means every required part is in and nothing conflicts; open Checks still show amber.
  */
 export function buildStatus(platform: Platform, build: Build, issues: Issue[], other?: Set<string>) {
-  const missing = platform.slots.filter((s) => s.required && !build[s.id] && !other?.has(s.id)).length;
+  const missing = missingCount(platform, build, other);
   const errors = issues.filter((i) => i.severity === 'error').length;
   const checks = issues.filter((i) => i.severity === 'warn').length;
   if (errors) return { cls: 'error', text: `${errors} conflict${errors > 1 ? 's' : ''} to fix`, complete: false };
-  if (missing) return { cls: 'warn', text: `${missing} required part${missing > 1 ? 's' : ''} missing`, complete: false };
+  if (missing) return { cls: 'warn', text: missingText(missing), complete: false };
   if (checks) return { cls: 'warn', text: `Complete · ${checks} check${checks > 1 ? 's' : ''} to review`, complete: true };
   return { cls: 'ok', text: 'Complete and compatible', complete: true };
 }
