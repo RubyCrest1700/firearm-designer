@@ -567,7 +567,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
         ) : saving ? (
           <form className="save-form" onSubmit={(e) => { e.preventDefault(); submit(!openSaved); }}>
             <label htmlFor="build-name">Build Name</label>
-            <input id="build-name" value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={60} />
+            <input id="build-name" value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={60} required />
             <div className="save-actions">
               {openSaved ? (
                 <>
