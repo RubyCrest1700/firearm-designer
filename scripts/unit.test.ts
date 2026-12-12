@@ -13384,3 +13384,97 @@ test('the drawing legend shows on phones, as its own wrapping row under the stri
   assert.ok(printHidden(css).includes('.bp-legend'));
   function body(rs: { selectors: string[]; body: string }[], sel: string) { return rs.filter((r) => r.selectors.includes(sel)).map((r) => r.body).join(';'); }
 });
+
+/* ------------------------------------------------------------------ Parts I Own: Not in Our List? says what it replaces */
+import * as Finder from '../src/OwnedFinder';
+
+/**
+ * Draws Parts I Own as a plain function (see treeAfter) on a made-up page, so its drawer's contents can be read and
+ * pressed. Hands back the last tree, its HTML and the ids the code focused.
+ */
+function finderAfter(props: Parameters<typeof Finder.OwnedFinder>[0], steps: ((tree: ReactElement[]) => void)[] = []) {
+  const focused: string[] = [];
+  const g = globalThis as { document?: unknown };
+  const had = Object.getOwnPropertyDescriptor(g, 'document');
+  g.document = { nodeType: 9, body: { nodeType: 1 }, activeElement: null, getElementById: (id: string) => ({ focus: () => focused.push(id) }) };
+  try {
+    // The drawer is a portal on the page's body; its contents are what it draws.
+    const tree = treeAfter((p: typeof props) => (Finder.OwnedFinder(p) as unknown as { children: unknown }).children, props, steps);
+    return { tree, focused, html: strip(renderToStaticMarkup(tree[0])) };
+  } finally {
+    if (had) Object.defineProperty(g, 'document', had); else delete g.document;
+  }
+}
+const ownOtherSelect = (tree: ReactElement[]) => tree.find((e) => e.type === 'select' && e.props.id === 'own-other-slot')!;
+const pickOwnOther = (slot: string) => (tree: ReactElement[]) => ownOtherSelect(tree).props.onChange({ target: { value: slot } });
+const pressMarkOwned = (tree: ReactElement[]) => tree.find((e) => e.type === 'button' && e.props.children === 'Mark as Owned')!.props.onClick();
+/** The select's markup, and the text of the element its aria-describedby names (null: it names none). */
+const ownOtherNote = (html: string) => {
+  const select = html.match(/<select id="own-other-slot"[^>]*>/)![0];
+  const id = select.match(/ aria-describedby="([^"]+)"/)?.[1];
+  if (!id) return { select, note: null };
+  const note = html.match(new RegExp(`<p class="row-issue" id="${id}">([^<]*)</p>`));
+  assert.ok(note, `the note ${id} is drawn: ${html}`);
+  return { select, note: note[1] };
+};
+
+test('Parts I Own, Not in Our List?: a part type whose slot holds a listed part shows the search result\'s Replaces line under the select, tied to it', () => {
+  // A made-up slide in the build (no offers, so nothing depends on a night's prices), with a name that needs escaping.
+  const real = glock.parts.find((p) => p.slot === 'slide')!;
+  const slide = { ...real, brand: 'Acme & Sons', name: 'Test "Slide" <G19>', offers: [] };
+  const sel: Selection = { ...baseSelection(glock) };
+  const build: ReturnType<typeof toBuild> = { ...toBuild(glock, sel), slide };
+  const props = { platform: glock, build, owned: ownedOf(sel), onOwn: noop, onToggleOwn: noop, onOwnOther: noop, onSwitch: noop, onClose: noop };
+  // Nothing chosen: no note.
+  assert.equal(ownOtherNote(finderAfter(props).html).note, null);
+  // The slide: the note names the slide in the build, and the select points at it.
+  const chosen = ownOtherNote(finderAfter(props, [pickOwnOther('slide')]).html);
+  assert.equal(chosen.note, reactEsc('Replaces the Acme & Sons Test "Slide" <G19> in your build.'));
+  // Word for word what a search result for another slide says about the same build.
+  const other = { ...glock.parts.find((p) => p.slot === 'slide' && p.id !== real.id)!, offers: [] };
+  const row = strip(renderToStaticMarkup(createElement(FoundRow, { f: { part: other, platform: glock } as never, build, owned: ownedOf(sel), onOwn: noop })));
+  assert.equal(row.match(/<span class="row-issue">([^<]*)<\/span>/)?.[1], chosen.note, row);
+  // A listed part you own is taken out too, so it says so.
+  const ownSel: Selection = { ...sel, '+slide': 'own' };
+  assert.equal(ownOtherNote(finderAfter({ ...props, owned: ownedOf(ownSel) }, [pickOwnOther('slide')]).html).note, chosen.note);
+  // An empty slot: nothing to replace, no note, and the select points at nothing.
+  const empty = glock.slots.find((s) => !build[s.id])!;
+  assert.ok(empty, 'the base build leaves a slot empty');
+  const none = ownOtherNote(finderAfter(props, [pickOwnOther(empty.id)]).html);
+  assert.equal(none.note, null);
+  assert.doesNotMatch(none.select, /aria-describedby/);
+  // A slot already marked as your own (not in our list): no note.
+  const mineSel: Selection = { ...sel, ['+' + empty.id]: 'other' };
+  const mine = finderAfter({ ...props, owned: ownedOf(mineSel) }, [pickOwnOther(empty.id)]);
+  assert.equal(ownOtherNote(mine.html).note, null);
+  assert.doesNotMatch(mine.html, /class="row-issue"/);
+  // One source for the words: the sentence is written once in Parts I Own.
+  const src = readFileSync('src/OwnedFinder.tsx', 'utf8');
+  assert.equal(src.split('Replaces the').length - 1, 1);
+});
+
+test('Parts I Own, Not in Our List?: Mark as Owned moves the focus to the part type select, since the button it was on turns disabled; still no toast', () => {
+  const sel: Selection = { ...baseSelection(glock) };
+  const marked: string[] = [];
+  const props = { platform: glock, build: toBuild(glock, sel), owned: ownedOf(sel), onOwn: noop, onToggleOwn: noop, onOwnOther: (slot: string) => marked.push(slot), onSwitch: noop, onClose: noop };
+  // Choosing a part type moves nothing.
+  assert.deepEqual(finderAfter(props, [pickOwnOther('slide')]).focused, []);
+  const after = finderAfter(props, [pickOwnOther('slide'), pressMarkOwned]);
+  assert.deepEqual(marked, ['slide']);
+  assert.deepEqual(after.focused, ['own-other-slot']);
+  // The select is back to Choose a part type, its note gone, and the button disabled.
+  assert.equal(ownOtherSelect(after.tree).props.value, '');
+  assert.equal(ownOtherNote(after.html).note, null);
+  assert.equal(after.tree.find((e) => e.type === 'button' && e.props.children === 'Mark as Owned')!.props.disabled, true);
+  // Still no toast or Undo: from the builder, marking a filled slot this way writes the build once and offers nothing.
+  const finder = undoPage('glock9', sel);
+  treeAfter(Builder.BuilderPage, finder.page, [
+    (tree) => tree.find((e) => e.type === 'button' && e.props.className === 'chip chip-own')!.props.onClick(),
+    (tree) => tree.find((e) => typeof e.props.onOwnOther === 'function' && typeof e.props.onSwitch === 'function')!.props.onOwnOther('slide'),
+  ]);
+  assert.equal(finder.writes.length, 1);
+  assert.equal(finder.writes[0].slide, undefined);
+  assert.equal(finder.writes[0]['+slide'], 'other');
+  assert.deepEqual(finder.offers, []);
+  assert.doesNotMatch(readFileSync('src/OwnedFinder.tsx', 'utf8'), /toast|onSlotUndo/i);
+});

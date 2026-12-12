@@ -5,7 +5,14 @@ import { findParts, isLink, type Found } from './find';
 import { ownHint } from './BuilderPage';
 import { titleCase } from './text';
 import type { Build, Part, Platform } from './types';
-import { titleId, useDrawer } from './ui';
+import { focusById, titleId, useDrawer } from './ui';
+
+/** The part type select under Not in Our List?, and the note under it saying which listed part a mark would replace. */
+export const OWN_OTHER_SLOT_ID = 'own-other-slot';
+export const OWN_OTHER_NOTE_ID = 'own-other-note';
+
+/** What taking `part` out of the build for another one says, in the search results and under Not in Our List?. */
+export const replacesText = (part: Part) => `Replaces the ${part.brand} ${part.name} in your build.`;
 
 /**
  * "Parts I Own": search the catalog by what's on the box or paste a product link, then mark the part as owned.
@@ -25,6 +32,8 @@ export function OwnedFinder({ platform, build, owned, onOwn, onToggleOwn, onOwnO
   const otherPlatforms = [...new Map(elsewhere.map((f) => [f.platform.id, f.platform])).values()];
   const ownedList = platform.slots.filter((s) => owned.owned.has(s.id) || owned.other.has(s.id));
   const searched = query.trim().length > 0;
+  // Marking a slot as your own takes its listed part out of the build (owned or not); an empty or own slot loses nothing.
+  const otherReplaces = otherSlot && !owned.other.has(otherSlot) ? build[otherSlot] : undefined;
 
   return createPortal(
     <div className="drawer-wrap">
@@ -77,13 +86,15 @@ export function OwnedFinder({ platform, build, owned, onOwn, onToggleOwn, onOwnO
           <h3 className="card-title">Not in Our List?</h3>
           <p>Pick the part type and we'll count it as one you own. We can't check its fit, so double-check it with the maker.</p>
           <div className="own-other-row">
-            <label className="sr" htmlFor="own-other-slot">Part type</label>
-            <select id="own-other-slot" value={otherSlot} onChange={(e) => setOtherSlot(e.target.value)}>
+            <label className="sr" htmlFor={OWN_OTHER_SLOT_ID}>Part type</label>
+            <select id={OWN_OTHER_SLOT_ID} value={otherSlot} onChange={(e) => setOtherSlot(e.target.value)} aria-describedby={otherReplaces ? OWN_OTHER_NOTE_ID : undefined}>
               <option value="">Choose a part type</option>
               {platform.slots.map((s) => <option key={s.id} value={s.id}>{titleCase(s.name)}</option>)}
             </select>
-            <button className="btn" disabled={!otherSlot} onClick={() => { onOwnOther(otherSlot); setOtherSlot(''); }}>Mark as Owned</button>
+            {/* The button turns disabled once pressed, so the focus goes to the select rather than to nothing. */}
+            <button className="btn" disabled={!otherSlot} onClick={() => { onOwnOther(otherSlot); setOtherSlot(''); focusById(document, [OWN_OTHER_SLOT_ID]); }}>Mark as Owned</button>
           </div>
+          {otherReplaces && <p className="row-issue" id={OWN_OTHER_NOTE_ID}>{replacesText(otherReplaces)}</p>}
         </section>
         <button className="btn primary wide" onClick={onClose}>Done</button>
       </div>
@@ -113,7 +124,7 @@ export function FoundRow({ f, build, owned, onOwn, onToggleOwn }: { f: Found; bu
         <span className="part-slot">{slot.name}{f.byLink && <span className="opt">Exact Match</span>}</span>
         <span className="part-name"><span className="brand-dim">{part.brand}</span> {part.name}</span>
         <span className="found-specs">{part.specs.join(' · ')}{part.mpn ? ` · Part # ${part.mpn}` : ''}</span>
-        {replaces && <span className="row-issue">Replaces the {replaces.brand} {replaces.name} in your build.</span>}
+        {replaces && <span className="row-issue">{replacesText(replaces)}</span>}
       </div>
       <div className="found-act">
         {best && <span className="src">{money(best.price)} new{isEstimate(best) ? ` · ${ESTIMATE_LABEL}` : ''}</span>}
