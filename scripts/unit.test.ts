@@ -12743,34 +12743,31 @@ test('every guide lists 4 other guides under More Fit Questions, never itself, a
   for (const [slug, n] of linkedFrom) assert.ok(n >= 1, `${slug} is linked from no other guide`);
 });
 
-test('the Hellcat red-dot guide lists another red-dot guide', () => {
-  const g = GUIDES.find((x) => x.slug === 'hellcat-red-dot-compatibility')!;
-  const slugs = relatedSlugs(guidePage(g));
-  const optic = slugs.filter((s) => guideSlots(GUIDES.find((x) => x.slug === s)!).has('optic'));
-  assert.ok(optic.length >= 1, slugs.join(', '));
+const guideBySlugRel = (slug: string) => GUIDES.find((x) => x.slug === slug)!;
+const guideFamily = (g: (typeof GUIDES)[number]) => PAGE_VIEWS.find((v) => v.pageId === g.platform)!.family;
+
+test('the Hellcat red-dot guide lists red-dot guides from at least two other platforms', () => {
+  // The old ranking reached only the Glock red-dot guide, by GUIDES order.
+  const slugs = relatedSlugs(guidePage(guideBySlugRel('hellcat-red-dot-compatibility')));
+  const optic = slugs.filter((s) => guideBySlugRel(s).platform !== 'hellcat' && guideSlots(guideBySlugRel(s)).has('optic'));
+  assert.ok(optic.length >= 2, slugs.join(', '));
 });
 
-test('guides list same-platform and same-topic guides before unrelated ones', () => {
-  // On the M&P and Hellcat guides, an unrelated guide (another platform, no shared slot), such as a Glock 19 one,
-  // fills a slot only when no related guide is left. The same holds for every guide.
+test('guides list same-platform, then same-family same-topic, then other same-family guides, and never another family while their own has enough', () => {
+  // Tier 3: same platform. Tier 2: same family (Rifle or Pistol) and a shared slot. Tier 1: same family. Tier 0: another family.
   for (const g of GUIDES) {
     const mine = guideSlots(g);
-    const related = (x: (typeof GUIDES)[number]) => x.platform === g.platform || [...guideSlots(x)].some((s) => mine.has(s));
-    const available = GUIDES.filter((x) => x !== g && related(x)).length;
+    const tier = (x: (typeof GUIDES)[number]) =>
+      x.platform === g.platform ? 3 : guideFamily(x) !== guideFamily(g) ? 0 : [...guideSlots(x)].some((s) => mine.has(s)) ? 2 : 1;
     const slugs = relatedSlugs(guidePage(g));
-    const listed = slugs.filter((s) => related(GUIDES.find((x) => x.slug === s)!)).length;
-    assert.equal(listed, Math.min(available, slugs.length), `${g.slug}: ${slugs.join(', ')}`);
-    // Related guides come first in the list.
-    const flags = slugs.map((s) => related(GUIDES.find((x) => x.slug === s)!));
-    assert.deepEqual(flags, [...flags].sort((a, b) => Number(b) - Number(a)), `${g.slug} order`);
-  }
-  for (const slug of ['mp-2-0-red-dot-optic-plates', 'mp-2-0-full-size-vs-compact-parts', 'hellcat-red-dot-compatibility', 'hellcat-pro-slide-on-hellcat']) {
-    assert.ok(GUIDES.some((g) => g.slug === slug), slug);
+    const listed = slugs.map((s) => tier(guideBySlugRel(s)));
+    const best = GUIDES.filter((x) => x !== g).map(tier).sort((a, b) => b - a).slice(0, slugs.length);
+    assert.deepEqual(listed, best, `${g.slug}: ${slugs.join(', ')}`);
+    const sameFamily = GUIDES.filter((x) => x !== g && guideFamily(x) === guideFamily(g)).length;
+    if (sameFamily >= 4) for (const s of slugs) assert.equal(guideFamily(guideBySlugRel(s)), guideFamily(g), `${g.slug} links ${s} from another family`);
   }
 });
 
-test('More Fit Questions comes out the same on every build', () => {
-  const once = GUIDES.map((g) => relatedSlugs(guidePage(g)));
-  const twice = GUIDES.map((g) => relatedSlugs(guidePage(g)));
-  assert.deepEqual(twice, once);
+test('a guide that is not in GUIDES fails the page build instead of showing no related guides', () => {
+  assert.throws(() => guidePage({ ...GUIDES[0] }), /not in GUIDES/);
 });
