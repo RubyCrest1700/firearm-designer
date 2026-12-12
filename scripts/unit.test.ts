@@ -3104,8 +3104,8 @@ test("a guide's text can't change without a decision about its date: each guide'
   assert.notEqual(hashOf(sample.replace('Some words.', 'Some other words.')), hashOf(sample));
 });
 
-test("a guide's link preview shows its builder's card, as that builder's own page does; a guide across builders shows the site's card", () => {
-  const builders = PLATFORMS.map((p) => p.id);
+test("a guide's link preview shows its builder's or model's card, as that page does; a guide across builders shows the site's card", () => {
+  const builders = [...PLATFORMS.map((p) => p.id), ...PLATFORMS.flatMap((p) => (p.models ?? []).map((m) => m.id))];
   const picture = (html: string) => html.match(/<meta property="og:image" content="([^"]*)" \/>/)?.[1];
   for (const g of GUIDES) {
     const html = guidePage(g);
@@ -3121,8 +3121,8 @@ test("a guide's link preview shows its builder's card, as that builder's own pag
   const of = (slug: string) => picture(guidePage(guideBySlug(slug)));
   assert.equal(of('ar-15-barrel-compatibility'), 'https://dropinbuilds.com/og/ar15.png');
   assert.equal(of('ar-15-barrel-compatibility'), picture(platformPage(PAGE_VIEWS.find((v) => v.pageId === 'ar15')!)));
-  // A Glock 19 guide: the card of the builder the Glock 19 lives in, as on the Glock 19's page.
-  assert.equal(of('glock-19-slide-compatibility'), 'https://dropinbuilds.com/og/glock9.png');
+  // A Glock 19 guide: the Glock 19's own card, as on the Glock 19's page.
+  assert.equal(of('glock-19-slide-compatibility'), 'https://dropinbuilds.com/og/glock19.png');
   assert.equal(of('glock-19-slide-compatibility'), picture(platformPage(PAGE_VIEWS.find((v) => v.pageId === 'glock19')!)));
   assert.equal(of('glock-20-red-dot-mos'), 'https://dropinbuilds.com/og/glock20.png');
   // The pistol light guide charts Glock and Sig pistols, so no one builder's card fits it.
@@ -12294,4 +12294,105 @@ test('Parts I Own: a misspelt conversion word finds nothing', () => {
   assert.ok(anyPartWord('auto'));
   for (const p of PLATFORMS) for (const q of ['swtich', 'swich', 'switchs', 'auto saer', 'autoo sear', 'auto-sear', 'glock swtich', 'drop in auot sear'])
     assert.deepEqual(findParts(q, p), NOTHING, `${p.id} ${q}`);
+});
+
+/* ------------------------------------------------------------------ link previews per model and on every indexable page */
+
+/** The models inside a builder (the double-stack 9mm Glocks), each with its own page and now its own card. */
+const MODEL_IDS = PLATFORMS.flatMap((p) => (p.models ?? []).map((m) => m.id));
+const ogPicture = (html: string) => html.match(/<meta property="og:image" content="([^"]*)" \/>/)?.[1];
+const ogCard = (id: string) => `https://dropinbuilds.com/og/${id}.png`;
+const pageView = (id: string) => PAGE_VIEWS.find((v) => v.pageId === id)!;
+/** The tags every page with a card carries, in this order (as the platform and guide pages always have). */
+const ogTags = (image: string) => `<meta property="og:image" content="${image}" />\n<meta property="og:image:width" content="1200" />\n<meta property="og:image:height" content="630" />\n<meta name="twitter:card" content="summary_large_image" />\n`;
+/** Every page in the sitemap that the guides step writes (the home page is index.html, with its own tags). */
+const indexablePages = (): [string, string][] => [
+  ['/build/', allPlatformsPage()],
+  ...PAGE_VIEWS.map((v): [string, string] => [`/build/${platformSlug(v)}/`, platformPage(v)]),
+  ['/faq/', indexPage()],
+  ...GUIDES.map((g): [string, string] => [`/faq/${g.slug}/`, guidePage(g)]),
+  ['/privacy/', privacyPage()],
+  ['/terms/', termsPage()],
+];
+
+test("each Glock model's page shows its own card; the whole builder's page keeps the builder card", () => {
+  assert.deepEqual(MODEL_IDS, ['glock17', 'glock19', 'glock19x', 'glock26', 'glock34', 'glock45', 'glock47']);
+  // The card's title is "<model name> build", as the builder cards are: "Glock 26 build".
+  assert.deepEqual(MODEL_IDS.map((id) => pageView(id).name), ['Glock 17', 'Glock 19', 'Glock 19X', 'Glock 26', 'Glock 34', 'Glock 45', 'Glock 47']);
+  for (const id of MODEL_IDS) {
+    const html = platformPage(pageView(id));
+    assert.equal(ogPicture(html), ogCard(id), id);
+    assert.ok(html.includes(ogTags(ogCard(id))), `${id}: tags`);
+  }
+  assert.equal(ogPicture(platformPage(pageView('glock9'))), ogCard('glock9'));
+  // Builders with no models keep their own card.
+  for (const p of PLATFORMS.filter((x) => !x.models)) assert.equal(ogPicture(platformPage(pageView(p.id))), ogCard(p.id), p.id);
+  // No model card can take the name of a builder card, the site card, the index the Worker reads or the community folder.
+  for (const id of MODEL_IDS) assert.ok(!PLATFORMS.some((p) => p.id === id) && !['site', 'index', 'c'].includes(id), id);
+});
+
+test("a guide shows the card of the page its breadcrumb leads to: a model's guides the model's card, the wider Glock guides the builder card", () => {
+  const of = (slug: string) => ogPicture(guidePage(guideBySlug(slug)));
+  for (const slug of ['glock-19-slide-compatibility', 'glock-red-dot-footprints', 'glock-19-threaded-barrels']) assert.equal(of(slug), ogCard('glock19'), slug);
+  for (const slug of ['glock-magazine-compatibility', 'glock-trigger-upgrade-compatibility']) assert.equal(of(slug), ogCard('glock9'), slug);
+  for (const g of GUIDES) {
+    const html = guidePage(g);
+    const href = html.match(/<nav class="crumbs" aria-label="Breadcrumb">.*?<a href="(\/build\/[^"]*)">/)?.[1];
+    if (!href) {
+      assert.equal(ogPicture(html), ogCard('site'), `${g.slug}: a plain breadcrumb label shows the site card`);
+      continue;
+    }
+    const home = PAGE_VIEWS.find((v) => `/build/${platformSlug(v)}/` === href);
+    assert.ok(home, `${g.slug}: ${href} is a platform page`);
+    assert.equal(ogPicture(html), ogPicture(platformPage(home)), `${g.slug}: the card of ${href}`);
+    assert.equal(ldBlocks(html).find((b) => b['@type'] === 'Article')!.image, ogPicture(html), `${g.slug}: structured data`);
+  }
+});
+
+test('the og step draws one card per model, from the builder card template, and still writes the builder cards and the index the Worker reads', () => {
+  const og = readFileSync('scripts/og-cards.tsx', 'utf8');
+  // The builder cards keep their names (glock9.png and the rest; the Worker's share pages use them).
+  assert.match(og, /^for \(const p of PLATFORMS\) png\(platformCard\(p\), `\$\{OUT\}\/\$\{p\.id\}\.png`\);\r?$/m);
+  // One card per model: the builder's template with the model's name and base drawing, at og/<model id>.png.
+  assert.match(og, /^for \(const p of PLATFORMS\) for \(const m of p\.models \?\? \[\]\) png\(platformCard\(\{ \.\.\.p, name: m\.name, base: m\.base, presets: m\.presets \}\), `\$\{OUT\}\/\$\{m\.id\}\.png`\);\r?$/m);
+  // The index the Worker reads is written once, from the published index, as before.
+  assert.equal(og.match(/index\.json/g)?.length, 3, 'the header comment, the write and the size log line');
+  assert.match(og, /^writeFileSync\(`\$\{OUT\}\/index\.json`, JSON\.stringify\(index\)\);\r?$/m);
+  // Every card a page names is one the og step draws.
+  const drawn = new Set(['site', ...PLATFORMS.map((p) => p.id), ...MODEL_IDS].map(ogCard));
+  for (const [path, html] of indexablePages()) assert.ok(drawn.has(ogPicture(html)!), `${path}: ${ogPicture(html)}`);
+});
+
+test('every indexable page has exactly one og:image and one twitter:card; pages with no card of their own show the site card; noindex pages have none', () => {
+  const pages = indexablePages();
+  // The same pages as the sitemap, less the home page.
+  const locs = [...sitemap().matchAll(/<loc>https:\/\/dropinbuilds\.com([^<]*)<\/loc>/g)].map((m) => m[1]);
+  assert.deepEqual(pages.map(([path]) => path).sort(), locs.filter((l) => l !== '/').sort());
+  for (const [path, html] of pages) {
+    assert.doesNotMatch(html, /name="robots" content="noindex"/, path);
+    assert.equal(html.match(/<meta property="og:image" /g)?.length, 1, `${path}: one og:image`);
+    assert.equal(html.match(/<meta name="twitter:card" /g)?.length, 1, `${path}: one twitter:card`);
+    assert.ok(html.includes(ogTags(ogPicture(html)!)), `${path}: the same tags as every other page`);
+  }
+  const of = new Map(pages);
+  for (const path of ['/build/', '/faq/', '/privacy/', '/terms/']) assert.equal(ogPicture(of.get(path)!), ogCard('site'), path);
+  // The 404 and feedback pages stay out of search and get no preview tags.
+  for (const html of [notFoundPage(), feedbackPage()]) {
+    assert.match(html, /<meta name="robots" content="noindex" \/>/);
+    assert.doesNotMatch(html, /og:image|twitter:card/);
+  }
+});
+
+/** Owner-approved wording (2026-12-11). */
+const FAQ_DESCRIPTION = 'How Drop-In Builds works, plus fit charts for Glock, Sig, S&W M&P 2.0, Springfield Hellcat, AR-15, AR-10 and AR-9 parts: slides, frames, barrels, optics and more.';
+
+test("the FAQ page's description names every platform with a guide, in the owner's words; its title is unchanged", () => {
+  const html = indexPage();
+  const escaped = FAQ_DESCRIPTION.replace(/&/g, '&amp;');
+  assert.ok(html.includes(`<meta name="description" content="${escaped}" />`));
+  assert.ok(html.includes(`<meta property="og:description" content="${escaped}" />`));
+  assert.ok(html.includes('<title>FAQ: Glock, Sig, M&amp;P, Hellcat and AR-15 Parts Compatibility</title>'));
+  const source = readFileSync('src/guides/render.ts', 'utf8');
+  const quoted = FAQ_DESCRIPTION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(source, new RegExp(`/\\*\\* Owner-approved wording \\(2026-12-11\\)\\. \\*/\\r?\\n {4}description: '${quoted}',\\r?$`, 'm'));
 });

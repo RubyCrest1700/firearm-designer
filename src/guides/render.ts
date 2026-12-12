@@ -269,6 +269,8 @@ export function pageTitle(...options: string[]) {
 
 function layout(o: { title: string; description: string; path: string; body: string; jsonLd: object[]; notFound?: boolean; image?: string; current?: 'build' | 'faq' | 'none' }) {
   const current = o.current ?? (o.notFound ? undefined : 'faq');
+  // The link-preview picture: the page's own card, else the site's card; pages kept out of search get none.
+  const image = o.image ?? (o.notFound ? undefined : '/og/site.png');
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -289,7 +291,7 @@ function layout(o: { title: string; description: string; path: string; body: str
 <meta property="og:title" content="${esc(o.title)}" />
 <meta property="og:description" content="${esc(o.description)}" />
 <meta property="og:url" content="${SITE}${o.path}" />
-${o.image ? `<meta property="og:image" content="${SITE}${o.image}" />\n<meta property="og:image:width" content="1200" />\n<meta property="og:image:height" content="630" />\n<meta name="twitter:card" content="summary_large_image" />\n` : ''}${fontTags()}
+${image ? `<meta property="og:image" content="${SITE}${image}" />\n<meta property="og:image:width" content="1200" />\n<meta property="og:image:height" content="630" />\n<meta name="twitter:card" content="summary_large_image" />\n` : ''}${fontTags()}
 <style>${CSS}</style>
 ${o.jsonLd.map((j) => `<script type="application/ld+json">${JSON.stringify(j).replace(/</g, '\\u003c')}</script>`).join('\n')}
 </head>
@@ -336,8 +338,8 @@ export function guidePage(g: Guide) {
   const path = `/faq/${g.slug}/`;
   const home = guideHome(g);
   const crumb = esc(g.crumb ?? platform.name);
-  // The link-preview picture: the builder's own card, as on its platform page, or the site's card.
-  const image = guideBuilder(g) ? `/og/${platform.id}.png` : '/og/site.png';
+  // The link-preview picture: the card of the page the breadcrumb leads to (a model's page has its own), or the site's card.
+  const image = home ? `/og/${home.pageId}.png` : '/og/site.png';
   const body = `
   <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> › <a href="/faq/">FAQ</a> › ${home ? `<a href="/build/${platformSlug(home)}/">${crumb}</a>` : `<span>${crumb}</span>`}</nav>
   <article>
@@ -465,7 +467,8 @@ export function indexPage() {
   <p class="muted">Every fit chart is checked part against part with the same rules the builder uses. Updated ${shortDate(updated)}.</p>`;
   return layout({
     title: pageTitle('FAQ: Glock, Sig, M&P, Hellcat and AR-15 Parts Compatibility'),
-    description: 'How Drop-In Builds works, plus fit charts for Glock, Sig, S&W M&P 2.0, Springfield Hellcat and AR-15 parts: slides, frames, barrels, optics and more.',
+    /** Owner-approved wording (2026-12-11). */
+    description: 'How Drop-In Builds works, plus fit charts for Glock, Sig, S&W M&P 2.0, Springfield Hellcat, AR-15, AR-10 and AR-9 parts: slides, frames, barrels, optics and more.',
     path: '/faq/',
     body,
     jsonLd: [
@@ -578,7 +581,8 @@ export function platformPage(platform: PageView) {
     description: `Plan ${nameWithArticle(platform.name)} build part by part. ${platform.parts.length} parts checked for fit, prices compared across retailers, and starter builds from ${money(budget)}.${budgetEstimates ? ' Some prices are estimates.' : ''}`,
     path,
     body,
-    image: `/og/${platform.id}.png`,
+    // A model's page (Glock 19) has its model's own card; the whole builder's page has the builder card.
+    image: `/og/${platform.pageId}.png`,
     current: 'build',
     jsonLd: [
       { '@context': 'https://schema.org', '@type': 'WebPage', name: `${platform.name} Build Planner`, url: SITE + path, publisher: { '@type': 'Organization', name: 'Drop-In Builds', url: SITE } },
