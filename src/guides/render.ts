@@ -211,7 +211,7 @@ function picksHtml(platform: PageView, slots: string[]) {
     .map((slot) => {
       const all = platform.parts.filter((p) => p.slot === slot);
       const picked = all.filter((p) => p.pick).sort((x, y) => TIERS.indexOf(x.pick!.tier) - TIERS.indexOf(y.pick!.tier));
-      const list = picked.length ? picked : [...all].sort((x, y) => (bestOffer(x)?.price ?? 0) - (bestOffer(y)?.price ?? 0)).slice(0, 3);
+      const list = picked.length ? picked : partsByPrice(all).slice(0, 3);
       const name = platform.slots.find((s) => s.id === slot)?.name ?? slot;
       return `
       <h3>${esc(titleCase(name))}</h3>
@@ -502,7 +502,9 @@ export const PAGE_VIEWS: PageView[] = PLATFORMS.flatMap((p) => [
 export const platformSlug = (p: Platform & { pageId?: string }) =>
   PLATFORM_SLUGS[p.pageId ?? p.id] ?? p.name.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-const partsByPrice = (parts: Part[]) => [...parts].sort((x, y) => (bestOffer(x)?.price ?? 0) - (bestOffer(y)?.price ?? 0));
+/** Cheapest first, parts with no price last (as in the builder's picker); ties keep their catalog order. */
+const sortPrice = (p: Part) => bestOffer(p)?.price ?? Infinity;
+const partsByPrice = (parts: Part[]) => [...parts].sort((x, y) => (sortPrice(x) === sortPrice(y) ? 0 : sortPrice(x) - sortPrice(y)));
 
 function starterListHtml(platform: Platform) {
   return TIERS.map((tier) => {
