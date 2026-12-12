@@ -37,6 +37,12 @@ export function storeAlertSignup(s: AlertSignup | null) {
 export const ALERTS_UNREACHABLE = "Couldn't reach the price alert service. Check your connection and try again.";
 /** Owner-approved wording (2026-11-27). */
 export const ALERTS_BEHIND = "Your latest changes haven't reached your price alerts yet. We'll try again next time you visit.";
+/** The toast after Turn Off on price alerts that were on. */
+export const ALERTS_OFF = 'Price alert emails are off.';
+/** Owner-approved wording (2026-12-12). */
+export const ALERTS_CANCELED = 'Price alert sign-up canceled.';
+/** The toast after the alerts panel's Turn Off or Cancel, from the signup as it was before it is cleared. */
+export const alertsStoppedText = (s: AlertSignup | null) => (s && !s.confirmed ? ALERTS_CANCELED : ALERTS_OFF);
 
 /**
  * A send of the watched builds that failed is remembered here, as the token of the signup it was for, so the next visit

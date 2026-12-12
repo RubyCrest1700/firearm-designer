@@ -12,6 +12,8 @@ import { useLinkLabel } from './sendLink';
 export const ALERTS_HEADING_ID = 'alerts-heading';
 /** The id of the sign-up form's error line, which the email input points at while it shows. */
 export const ALERTS_ERROR_ID = 'alert-email-error';
+/** Owner-approved wording (2026-12-12). */
+export const ALERTS_SIGNUP_RULE = 'One email a day at most, only when a part moves by $20 and 10% or more.';
 
 type FocusPage = Pick<Document, 'activeElement' | 'body' | 'getElementById'>;
 
@@ -78,7 +80,7 @@ export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, on
       <div>
         <h2 id={ALERTS_HEADING_ID} tabIndex={-1}>{signup.confirmed ? 'Price Alert Emails Are On' : 'Check Your Inbox'}</h2>
         <p>{signup.confirmed
-          ? <>We'll email <b>{signup.email}</b> when parts in your saved builds go up or down in price, at most once a day. Builds you save here are added automatically.</>
+          ? /** Owner-approved wording (2026-12-12). */ <>We'll email <b>{signup.email}</b> when a part in your saved builds moves by $20 and 10% or more, at most once a day. Builds you save here are added automatically.</>
           : <>We sent a link to <b>{signup.email}</b>. Press it to turn on price alerts.</>}</p>
         {behind && <p className="alerts-behind" role="status">{ALERTS_BEHIND}</p>}
       </div>
@@ -90,7 +92,7 @@ export function AlertsPanel({ signup, hasBuilds, behind, onSignUp, onRefresh, on
     <section className="alerts-panel card">
       <div>
         <h2 id={ALERTS_HEADING_ID} tabIndex={-1}>Get Price Alerts by Email</h2>
-        <p>{hasBuilds ? 'We\'ll email you when parts in your saved builds get cheaper or more expensive.' : 'Save a build, then get an email when its parts get cheaper or more expensive.'} One email a day at most, only when something changed. We only use your address for these alerts. See our <a href="/privacy/">Privacy Policy</a>.</p>
+        <p>{hasBuilds ? 'We\'ll email you when parts in your saved builds get cheaper or more expensive.' : 'Save a build, then get an email when its parts get cheaper or more expensive.'} {ALERTS_SIGNUP_RULE} We only use your address for these alerts. See our <a href="/privacy/">Privacy Policy</a>.</p>
       </div>
       <form onSubmit={(e) => {
         e.preventDefault();

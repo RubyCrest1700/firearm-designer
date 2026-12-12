@@ -5,7 +5,7 @@ import { ComparePage, loadCompare, storeCompare, type CompareItem } from './Comp
 import { droppedBuilds, linkNamesNoParts, linkedPart, loadSavedBuilds, priceChanges, newId, readSharedLink, savedPrices, selectionFromParts, shareUrl, unlistedNote, checkShareLinks, storeSavedBuilds, SAVED_KEY, type SavedBuild } from './store';
 import { TAB_DRAFT_KEY, draftEntry, keptDraft, keptOpen, openDraft, openedText, replaceDraft, slotPutBack, switchPlatform, undoAfter, unsavedEdits, type Draft, type KeptOpen } from './draft';
 import { recordBuyClick, shareBuild, type CommunityBuild } from './community';
-import { ALERTS_KEY, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, checkAlertSignup, loadAlertSignup, loadAlertsUnsent, signUpForAlerts, stopAlerts, storeAlertSignup, syncAlertBuilds, type AlertSignup } from './alerts';
+import { ALERTS_KEY, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, alertsStoppedText, checkAlertSignup, loadAlertSignup, loadAlertsUnsent, signUpForAlerts, stopAlerts, storeAlertSignup, syncAlertBuilds, type AlertSignup } from './alerts';
 import type { Part } from './types';
 import { BuilderPage, rowOpenId } from './BuilderPage';
 import { CommunityPage, rememberCommunity } from './CommunityPage';
@@ -404,7 +404,7 @@ export default function App() {
               <AlertsPanel signup={signup} hasBuilds={saved.length > 0} behind={!!signup && behindFor === signup.token}
                 onSignUp={async (email) => { const s = await signUpForAlerts(email, saved); setSignup(s); }}
                 onRefresh={() => { if (signup) void checkAlertSignup(signup).then((next) => setSignup((cur) => signupAfter(cur, signup.token, next))); }}
-                onStop={async () => { if (signup) await stopAlerts(signup); setSignup(null); setToast('Price alert emails are off.'); }} />
+                onStop={async () => { const stopped = alertsStoppedText(signup); if (signup) await stopAlerts(signup); setSignup(null); setToast(stopped); }} />
             ) : null}
             onOpen={(s) => { replaceBuild(s.platform, s.selection, openedText(s.name), s.id); go('build'); }}
             onRename={(id, name) => setSaved((list) => list.map((s) => (s.id === id ? { ...s, name } : s)))}
