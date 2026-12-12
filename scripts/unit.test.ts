@@ -13478,3 +13478,120 @@ test('Parts I Own, Not in Our List?: Mark as Owned moves the focus to the part t
   assert.deepEqual(finder.offers, []);
   assert.doesNotMatch(readFileSync('src/OwnedFinder.tsx', 'utf8'), /toast|onSlotUndo/i);
 });
+
+/* ------------------------------------------------------------------ Focus after the platform menu and Compare swaps */
+
+/**
+ * Draws the Change Platform menu as a plain function (see treeAfter) on a made-up page, so its items can be read and
+ * pressed. Hands back the last tree, its HTML, the platforms it handed on and the ids the code focused.
+ */
+function platformMenuAfter(current: typeof ar15, steps: ((tree: ReactElement[]) => void)[] = []) {
+  const picked: string[] = [];
+  const focused: string[] = [];
+  const g = globalThis as { document?: unknown };
+  const had = Object.getOwnPropertyDescriptor(g, 'document');
+  g.document = { nodeType: 9, body: { nodeType: 1 }, activeElement: null, getElementById: (id: string) => ({ focus: () => focused.push(id) }) };
+  try {
+    const tree = treeAfter(Ui.PlatformMenu, { current, onPick: (id: string) => picked.push(id) }, steps);
+    return { tree, picked, focused, html: strip(renderToStaticMarkup(tree[0])) };
+  } finally {
+    if (had) Object.defineProperty(g, 'document', had); else delete g.document;
+  }
+}
+const platformButton = (tree: ReactElement[]) => tree.find((e) => e.type === 'button' && e.props.className === 'pmenu-btn')!;
+const openPlatformMenu = (tree: ReactElement[]) => platformButton(tree).props.onClick();
+const platformItems = (tree: ReactElement[]) => tree.filter((e) => e.type === 'button' && typeof e.props.role === 'string' && e.props.role.startsWith('menuitem'));
+const platformPanel = (tree: ReactElement[]) => tree.filter((e) => e.props.role === 'menu');
+/** The focus leaves something in the menu: for another element in the menu (true), one outside it (false), or none (null). */
+const platformMenuBlur = (to: boolean | null) => (tree: ReactElement[]) =>
+  tree.find((e) => e.props.className === 'pmenu')!.props.onBlur({ relatedTarget: to === null ? null : { nodeType: 1 }, currentTarget: { contains: () => to === true } });
+
+test('Change Platform: picking a platform hands it on, closes the menu and puts the focus back on the Change Platform button', () => {
+  // Another platform, and the one already on screen: either way the item goes, so the focus goes to the button.
+  for (const target of [glock, ar15]) {
+    const r = platformMenuAfter(ar15, [openPlatformMenu, (tree) => platformItems(tree).find((e) => e.key === target.id)!.props.onClick()]);
+    assert.deepEqual(r.picked, [target.id]);
+    assert.deepEqual(platformPanel(r.tree), [], 'closed');
+    assert.equal(typeof Ui.PLATFORM_MENU_BUTTON_ID, 'string');
+    assert.deepEqual(r.focused, [Ui.PLATFORM_MENU_BUTTON_ID]);
+    assert.equal(platformButton(r.tree).props.id, Ui.PLATFORM_MENU_BUTTON_ID);
+    assert.ok(r.html.includes(`id="${Ui.PLATFORM_MENU_BUTTON_ID}"`));
+  }
+  // Opening it moves nothing here (the menu's own open focus is an effect, and the button keeps its id).
+  assert.deepEqual(platformMenuAfter(ar15, [openPlatformMenu]).focused, []);
+  // The builder draws the menu once, so the id is on the page once; its onPick line is unchanged (pinned elsewhere).
+  assert.equal(readFileSync('src/BuilderPage.tsx', 'utf8').match(/<PlatformMenu /g)?.length, 1);
+});
+
+test('Change Platform: the focus leaving the menu closes it and moves the focus nowhere; moving inside it, or to nothing, leaves it open', () => {
+  assert.equal(platformPanel(platformMenuAfter(ar15, [openPlatformMenu]).tree).length, 1, 'open');
+  // Tab past the last item (or Shift+Tab before the button): the focus is somewhere else on the page.
+  const out = platformMenuAfter(ar15, [openPlatformMenu, platformMenuBlur(false)]);
+  assert.deepEqual(platformPanel(out.tree), [], 'closed');
+  assert.deepEqual(out.focused, []);
+  assert.deepEqual(out.picked, []);
+  // To another item or the button: still open.
+  assert.equal(platformPanel(platformMenuAfter(ar15, [openPlatformMenu, platformMenuBlur(true)]).tree).length, 1);
+  // To nothing (a press on a spot that takes no focus, as Safari does with buttons): still open, so the press itself
+  // lands. A press outside the menu still closes it, as before (the mousedown handler).
+  assert.equal(platformPanel(platformMenuAfter(ar15, [openPlatformMenu, platformMenuBlur(null)]).tree).length, 1);
+  // A closed menu stays closed.
+  assert.deepEqual(platformPanel(platformMenuAfter(ar15, [platformMenuBlur(false)]).tree), []);
+});
+
+test('Change Platform: every item is a menuitemradio and exactly one, the platform on screen, is checked', () => {
+  for (const p of PLATFORMS) {
+    const { tree, html } = platformMenuAfter(p, [openPlatformMenu]);
+    const items = platformItems(tree);
+    assert.equal(items.length, PLATFORMS.length, p.id);
+    for (const e of items) {
+      assert.equal(e.props.role, 'menuitemradio', `${p.id} ${e.key}`);
+      assert.equal(e.props['aria-checked'], e.key === p.id, `${p.id} ${e.key}`);
+      // The look stays as it was: the current one is still drawn as active.
+      assert.equal(e.props.className.split(' ').includes('active'), e.key === p.id, `${p.id} ${e.key}`);
+    }
+    assert.equal(html.split('aria-checked="true"').length - 1, 1, p.id);
+    assert.equal(html.split('aria-checked="false"').length - 1, PLATFORMS.length - 1, p.id);
+    assert.equal(html.split('role="menuitemradio"').length - 1, PLATFORMS.length, p.id);
+    assert.equal(html.split('role="menu"').length - 1, 1, 'the panel is still the menu');
+  }
+  // The arrow keys and the open focus find the items by their new role, and open on the checked one.
+  const ui = readFileSync('src/ui.tsx', 'utf8');
+  assert.ok(ui.includes(`querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')`));
+  assert.ok(!ui.includes('"menuitem"'), 'no plain menuitem left');
+  assert.ok(ui.includes(`x.getAttribute('aria-checked') === 'true'`));
+});
+
+test('Compare: Change brings back the chooser and the focus goes to its Choose a Build heading, unless the visitor has moved it', () => {
+  const A = { kind: 'Saved', name: 'A', platform: 'ar15', selection: baseSelection(ar15) };
+  const B = { ...A, name: 'B' };
+  // Each side's chooser heading can take the focus, with its own id.
+  const html = strip(renderToStaticMarkup(createElement(ComparePage, { items: [null, null], onSet: noop, saved: [], current: null, lastPlatform: 'ar15', onOpen: noop })));
+  assert.equal(typeof compareModule.chooserTitleId, 'function');
+  assert.notEqual(compareModule.chooserTitleId(0), compareModule.chooserTitleId(1));
+  for (const i of [0, 1]) assert.ok(html.includes(`<h2 id="${compareModule.chooserTitleId(i)}" tabindex="-1">Choose a Build</h2>`), html);
+  // Change on either side asks for that side's chooser.
+  for (const i of [0, 1]) {
+    const set: unknown[] = [];
+    treeAfter(ComparePage, { items: [A, B], onSet: (k: number, item: unknown) => set.push([k, item]), saved: [], current: null, lastPlatform: 'ar15', onOpen: noop },
+      [(tree) => tree.filter((e) => e.type === 'button' && e.props.children === 'Change')[i].props.onClick()]);
+    assert.deepEqual(set, [[i, null]]);
+  }
+  // Once the page has drawn the chooser, its heading is focused through the one helper; nothing is asked for on first load.
+  const src = readFileSync('src/Compare.tsx', 'utf8');
+  assert.ok(src.includes('const [focusTo, setFocusTo] = useState<string | null>(null);'));
+  assert.ok(src.includes('useEffect(() => { if (focusTo === null) return; focusIfLost(document, focusTo); setFocusTo(null); }, [focusTo]);'));
+  assert.ok(src.includes('onClick={() => { onSet(i, null); setFocusTo(chooserTitleId(i)); }}>Change</button>'));
+  // The helper: the focus on nothing (the pressed button went with the swap) goes to the heading; anywhere else, the
+  // visitor has moved on and it stays.
+  const focused: string[] = [];
+  const page = (active: 'body' | null | object, has = true) => {
+    const body = { nodeType: 1 };
+    return { body, activeElement: active === 'body' ? body : active, getElementById: (id: string) => (has ? { focus: () => focused.push(id) } : null) } as never;
+  };
+  compareModule.focusIfLost(page('body'), 'x');
+  compareModule.focusIfLost(page(null), 'y');
+  compareModule.focusIfLost(page({ nodeType: 1 }), 'z');
+  compareModule.focusIfLost(page('body', false), 'gone');
+  assert.deepEqual(focused, ['x', 'y']);
+});
