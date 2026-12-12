@@ -12628,3 +12628,92 @@ test('Compare: an own-part mark for a slot the platform does not have holds back
   assert.ok(rows.get('Weight, Unloaded')![0].text.endsWith(`${formatWeight(fb.weight.oz - fa.weight.oz, true)} lighter`), rows.get('Weight, Unloaded')![0].text);
   assert.ok(rows.get('Full Price, New')![0].text.endsWith(`${money(fb.full - fa.full)} less`), rows.get('Full Price, New')![0].text);
 });
+
+/* ------------------------------------------------------------------ unpriced parts last ("cheapest first") */
+
+// The slot tables on the platform and model pages, as [slot heading, [part id, priced?][]], in page order.
+const slotTables = (html: string) =>
+  [...html.matchAll(/<section class="slot">\s*<h3>([^<]*)<\/h3>([\s\S]*?)<\/section>/g)].map(
+    ([, name, body]) => [name, [...body.matchAll(/<tr><th scope="row"><span id="pn-([^"]+)">[\s\S]*?<td>(<p class="price">)?/g)].map(([, id, priced]) => [id, !!priced] as const)] as const,
+  );
+// The cards under "Parts Worth a Look" on a guide page, by part id.
+const pickIds = (html: string) => {
+  const section = html.match(/<h2>Parts Worth a Look<\/h2>([\s\S]*?)<\/section>/)![1];
+  return [...section.matchAll(/<p class="pname" id="pn-([^"]+)">/g)].map(([, id]) => id);
+};
+const offerAt = (price: number) => [{ retailer: 'BRN', price, inStock: true }];
+
+test('slot tables put parts with no price last, keeping the catalog order among the unpriced and among equal prices', () => {
+  const view = PAGE_VIEWS.find((v) => v.pageId === 'ar9')!;
+  const bcgs = view.parts.filter((x) => x.slot === 'bcg');
+  assert.ok(bcgs.length >= 5, 'five AR-9 bolts to work with');
+  // Catalog order: no price, $300, no price, $100, $100. Cheapest first, the two $100s in catalog order, the
+  // two with no price after every priced part, also in catalog order.
+  const prices = [undefined, 300, undefined, 100, 100];
+  const made = bcgs.slice(0, 5).map((x, i) => ({ ...x, offers: prices[i] == null ? [] : offerAt(prices[i]!) }));
+  const synthetic = { ...view, parts: [...view.parts.filter((x) => x.slot !== 'bcg'), ...made] };
+  const table = slotTables(platformPage(synthetic)).find(([name]) => name === 'Bolt Carrier Group')!;
+  assert.ok(table, 'the bolt table');
+  const ids = made.map((x) => x.id);
+  assert.deepEqual(table[1], [[ids[3], true], [ids[4], true], [ids[1], true], [ids[0], false], [ids[2], false]]);
+  // The range text still reads lowest to highest priced part.
+  assert.ok(platformPage(synthetic).includes(`5 options, ${money(100)} to ${money(300)}`), 'range text');
+});
+
+test('the guide picks fallback puts parts with no price last', () => {
+  // A slot with no Pick parts shows its three cheapest parts. Here the AR-9 bolts have no picks and the first two
+  // in catalog order have no price, so they go after the priced ones (and drop off the three-card list).
+  const view = PAGE_VIEWS.find((v) => v.pageId === 'ar9')!;
+  const saved = view.parts;
+  const bcgs = saved.filter((x) => x.slot === 'bcg');
+  const prices = [undefined, undefined, 250, 150, 200];
+  const made = bcgs.slice(0, 5).map((x, i) => ({ ...x, pick: undefined, offers: prices[i] == null ? [] : offerAt(prices[i]!) }));
+  const guide = { ...GUIDES[0], platform: 'ar9', charts: [], picks: ['bcg'] };
+  try {
+    view.parts = [...saved.filter((x) => x.slot !== 'bcg'), ...made];
+    assert.deepEqual(pickIds(guidePage(guide)), [made[3].id, made[4].id, made[2].id]);
+    // With only one priced bolt, the two with no price follow it, in catalog order.
+    view.parts = [...saved.filter((x) => x.slot !== 'bcg'), ...made.slice(0, 2), made[3]];
+    assert.deepEqual(pickIds(guidePage(guide)), [made[3].id, made[0].id, made[1].id]);
+  } finally {
+    view.parts = saved;
+  }
+  assert.equal(PAGE_VIEWS.find((v) => v.pageId === 'ar9')!.parts, saved);
+});
+
+test('on the real pages, no slot table lists a part with no price above a priced one', () => {
+  for (const v of PAGE_VIEWS)
+    for (const [name, rows] of slotTables(platformPage(v))) {
+      const firstUnpriced = rows.findIndex(([, priced]) => !priced);
+      if (firstUnpriced >= 0) assert.deepEqual(rows.slice(firstUnpriced).filter(([, priced]) => priced), [], `${v.pageId} ${name}`);
+      // Among the unpriced, catalog order.
+      const unpriced = rows.filter(([, priced]) => !priced).map(([id]) => id);
+      assert.deepEqual(unpriced, v.parts.filter((x) => unpriced.includes(x.id)).map((x) => x.id), `${v.pageId} ${name} unpriced order`);
+    }
+  // The tables that led with a part with no price before this fix: the AR-9 bolts and the Glock optic plates
+  // (the Glock builder page and its seven model pages). Their first row has a price whenever any of their parts has one.
+  const first = (pageId: string, slot: string, heading: string) => {
+    const v = PAGE_VIEWS.find((x) => x.pageId === pageId)!;
+    const table = slotTables(platformPage(v)).find(([name]) => name === heading)!;
+    assert.ok(table, `${pageId} ${heading}`);
+    if (v.parts.some((x) => x.slot === slot && bestOffer(x))) assert.equal(table[1][0][1], true, `${pageId} ${heading} first row`);
+  };
+  first('ar9', 'bcg', 'Bolt Carrier Group');
+  for (const id of ['glock9', 'glock17', 'glock19', 'glock19x', 'glock26', 'glock34', 'glock45', 'glock47']) first(id, 'plate', 'Optic Plate');
+});
+
+test('the slot tables\' option counts and price ranges still read lowest to highest priced part', () => {
+  for (const pageId of ['ar15', 'ar9', 'ar10', 'glock19', 'glock20', 'hellcat']) {
+    const v = PAGE_VIEWS.find((x) => x.pageId === pageId)!;
+    const html = platformPage(v);
+    for (const slot of v.slots) {
+      const parts = v.parts.filter((x) => x.slot === slot.id);
+      if (!parts.length) continue;
+      const prices = parts.map((x) => bestOffer(x)?.price).filter((n): n is number => n != null);
+      const lo = Math.min(...prices);
+      const hi = Math.max(...prices);
+      const range = !prices.length ? '' : lo === hi ? `, ${money(lo)}` : `, ${money(lo)} to ${money(hi)}`;
+      assert.ok(html.includes(`<p class="muted">${parts.length} option${parts.length > 1 ? 's' : ''}${range}`), `${pageId} ${slot.id}`);
+    }
+  }
+});
