@@ -21,7 +21,8 @@ type SharedList = 'featured' | 'shared';
 /** The id of a card's Report button, which takes the focus back when the report is cancelled or fails. */
 const reportId = (list: SharedList, id: string) => `${titleId(list, id)}-report`;
 
-const SORT_LABEL: [CommunitySort, string][] = [['top', 'Top Voted'], ['new', 'Newest'], ['bought', 'Most Bought']];
+/** Owner-approved wording (2026-12-12). The bought sort counts clicks on store links, so its label says buy clicks. */
+const SORT_LABEL: [CommunitySort, string][] = [['top', 'Top Voted'], ['new', 'Newest'], ['bought', 'Most Buy Clicks']];
 /** The platform filter's choices, each with its chip's label: everything, a family, or one platform. */
 export const COMMUNITY_FILTERS: [string, string][] = [['all', 'All'], ['Rifle', 'Rifles'], ['Pistol', 'Pistols'], ...PLATFORMS.map((p) => [p.id, p.name] as [string, string])];
 
