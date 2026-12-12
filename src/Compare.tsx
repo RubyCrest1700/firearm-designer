@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PLATFORMS, canonicalPlatform } from './data';
 import type { RegionState } from './Blueprint';
 import { Blueprint } from './drawings';
@@ -99,6 +99,15 @@ export const cardId = (i: number) => `cmp-card-${'ab'[i]}`;
 export function focusIfLost(doc: Pick<Document, 'activeElement' | 'body' | 'getElementById'>, id: string) {
   if (doc.activeElement && doc.activeElement !== doc.body) return;
   focusById(doc, [id]);
+}
+
+/**
+ * After a pasted link fails: disabling the Compare button while it was checked dropped the focus on the page, so it
+ * goes back to that button, found as the submit button of the link box's own form. Only when the focus is on nothing.
+ */
+export function focusLinkButtonIfLost(doc: Pick<Document, 'activeElement' | 'body' | 'getElementById'>, inputId: string) {
+  if (doc.activeElement && doc.activeElement !== doc.body) return;
+  (doc.getElementById(inputId) as HTMLInputElement | null)?.form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
 }
 
 export function ComparePage({ items, onSet, saved, current, lastPlatform, onOpen, onNote }: {
@@ -356,6 +365,12 @@ function Chooser({ label, titleId, saved, current, other, lastPlatform, skipCurr
   const [error, setError] = useState<string | null>(null);
   /** A pasted community link is being checked (up to 10 seconds): the form says it's busy and Compare waits. */
   const [busy, setBusy] = useState(false);
+  /** A failed check asks for the Compare button to get the focus back, once the page has drawn it enabled again. */
+  const [refocus, setRefocus] = useState(false);
+  useEffect(() => { if (!refocus) return; focusLinkButtonIfLost(document, `cmp-link-${label}`); setRefocus(false); }, [refocus, label]);
+  /** Counts every change of the link box or the tab, so a slow answer can tell the visitor has moved on. */
+  const changed = useRef({ link, src, n: 0 });
+  if (changed.current.link !== link || changed.current.src !== src) changed.current = { link, src, n: changed.current.n + 1 };
   useEffect(() => {
     if (src !== 'community' || community || failed) return;
     listBuilds(null, 'top').then(setCommunity).catch(() => setFailed(true));
@@ -383,8 +398,11 @@ function Chooser({ label, titleId, saved, current, other, lastPlatform, skipCurr
     const got = parseBuildLink(link);
     if (!got) { setError("That doesn't look like a Drop-In Builds link. Use Copy Link on a build, then paste it here."); return; }
     if ('communityId' in got) {
+      const asked = changed.current.n;
       const found = await whileBusy(setBusy, async () => await linkedCommunityBuild(got.communityId, community));
-      if ('error' in found) { setError(found.error); return; }
+      // The visitor changed the link or the tab while it was checked: the answer is for a box they have left.
+      if (changed.current.n !== asked) return;
+      if ('error' in found) { setError(found.error); setRefocus(true); return; }
       const hit = found.build;
       onPick({ kind: 'Community', name: hit.name, platform: canonicalPlatform(hit.platform), selection: selectionFromParts(hit.platform, hit.parts) });
       leftOut(unlistedParts(hit.parts));
