@@ -385,11 +385,36 @@ export function guidePage(g: Guide) {
   });
 }
 
+/** The slots a guide is about: its picks and the slots its charts check. */
+const guideSlots = (g: Guide) => new Set([...g.picks, ...g.charts.flatMap((c) => ('slot' in c ? [c.slot] : [c.a, c.b]))]);
+
+let relatedCache: Map<Guide, Guide[]> | undefined;
+/**
+ * Each guide's 4 "More Fit Questions" links, worked out once over all guides in GUIDES order: the same platform first,
+ * then a guide on a slot it shares, then the same maker. Ties go to the guide linked from the fewest guides so far
+ * (then GUIDES order), so every guide is linked from another and the result is the same on every build.
+ */
+function relatedGuides(g: Guide) {
+  if (!relatedCache) {
+    relatedCache = new Map();
+    const linkedFrom = new Map(GUIDES.map((x) => [x, 0]));
+    for (const h of GUIDES) {
+      const maker = platformOf(h.platform).maker;
+      const slots = guideSlots(h);
+      const score = (x: Guide) =>
+        4 * Number(x.platform === h.platform) + 2 * Number([...guideSlots(x)].some((s) => slots.has(s))) + Number(platformOf(x.platform).maker === maker);
+      const picked = GUIDES.filter((x) => x !== h)
+        .sort((x, y) => score(y) - score(x) || linkedFrom.get(x)! - linkedFrom.get(y)! || GUIDES.indexOf(x) - GUIDES.indexOf(y))
+        .slice(0, 4);
+      for (const x of picked) linkedFrom.set(x, linkedFrom.get(x)! + 1);
+      relatedCache.set(h, picked);
+    }
+  }
+  return relatedCache.get(g) ?? [];
+}
+
 function relatedHtml(g: Guide) {
-  const maker = platformOf(g.platform).maker;
-  // Same platform first, then the same maker's other platforms.
-  const same = (x: Guide) => 2 * Number(x.platform === g.platform) + Number(platformOf(x.platform).maker === maker);
-  const others = GUIDES.filter((x) => x !== g).sort((x, y) => same(y) - same(x)).slice(0, 4);
+  const others = relatedGuides(g);
   return `<section><h2>More Fit Questions</h2><ul class="guide-list">${others.map((x) => `<li><a href="/faq/${x.slug}/">${esc(x.h1)}</a></li>`).join('')}</ul></section>`;
 }
 
