@@ -13423,7 +13423,7 @@ test('Parts I Own, Not in Our List?: a part type whose slot holds a listed part 
   const real = glock.parts.find((p) => p.slot === 'slide')!;
   const slide = { ...real, brand: 'Acme & Sons', name: 'Test "Slide" <G19>', offers: [] };
   const sel: Selection = { ...baseSelection(glock) };
-  const build = { ...toBuild(glock, sel), slide };
+  const build: ReturnType<typeof toBuild> = { ...toBuild(glock, sel), slide };
   const props = { platform: glock, build, owned: ownedOf(sel), onOwn: noop, onToggleOwn: noop, onOwnOther: noop, onSwitch: noop, onClose: noop };
   // Nothing chosen: no note.
   assert.equal(ownOtherNote(finderAfter(props).html).note, null);
