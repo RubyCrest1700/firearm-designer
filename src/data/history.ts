@@ -110,7 +110,7 @@ const bigDrop = (was: number, now: number) => was - now >= Math.max(5, was * 0.0
  * several platforms (same id, a copy and its main copy, or same brand and name) counts once: the first live part with
  * history starts the product, a later part joins it when it shares that part's product key or brand and name, and the
  * product is listed by whichever of them dropped the most (the first in `parts` on a tie), so a steady listing on one
- * platform can't hide another's drop.
+ * platform can't hide another's drop. Different products with equal drops keep the order of each one's first such part.
  */
 export function biggestDrops(parts: Part[], days = 7, max = 6): (Change & { part: Part })[] {
   const product = new Map<string, number>();

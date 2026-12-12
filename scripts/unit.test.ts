@@ -6043,6 +6043,10 @@ test('biggestDrops lists one same-named part when both dropped: the bigger drop,
   // A member whose fall is too small to list is never picked over a listed one.
   const small = twinPair(t, [200, 198], [200, 100]);
   assert.deepEqual(dropRows([small.ar, small.a9]), [['syn-twin-a9', 200, 100]]);
+  // Even when its fall is the bigger in dollars: $40 off $1,000 is under the 5% bar, $20 off $100 is not.
+  const pricier = twinPair(t, [1000, 960], [100, 80]);
+  assert.deepEqual(dropRows([pricier.ar, pricier.a9]), [['syn-twin-a9', 100, 80]]);
+  assert.deepEqual(dropRows([pricier.a9, pricier.ar]), [['syn-twin-a9', 100, 80]]);
 });
 
 test('biggestDrops keeps the same-named part first in catalog order when both dropped exactly as much', (t) => {
@@ -6067,7 +6071,7 @@ test('the home page lists an AR-9 part\'s drop, under the AR-9, when its AR-15 n
   const mine = cards.filter((c) => c.includes(`</span> ${shownName}</span>`));
   assert.equal(mine.length, 1, 'the product is listed once');
   assert.ok(mine[0].includes(`<span class="drop-meta">${ar9.name} · `), 'under the AR-9, the part that dropped');
-  assert.ok(cards[0] === mine[0], 'and first, as the biggest drop');
+  assert.equal(cards[0], mine[0], 'and first, as the biggest drop');
 });
 
 test('the home page counts a copy and its main copy as one part and lists their price drop once', (t) => {
