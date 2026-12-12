@@ -8,7 +8,7 @@ import { daysAgo, hasHistory, partSeries } from './data/history';
 import { PriceChart } from './PriceChart';
 import { isPlural, titleCase, withArticle } from './text';
 import type { Build, Issue, Part, Placement, Platform, PlatformModel, Severity, Slot } from './types';
-import { ChangeChip, FitTag, NewTabArrow, NewTabNote, issueClass, legalOnly, offerAgeText, shortDate, titleId, useDrawer } from './ui';
+import { ChangeChip, FitTag, NewTabArrow, NewTabNote, datedPriceLabel, issueClass, legalOnly, offerAgeText, shortDate, titleId, useDrawer } from './ui';
 
 type SortKey = 'fit' | 'price' | 'picks';
 const SORT_KEYS: SortKey[] = ['fit', 'price', 'picks'];
@@ -129,7 +129,7 @@ export function Candidate({ part, open, issues, sev, selected, owned, onChoose, 
   const best = bestOffer(part);
   const [lo, hi] = stockedRange(part);
   const fit: RegionState = sev === 'ok' || sev === 'info' ? 'ok' : sev;
-  const label = best ? priceLabel(best) : '';
+  const label = best ? datedPriceLabel(best) : '';
   // The part's name describes each of the option's buttons to a screen reader.
   const tid = titleId('option', part.id);
   return (
