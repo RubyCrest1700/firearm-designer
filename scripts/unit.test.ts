@@ -13195,3 +13195,74 @@ test('Share to Community, Duplicate and the copied parts list keep their names a
   const build = toBuild(ar15, sel);
   assert.ok(BuyList.partsListText(ar15, build, ownedOf(sel), []).startsWith(`My AR-15 build: ${money(totalOf(ar15, build))} at the best prices we found\n`));
 });
+
+/* ------------------------------------------------------------------ Parts I Own: the Owned toggle, and the 404's platform link */
+
+test("Parts I Own: a result already owned is the same Owned toggle as the builder's row, and pressing it unmarks that part", () => {
+  const sel: Selection = { ...baseSelection(ar15), '+barrel': 'own' };
+  const build = toBuild(ar15, sel);
+  // No offers, so the row doesn't depend on any night's prices.
+  const barrel = { ...build.barrel!, offers: [] };
+  const toggled: Part[] = [];
+  const props = { f: { part: barrel, platform: ar15 } as never, build, owned: ownedOf(sel), onOwn: noop, onToggleOwn: (p: Part) => toggled.push(p) };
+  const html = strip(renderToStaticMarkup(createElement(FoundRow, props)));
+  const own = html.match(/<button class="own-btn on" aria-pressed="true" aria-describedby="([^"]*)" title="([^"]*)">([^<]*)<\/button>/);
+  assert.ok(own, html);
+  const [, describedby, title, words] = own;
+  // The words and tooltip the builder's row and the picker use.
+  assert.equal(words, '✓ Owned');
+  assert.equal(title, reactEsc(Builder.ownHint(true)));
+  // Described by the part's name, then a hidden copy of the tooltip, like the builder's row.
+  const [nameId, hintId] = describedby.split(' ');
+  assert.ok(nameId && hintId && nameId !== hintId, describedby);
+  assert.ok(html.includes(`<span class="sr" id="${nameId}" aria-hidden="true">${reactEsc(barrel.brand)} ${reactEsc(barrel.name)}</span>`), html);
+  assert.ok(html.includes(`<span class="sr" id="${hintId}" aria-hidden="true">${title}</span>`), html);
+  assert.doesNotMatch(html, /<span class="own-btn/);
+  assert.doesNotMatch(html, /I Own This/);
+  // Pressing it hands the toggle that part.
+  const button = elementsIn(FoundRow(props)).find((e) => e.type === 'button' && (e.props as { 'aria-pressed'?: boolean })['aria-pressed'] === true)!;
+  assert.ok(button);
+  (button.props as { onClick: () => void }).onClick();
+  assert.deepEqual(toggled, [barrel]);
+  // The builder hands Parts I Own its own toggle, by the part's slot.
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.equal(src.split('<OwnedFinder ').length - 1, 1);
+  const finderTag = src.slice(src.indexOf('<OwnedFinder '), src.indexOf('/>', src.indexOf('<OwnedFinder ')));
+  assert.ok(finderTag.includes('onToggleOwn={(part) => toggleOwn(part.slot)}'), finderTag);
+  assert.ok(readFileSync('src/OwnedFinder.tsx', 'utf8').includes(' onOwn={onOwn} onToggleOwn={onToggleOwn} />'));
+});
+
+test('Parts I Own: a result not owned keeps its I Own This button as it was, and the button stays in place when it turns into Owned', () => {
+  const sel = baseSelection(ar15);
+  const build = toBuild(ar15, sel);
+  const barrel = { ...build.barrel!, offers: [] };
+  const other = ar15.parts.find((x) => x.slot === 'barrel' && x.id !== barrel.id)!;
+  for (const p of [barrel, { ...other, offers: [] }]) {
+    const base = { f: { part: p, platform: ar15 } as never, build, owned: ownedOf(sel), onOwn: noop };
+    const before = strip(renderToStaticMarkup(createElement(FoundRow, base)));
+    const after = strip(renderToStaticMarkup(createElement(FoundRow, { ...base, onToggleOwn: noop })));
+    assert.equal(after, before, p.id);
+    assert.ok(after.includes('<div class="found-act"><button class="btn primary">I Own This</button></div>'), after);
+    assert.doesNotMatch(after, /aria-pressed|own-btn/);
+  }
+  // Owned or not, the control is a button at the same place among the found-act's children, so React keeps the same
+  // element when it turns, and keyboard focus stays on it.
+  const actKids = (s: Selection) => {
+    const tree = elementsIn(FoundRow({ f: { part: barrel, platform: ar15 } as never, build: toBuild(ar15, s), owned: ownedOf(s), onOwn: noop, onToggleOwn: noop }));
+    const act = tree.find((e) => (e.props as { className?: string }).className === 'found-act')!;
+    return (act.props as { children: unknown[] }).children;
+  };
+  const at = (kids: unknown[]) => kids.findIndex((k) => isValidElement(k) && k.type === 'button');
+  const off = actKids(sel);
+  const on = actKids({ ...sel, '+barrel': 'own' });
+  assert.ok(at(off) >= 0 && at(off) === at(on), `${at(off)} ${at(on)}`);
+  assert.equal(off.length, on.length);
+});
+
+test("the 404 page links to the platform list once, after Start a Build, in the home page's words", () => {
+  const html = notFoundPage();
+  assert.equal(html.match(/href="\/build\/"/g)?.length, 1);
+  assert.ok(html.includes('<p><a href="/">Go to the Home Page</a> · <a href="/#build">Start a Build</a> · <a href="/build/">See All Platforms</a> · <a href="/faq/">Read the FAQ</a></p>'), html);
+  // The home page's own link, word for word.
+  assert.ok(readFileSync('src/HomePage.tsx', 'utf8').includes('<a href="./build/">See All Platforms</a>'));
+});

@@ -260,6 +260,7 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
       {finding && (
         <OwnedFinder platform={platform} build={build} owned={owned}
           onOwn={(part) => choose(part.slot, part.id, true)}
+          onToggleOwn={(part) => toggleOwn(part.slot)}
           onOwnOther={ownOther}
           onSwitch={(id) => { setPlatformId(id); setOpenSlot(null); }}
           onClose={() => setFinding(false)} />
