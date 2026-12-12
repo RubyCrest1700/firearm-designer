@@ -13326,9 +13326,13 @@ test("the drawn names' fit words are the fit tag's own, with the same precedence
   for (const state of ['empty', 'ok', 'warn', 'error'] as Drawing.RegionState[]) {
     for (const l of [false, true]) assert.equal(Ui.fitWord(state, l), tag(state, l), `${state} ${l}`);
   }
-  const ui = readFileSync('src/ui.tsx', 'utf8');
-  assert.equal(ui.match(/'Conflict'/g)?.length, 1);
-  assert.equal(ui.match(/'Legal'/g)?.length, 1);
+  // The tag and the builder's drawn words write none of the words themselves: both ask fitWord.
+  const fitTag = readFileSync('src/ui.tsx', 'utf8').replace(/\r\n/g, '\n').match(/\nexport function FitTag\([\s\S]*?\n\}\n/)![0];
+  const drawn = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n').match(/\nexport function drawnFitWords\([\s\S]*?\n\}\n/)![0];
+  for (const src of [fitTag, drawn]) {
+    assert.doesNotMatch(src, /'(Conflict|Check|Legal|Fits|Empty)'|>(Conflict|Check|Legal|Fits|Empty)</, src);
+    assert.match(src, /fitWord\(/);
+  }
 });
 
 test('the drawing legend adds Check after Conflict, in the Check colour, and a Check callout gets that colour too', () => {

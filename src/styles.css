@@ -35,6 +35,7 @@
   --bp-grid: rgba(234, 243, 255, .07);
   --bp-hi: #ffc35c;
   --bp-err: #ff8b7b;
+  --bp-warn: #ffd27a;
 
   --f-sans: 'Archivo', 'Archivo Arial', 'Archivo Roboto', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --f-head: 'Archivo Narrow', 'Archivo Narrow Arial', 'Archivo Narrow Roboto', 'Archivo', system-ui, sans-serif;
@@ -221,7 +222,7 @@ h1 { font: 700 clamp(28px, 4.2vw, 40px)/1.08 var(--f-head); letter-spacing: -.00
 .lg-hid::before { border-top-style: dashed; }
 .lg-emp::before { border-top-style: dotted; opacity: .6; }
 .lg-err::before { border-color: var(--bp-err); }
-@media (max-width: 559px) { .bp-legend { display: none; } }
+.lg-warn::before { border-color: var(--bp-warn); }
 .bp-canvas { padding: 4px 8px 0; }
 @media (max-width: 559px) { .bp-canvas { padding: 0; } }
 .bp-zoom { display: none; }
@@ -235,6 +236,13 @@ h1 { font: 700 clamp(28px, 4.2vw, 40px)/1.08 var(--f-head); letter-spacing: -.00
   .bp-canvas.zoomed { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
   .bp-canvas.zoomed .bp { width: 210%; max-width: none; max-height: none; }
   .bp-canvas.zoomed.pistol .bp { width: 170%; }
+}
+/* Phones: the legend is its own small row under the strip's title and Zoom In, wrapping as it needs. */
+@media (max-width: 559px) {
+  .bp-strip { flex-wrap: wrap; row-gap: 4px; }
+  .bp-strip > span:first-child { flex: 1 1 0; }
+  .bp-legend { flex: 0 0 100%; min-width: 0; gap: 2px 12px; font-size: 10px; letter-spacing: .04em; padding-bottom: 2px; }
+  .lg::before { width: 14px; }
 }
 
 /* Cells wrap onto a second row when the drawing is narrow; each draws its left and top rule, and the ones on
@@ -271,7 +279,7 @@ h1 { font: 700 clamp(28px, 4.2vw, 40px)/1.08 var(--f-head); letter-spacing: -.00
 .bp-part.internal.warn path, .bp-part.internal.error path { visibility: visible; }
 .bp-part.static { opacity: .4; }
 .bp-part.empty path { fill: none; stroke: rgba(234,243,255,.5); stroke-dasharray: 2 3; }
-.bp-part.warn path { stroke: #ffd27a; }
+.bp-part.warn path { stroke: #ffd27a; } /* --bp-warn's colour, written out: the print test reads this line's own colour */
 .bp-part.error path { stroke: var(--bp-err); fill: rgba(255,139,123,.12); }
 .bp-part[role=button] { cursor: pointer; outline: none; }
 .bp-part[role=button]:hover path, .bp-part.active path, .bp-part[role=button]:focus-visible path { stroke: var(--bp-hi); fill: rgba(255,195,92,.14); }
@@ -292,6 +300,7 @@ h1 { font: 700 clamp(28px, 4.2vw, 40px)/1.08 var(--f-head); letter-spacing: -.00
 .bp-callout.active text { fill: var(--bp-bg-2); }
 .bp-callout.active path { stroke: var(--bp-hi); }
 .bp-callout.error .bubble { stroke: var(--bp-err); }
+.bp-callout.warn .bubble { stroke: var(--bp-warn); }
 .bp-callout.empty .bubble { stroke-dasharray: 2 2; }
 .bp-dim path { fill: none; stroke: var(--bp-ink); stroke-width: .9; opacity: .8; }
 .bp-dim .bg { fill: var(--bp-bg-2); }
@@ -896,7 +905,7 @@ a.link { text-decoration: none; }
     --bg: #fff !important; --surface: #fff !important; --surface-2: #fff !important; --ink: #000 !important; --muted: #000 !important; --faint: #000 !important;
     --line: #999 !important; --line-2: #999 !important; --blue: #000 !important; --ok: #000 !important; --warn: #000 !important; --note: #000 !important; --err: #000 !important;
     --ok-soft: transparent !important; --warn-soft: transparent !important; --note-soft: transparent !important; --err-soft: transparent !important; --shadow: none !important;
-    --bp-bg: #fff !important; --bp-bg-2: #fff !important; --bp-ink: #000 !important; --bp-grid: transparent !important; --bp-hi: #000 !important; --bp-err: #000 !important;
+    --bp-bg: #fff !important; --bp-bg-2: #fff !important; --bp-ink: #000 !important; --bp-grid: transparent !important; --bp-hi: #000 !important; --bp-err: #000 !important; --bp-warn: #000 !important;
     color-scheme: light;
   }
   body { background: #fff; color: #000; }

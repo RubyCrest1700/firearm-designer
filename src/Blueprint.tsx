@@ -3045,7 +3045,7 @@ export function sceneFor(platform: Platform, build: Build, place: Placement = {}
   return entry.scene;
 }
 
-export function Blueprint({ platform, build, place, states, active, onPick, onHover, onMove, compact, bigCallouts }: {
+export function Blueprint({ platform, build, place, states, active, onPick, onHover, onMove, compact, bigCallouts, fitWords }: {
   platform: Platform;
   build: Build;
   place?: Placement;
@@ -3059,6 +3059,8 @@ export function Blueprint({ platform, build, place, states, active, onPick, onHo
   compact?: boolean;
   /** Phones: draw the callout numbers larger, so they are readable when the drawing is shown small (see `k` below). */
   bigCallouts?: boolean;
+  /** The builder's: a word per slot (its fit tag's Conflict, Check or Legal) that the drawn part's name says after the part. */
+  fitWords?: Record<string, string>;
 }) {
   const scene = sceneFor(platform, build, place);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -3124,7 +3126,7 @@ export function Blueprint({ platform, build, place, states, active, onPick, onHo
             className={cls + (mv ? ' movable' : '') + (dragging === slot.id ? ' dragging' : '')}
             role="button"
             tabIndex={0}
-            aria-label={`${numberOf.get(slot.id)}. ${slot.name}${part ? `: ${part.brand} ${part.name}` : ', empty'}${mv ? `, ${mv.at} inches from the receiver. Arrow keys move it along the rail` : ''}`}
+            aria-label={`${numberOf.get(slot.id)}. ${slot.name}${part ? `: ${part.brand} ${part.name}` : ', empty'}${fitWords?.[slot.id] ? `, ${fitWords[slot.id]}` : ''}${mv ? `, ${mv.at} inches from the receiver. Arrow keys move it along the rail` : ''}`}
             onClick={() => { if (dragged.current) { dragged.current = false; return; } onPick(slot.id); }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(slot.id); }
