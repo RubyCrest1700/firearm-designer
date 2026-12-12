@@ -5778,7 +5778,8 @@ test('every whole-build replace can be undone: starter chips, Clear Build, the m
   assert.ok(app.includes(`onOpenStarter={(fb) => { replaceBuild(fb.platform.id, fb.selection, openedText(fb.name)); go('build'); }}`), 'starter cards');
   assert.ok(app.includes(`onOpen={(s) => { replaceBuild(s.platform, s.selection, openedText(s.name), s.id); go('build'); }}`), 'My Builds');
   assert.ok(app.includes(`onOpen={(item) => { replaceBuild(item.platform, item.selection, openedText(item.name)); go('build'); }}`), 'Compare');
-  assert.equal(app.match(/replaceBuild\(/g)?.length, 5);
+  // Six: the home page's saved builds open with the same line as My Builds (pinned in the home saved-builds tests).
+  assert.equal(app.match(/replaceBuild\(/g)?.length, 6);
   assert.equal(app.match(/undoToast\(/g)?.length, 1, 'only where an Undo is offered');
   assert.equal(app.match(/offerUndo\(/g)?.length, 2, 'a replace, and a link as the page opens');
   assert.doesNotMatch(app, /openInBuilder/);
@@ -14225,4 +14226,196 @@ test("the site's \"$20 and 10%\" alert wording matches the Worker's email rule (
   assert.ok(faq.includes(`only when a part in a saved build ${words}.`), 'FAQ');
   assert.ok(alertsPanelText(null).includes(`only when a part ${words}.`), 'sign-up panel');
   assert.ok(alertsPanelText({ ...signupX, confirmed: true }).includes(`when a part in your saved builds ${words}, at most once a day.`), 'confirmed panel');
+});
+
+/* ------------------------------------------------------------------ home page: your saved builds */
+
+/**
+ * Made-up saved builds as My Builds lists them, newest first: AR-15 factory parts, saved a day apart back from Nov 20,
+ * 2026 at noon UTC (the same day in any US time zone).
+ */
+const homeSaved = (n: number): SavedBuild[] => Array.from({ length: n }, (_, i) => ({
+  id: `home${i + 1}`, name: `Home Build ${i + 1}`, platform: 'ar15', selection: baseSelection(ar15), savedAt: `2026-11-${String(20 - i).padStart(2, '0')}T12:00:00.000Z`,
+}));
+type HomeProps = { onPick: (id: string, part?: Part) => void; onStart: () => void; onBrowse: () => void; saved?: SavedBuild[]; onOpen?: (s: SavedBuild) => void; onSaved?: () => void };
+const homeHtml = (more: Partial<HomeProps> = {}) => strip(renderToStaticMarkup(createElement(HomePage as (p: HomeProps) => ReactElement, { onPick: noop, onStart: noop, onBrowse: noop, ...more })));
+/** Puts the saved-builds entry back as the test found it, so later tests see what they saw before. */
+const keepSavedEntry = (t: TestContext) => {
+  const had = storage.get(KEY);
+  t.after(() => { if (had === undefined) storage.delete(KEY); else storage.set(KEY, had); });
+};
+/** The home page's saved-build rows, each as the markup inside its <li>. */
+const homeRows = (html: string) => [...html.matchAll(/<li class="home-saved-row card">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+const rowTitles = (html: string) => homeRows(html).map((r) => r.match(/<h3 id="[^"]+">([^<]*)<\/h3>/)?.[1]);
+/** The total a saved build's row shows: the figure, notes and "to buy" a build card shows, from the same helpers. */
+const rowTotal = (p: Platform, sel: Selection) => {
+  const build = toBuild(p, sel);
+  const { owned, other } = ownedOf(sel);
+  const estimates = estimateNote(estimatedOf(p, build, owned));
+  const none = noPriceNote(unpricedOf(p, build, owned));
+  return `<span class="amt">${money(totalOf(p, build, owned))}${owned.size + other.size ? '<small class="to-buy"> to buy</small>' : ''}${estimates ? `<small class="to-buy"> · ${estimates}</small>` : ''}${none ? `<small class="to-buy"> · ${none}</small>` : ''}</span>`;
+};
+
+test('home: with no saved builds the page draws exactly as before, and the app\'s home page is the same with storage empty, damaged or unreadable', (t) => {
+  const before = homeHtml();
+  assert.equal(homeHtml({ saved: [], onOpen: noop, onSaved: noop }), before);
+  assert.doesNotMatch(before, /Your Saved Builds|build-card|home-saved|href="#saved"/);
+  // The app as the pre-built home page draws it (scripts/prerender-home.tsx): nothing stored.
+  keepSavedEntry(t);
+  storage.delete(KEY);
+  const empty = appAt('');
+  assert.ok(empty.includes('<h2 class="home-h2">Pick a Platform</h2>'));
+  assert.doesNotMatch(empty, /Your Saved Builds|build-card|home-saved/);
+  // Damaged entries are skipped by the same loader My Builds uses, so the page doesn't change and nothing throws.
+  for (const raw of ['[]', '{not json', '"text"', '{"id":"x"}', '[null,5,"x",{"id":"x"},{"id":"y","name":"Y","platform":"ar15","savedAt":"2026-11-01T12:00:00.000Z","selection":{"barrel":7}},{"id":"z","name":"Z","platform":"gone","savedAt":"2026-11-01T12:00:00.000Z","selection":{}}]']) {
+    storage.set(KEY, raw);
+    assert.equal(appAt(''), empty, raw);
+  }
+  // Storage that can't be read at all.
+  const local = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')!;
+  const off = () => { throw new Error('storage off'); };
+  Object.defineProperty(globalThis, 'localStorage', { value: { getItem: off, setItem: off, removeItem: off }, configurable: true });
+  try {
+    assert.equal(appAt(''), empty);
+  } finally {
+    Object.defineProperty(globalThis, 'localStorage', local);
+  }
+});
+
+test('home: with saved builds, "Your Saved Builds" shows the first 3 My Builds lists as short rows, above Pick a Platform, each with its save date and total, and a My Builds link', () => {
+  for (const n of [1, 3, 5]) {
+    const saved = homeSaved(n);
+    const html = homeHtml({ saved, onOpen: noop, onSaved: noop });
+    assert.equal(homeRows(html).length, Math.min(n, 3), `${n} saved`);
+    // Newest first, in the order My Builds lists them.
+    assert.deepEqual(rowTitles(html), saved.slice(0, 3).map((s) => s.name), `${n} saved`);
+    for (const s of saved.slice(3)) assert.ok(!html.includes(s.name), s.id);
+    // A section of its own in the page's outline: an h2 like the other home sections, rows titled h3 under it, above the platforms.
+    const head = html.indexOf('<h2 class="home-h2">Your Saved Builds</h2>');
+    assert.ok(head > 0 && head < html.indexOf('<h2 class="home-h2">Pick a Platform</h2>'), `${n} saved`);
+    assert.ok(html.indexOf('<h3') > head);
+    assert.equal(html.match(/Your Saved Builds/g)?.length, 1);
+    // Each row: the name, its platform and save date in My Builds' words and date form, the total a card shows, and Open.
+    for (const [i, row] of homeRows(html).entries()) {
+      const s = saved[i];
+      const tid = titleId('home', s.id);
+      assert.equal(row, `<div class="home-saved-text"><h3 id="${tid}">${s.name}</h3><p class="meta">${ar15.name} · Saved ${shortDate(s.savedAt, true)}</p></div>`
+        + `<div class="home-saved-end">${rowTotal(ar15, s.selection)}<button class="btn primary" id="${tid}-open" aria-labelledby="${tid}-open ${tid}">Open</button></div>`, s.id);
+    }
+    // No drawing, card or part-level piece in the rows: a short list, not My Builds' cards.
+    const section = html.slice(head, html.indexOf('<h2 class="home-h2">Pick a Platform</h2>'));
+    assert.doesNotMatch(section, /<svg|bp-|build-card|thumb|status|legal/);
+    assert.ok(section.startsWith('<h2 class="home-h2">Your Saved Builds</h2><ul class="home-saved">'));
+    // One link to My Builds, in the header link's words and to its address, after the rows.
+    assert.equal(html.match(/href="#saved"/g)?.length, 1);
+    assert.ok(section.includes('</ul><p class="platform-pages"><a class="link" href="#saved">My Builds</a></p></section>'));
+  }
+  assert.equal(shortDate(homeSaved(1)[0].savedAt, true), 'Nov 20, 2026');
+  // A build with parts of the builder's own shows the total still to buy, as its card does.
+  const own = { ...homeSaved(1)[0], selection: { ...baseSelection(ar15), '+lower': 'own' } };
+  assert.ok(homeRows(homeHtml({ saved: [own], onOpen: noop, onSaved: noop }))[0].includes(rowTotal(ar15, own.selection)));
+  assert.ok(rowTotal(ar15, own.selection).includes('<small class="to-buy"> to buy</small>'));
+  // A build saved again keeps its place in My Builds; the home page follows the same list, not the dates.
+  const [a, b, c, d] = homeSaved(4);
+  const html = homeHtml({ saved: [a, { ...b, savedAt: '2026-12-01T12:00:00.000Z' }, c, d], onOpen: noop, onSaved: noop });
+  assert.deepEqual(rowTitles(html), [a.name, b.name, c.name]);
+  // Every word shown is one the site already shows: My Builds' heading, its "Saved" date, the header's My Builds link.
+  assert.ok(readFileSync('src/SavedPage.tsx', 'utf8').includes('>Your Saved Builds</h1>'));
+  assert.ok(readFileSync('src/SavedPage.tsx', 'utf8').includes(' · Saved {shortDate(s.savedAt, true)}</>}'));
+  assert.ok(readFileSync('src/App.tsx', 'utf8').includes(`<NavLink active={route === 'saved'} href="#saved" onClick={() => go('saved')}>\r\n              My Builds{`)
+    || readFileSync('src/App.tsx', 'utf8').includes(`<NavLink active={route === 'saved'} href="#saved" onClick={() => go('saved')}>\n              My Builds{`));
+  // The rows' look uses the site's own colours only.
+  const css = readFileSync('src/styles.css', 'utf8');
+  const rules = css.split(/\r?\n/).filter((l) => l.includes('.home-saved'));
+  assert.ok(rules.length > 0);
+  for (const l of rules) assert.doesNotMatch(l, /#[0-9a-f]{3,8}\b|rgba?\(/i, l);
+});
+
+test('home: a saved build that can\'t be read skips its row instead of breaking the page', () => {
+  const [a, b, c, d] = homeSaved(4);
+  const gone = { ...b, platform: 'gone' };
+  const broken = { ...c, selection: null as unknown as Selection };
+  const html = homeHtml({ saved: [a, gone, broken, d], onOpen: noop, onSaved: noop });
+  assert.deepEqual(rowTitles(html), [a.name]);
+  // With none left to show, the page draws as it does with none saved.
+  assert.equal(homeHtml({ saved: [gone, broken], onOpen: noop, onSaved: noop }), homeHtml());
+});
+
+test('home: a saved build\'s Open opens that build as My Builds\' Open does, and is named by the build; the My Builds link goes to My Builds', () => {
+  const saved = homeSaved(5);
+  const opened: string[] = [];
+  let toSaved = 0;
+  const tree = elementsIn((HomePage as (p: HomeProps) => ReactElement)({ onPick: noop, onStart: noop, onBrowse: noop, saved, onOpen: (s) => { opened.push(s.id); }, onSaved: () => { toSaved++; } }));
+  assert.equal(tree.filter((e) => e.type === BuildCard).length, 0, 'no build cards');
+  const rows = withClass(tree, 'home-saved-row');
+  assert.equal(rows.length, 3);
+  for (const [i, row] of rows.entries()) {
+    const inRow = elementsIn((row.props as { children?: unknown }).children);
+    const title = inRow.find((e) => e.type === 'h3')!.props as { id: string; children: unknown };
+    assert.equal(title.children, saved[i].name);
+    const buttons = inRow.filter((e) => e.type === 'button');
+    assert.equal(buttons.length, 1);
+    const open = buttons[0].props as { id: string; children: unknown; 'aria-labelledby': string; onClick: () => void };
+    assert.equal(open.children, 'Open');
+    // Its name is "Open" and the build's name, both already in the row.
+    assert.equal(open['aria-labelledby'], `${open.id} ${title.id}`);
+    assert.equal(title.id, titleId('home', saved[i].id));
+    open.onClick();
+  }
+  assert.deepEqual(opened, ['home1', 'home2', 'home3']);
+  // The link: a plain click changes the page in place, like the header's; a ctrl-click is left to the browser.
+  const links = tree.filter((e) => e.type === 'a' && (e.props as { href?: string }).href === '#saved');
+  assert.equal(links.length, 1);
+  let prevented = 0;
+  const click = (more: Record<string, unknown> = {}) => (links[0].props as { onClick: (e: unknown) => void }).onClick({ button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, preventDefault: () => { prevented++; }, ...more });
+  click({ ctrlKey: true });
+  assert.deepEqual([toSaved, prevented], [0, 0]);
+  click();
+  assert.deepEqual([toSaved, prevented], [1, 1]);
+  // The app hands the home page the same Open as My Builds, and the My Builds page.
+  const app = readFileSync('src/App.tsx', 'utf8');
+  const openLine = `onOpen={(s) => { replaceBuild(s.platform, s.selection, openedText(s.name), s.id); go('build'); }}`;
+  assert.equal(app.split(openLine).length - 1, 2, 'My Builds and the home page');
+  assert.ok(app.includes(`onSaved={() => go('saved')}`));
+  assert.ok(app.includes('saved={saved}'));
+});
+
+test('home: only a build that costs at least $1 less now says so, in My Builds\' words; same, dearer and a few cents less say nothing', (t) => {
+  const sel = baseSelection(ar15);
+  liveParts(t, ar15, sel);
+  const now = priceSnapshot('ar15', sel);
+  const [a, b, c] = homeSaved(3);
+  const cheaper: SavedBuild = { ...a, prices: { ...now, [sel.barrel]: now[sel.barrel] + 20 } };
+  const same: SavedBuild = { ...b, prices: now };
+  const dearer: SavedBuild = { ...c, prices: { ...now, [sel.barrel]: now[sel.barrel] - 20 } };
+  const tiny: SavedBuild = { ...c, prices: { ...now, [sel.barrel]: now[sel.barrel] + 0.5 } };
+  assert.equal(Math.round(priceChanges(cheaper).drop), 20);
+  assert.equal(priceChanges(same).drop, 0);
+  assert.equal(Math.round(priceChanges(dearer).drop), -20);
+  assert.ok(Math.abs(priceChanges(tiny).drop - 0.5) < 1e-9);
+  const line = `<p class="since-total">↓ ${money(20)} less than when you saved it</p>`;
+  const html = homeHtml({ saved: [cheaper, same, dearer], onOpen: noop, onSaved: noop });
+  assert.equal(html.match(/less than when you saved it/g)?.length, 1);
+  const rows = homeRows(html);
+  assert.equal(rows.length, 3);
+  // On the cheaper build's row, under its date; none on the same-price or dearer rows.
+  assert.ok(rows[0].includes(`Saved ${shortDate(cheaper.savedAt, true)}</p>${line}</div>`), rows[0]);
+  for (const row of rows.slice(1)) assert.doesNotMatch(row, /since-total|when you saved it|↓/, row);
+  // A drop under $1 isn't a drop worth a line, as on My Builds (it reads "Same price" there).
+  const small = homeHtml({ saved: [tiny], onOpen: noop, onSaved: noop });
+  assert.equal(homeRows(small).length, 1);
+  assert.doesNotMatch(small, /since-total|when you saved it/);
+  // Only the drop line: no rise, no "same price", no chart.
+  assert.doesNotMatch(html, /more than when you saved it|Same price as when you saved it|Build Total Since You Saved It/);
+  assert.ok(readFileSync('src/SavedPage.tsx', 'utf8').includes('<>↓ {money(drop)} less than when you saved it</>'));
+});
+
+test('home: the app\'s home page shows the first 3 stored builds, read by My Builds\' loader, which skips a damaged one', (t) => {
+  keepSavedEntry(t);
+  storage.set(KEY, JSON.stringify([...homeSaved(5), { id: 'bad', name: 'Bad', platform: 'ar15', savedAt: 5, selection: {} }]));
+  const app = appAt('');
+  assert.equal(homeRows(app).length, 3);
+  assert.ok(app.includes('<h2 class="home-h2">Your Saved Builds</h2>'));
+  assert.deepEqual(rowTitles(app), ['Home Build 1', 'Home Build 2', 'Home Build 3']);
+  assert.ok(!app.includes('>Bad<'));
 });

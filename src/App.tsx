@@ -362,6 +362,9 @@ export default function App() {
             onPick={(id, part) => { showPlatform(id); setStartPart(part ?? null); go('build'); }}
             onStart={() => go('build')}
             onBrowse={() => go('community')}
+            saved={saved}
+            onOpen={(s) => { replaceBuild(s.platform, s.selection, openedText(s.name), s.id); go('build'); }}
+            onSaved={() => go('saved')}
           />
         )}
         {route === 'build' && (

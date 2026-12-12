@@ -1,16 +1,49 @@
 import { PLATFORMS } from './data';
 import { retailerName } from './data/retailers';
 import { productKey } from './data/helpers';
-import { bestOffer, estimateNote, money, noPriceNote, presetSelection, pricedRetailerCount, baseSelection, toBuild } from './engine';
+import { bestOffer, estimateNote, money, noPriceNote, ownedOf, presetSelection, pricedRetailerCount, baseSelection, toBuild } from './engine';
 import { Blueprint } from './drawings';
 import { statesFor } from './status';
-import { buildOf, estimatedOf, totalOf, unpricedOf } from './store';
+import { buildOf, estimatedOf, priceChanges, totalOf, unpricedOf, type SavedBuild } from './store';
 import { biggestDrops } from './data/history';
 import { FAQ_ALL, FAQ_HEADING, FAQ_PICKS } from './guides/picks';
 import type { Part } from './types';
-import { FAMILIES } from './ui';
+import { FAMILIES, shortDate, titleId } from './ui';
+import { plainClick } from './nav';
 
-export function HomePage({ onPick, onStart, onBrowse }: { onPick: (id: string, part?: Part) => void; onStart: () => void; onBrowse: () => void }) {
+/** How many saved builds the home page shows: the first ones My Builds lists, its newest. */
+const HOME_SAVED = 3;
+
+/**
+ * What a saved build's short row on the home page shows, from the helpers My Builds' cards use: its platform, save
+ * date, total (with the card's notes) and the drop since it was saved. No drawing. Null for a build that can't be
+ * read, so it skips its row instead of breaking the page.
+ */
+function savedRow(s: SavedBuild) {
+  try {
+    const platform = PLATFORMS.find((p) => p.id === s.platform);
+    if (!platform) return null;
+    const build = toBuild(platform, s.selection);
+    const { owned, other } = ownedOf(s.selection);
+    return {
+      platform: platform.name,
+      date: shortDate(s.savedAt, true),
+      total: money(totalOf(platform, build, owned)),
+      toBuy: owned.size + other.size > 0,
+      estimates: estimateNote(estimatedOf(platform, build, owned)),
+      noPrice: noPriceNote(unpricedOf(platform, build, owned)),
+      drop: priceChanges(s).drop,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function HomePage({ onPick, onStart, onBrowse, saved = [], onOpen = () => {}, onSaved = () => {} }: {
+  onPick: (id: string, part?: Part) => void; onStart: () => void; onBrowse: () => void;
+  /** This browser's saved builds, as My Builds lists them. None on the pre-built page, so it draws as it always has. */
+  saved?: SavedBuild[]; onOpen?: (s: SavedBuild) => void; onSaved?: () => void;
+}) {
   // Shared add-ons (lights, cases) are listed under several platforms, under one id or as a copy of a main copy
   // (Part.sameAs); count each once. A retailer counts when it shows a real price on some part, not only estimates;
   // paused retailers (data/sources.json) aren't listed, so they aren't counted.
@@ -18,6 +51,7 @@ export function HomePage({ onPick, onStart, onBrowse }: { onPick: (id: string, p
   const retailerCount = pricedRetailerCount(PLATFORMS.flatMap((p) => p.parts));
   const drops = biggestDrops(PLATFORMS.flatMap((p) => p.parts));
   const hero = buildOf('ar15', baseSelection(PLATFORMS.find((p) => p.id === 'ar15')!));
+  const rows = saved.slice(0, HOME_SAVED).flatMap((s) => { const row = savedRow(s); return row ? [{ s, row }] : []; });
   return (
     <div className="home">
       <section className="hero">
@@ -39,6 +73,31 @@ export function HomePage({ onPick, onStart, onBrowse }: { onPick: (id: string, p
       </section>
 
       <div className="wrap">
+        {rows.length > 0 && (
+          <section className="home-section">
+            <h2 className="home-h2">Your Saved Builds</h2>
+            <ul className="home-saved">
+              {rows.map(({ s, row }) => {
+                const tid = titleId('home', s.id);
+                return (
+                  <li className="home-saved-row card" key={s.id}>
+                    <div className="home-saved-text">
+                      <h3 id={tid}>{s.name}</h3>
+                      <p className="meta">{row.platform} · Saved {row.date}</p>
+                      {row.drop >= 1 && <p className="since-total">↓ {money(row.drop)} less than when you saved it</p>}
+                    </div>
+                    <div className="home-saved-end">
+                      <span className="amt">{row.total}{row.toBuy && <small className="to-buy"> to buy</small>}{row.estimates && <small className="to-buy"> · {row.estimates}</small>}{row.noPrice && <small className="to-buy"> · {row.noPrice}</small>}</span>
+                      <button className="btn primary" id={`${tid}-open`} aria-labelledby={`${tid}-open ${tid}`} onClick={() => onOpen(s)}>Open</button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="platform-pages"><a className="link" href="#saved" onClick={(e) => { if (plainClick(e)) { e.preventDefault(); onSaved(); } }}>My Builds</a></p>
+          </section>
+        )}
+
         <section className="home-section">
           <h2 className="home-h2">Pick a Platform</h2>
           {FAMILIES.map((fam) => (
