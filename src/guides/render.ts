@@ -855,7 +855,7 @@ section{margin:0}
 .parts td .price{margin:0}
 .to-builder{display:inline-block;margin-top:4px;font-size:14px;font-weight:700;color:var(--blue)}
 @media (max-width:560px){.parts td{white-space:normal;width:38%}.parts td .muted{display:block}}
-@media screen and (max-width:719px){.parts,.parts tbody,.parts tr,.parts th,.parts td{display:block}.parts th,.parts td{width:auto;white-space:normal}.parts th{border-bottom:0;padding-bottom:2px}.parts td{padding-top:0}}
+@media screen and (max-width:719px){table.parts,table.parts tbody,table.parts tr,table.parts th,table.parts td{display:block}table.parts th,table.parts td{width:auto;white-space:normal}table.parts th{border-bottom:0;padding-bottom:2px}table.parts td{padding-top:0}}
 .guide-list.cols{columns:2 200px}
 .site-footer{border-top:1px solid var(--line);padding:24px 0 40px;color:var(--muted);font-size:14px}
 .site-footer .foot-link{color:var(--muted)}
