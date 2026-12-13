@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { SEARCH_WORD, buyUrl, isSearchLink, retailerName } from './data/retailers';
-import { bestOffer, candidateIssues, isEstimate, listedParts, money, priceLabel, priceText, stockedRange, worst } from './engine';
+import { bestOffer, candidateIssues, isEstimate, listedParts, money, offersInStoreOrder, priceLabel, priceText, stockedRange, worst } from './engine';
 import type { RegionState } from './Blueprint';
 import { TIER_LABEL } from './store';
 import { daysAgo, hasHistory, partSeries } from './data/history';
@@ -168,7 +168,7 @@ export function Candidate({ part, open, issues, sev, selected, owned, onChoose, 
           <table className="offers">
             <thead><tr><th>Retailer</th><th className="num">Price</th><th>Stock</th><th>Checked</th><th><span className="sr">Link</span></th></tr></thead>
             <tbody>
-              {[...part.offers].sort((a, b) => a.price - b.price).map((o) => { const href = buyUrl(o, `${part.brand} ${part.name}`); return (
+              {offersInStoreOrder(part).map((o) => { const href = buyUrl(o, `${part.brand} ${part.name}`); return (
                 <tr key={o.retailer} className={best && o.retailer === best.retailer ? (isEstimate(o) ? 'best est' : 'best') : ''}>
                   <td>{retailerName(o.retailer)}</td>
                   <td className="num">{priceText(o)}</td>
