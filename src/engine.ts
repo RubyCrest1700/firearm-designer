@@ -98,6 +98,13 @@ export function bestOffer(part: Part): Offer | undefined {
   return pool.reduce<Offer | undefined>((m, o) => (!m || o.price < m.price ? o : m), undefined);
 }
 
+/**
+ * A part's offers in its store table's order (owner decision 2026-12-13): the stores with stock first, then the
+ * sold-out ones, each cheapest first, with equal prices left in the part's own order (the sort is stable). "With
+ * stock" is bestOffer's own test, so the first offer is always bestOffer's. Display only.
+ */
+export const offersInStoreOrder = (part: Part): Offer[] => [...part.offers].sort((a, b) => Number(!a.inStock) - Number(!b.inStock) || a.price - b.price);
+
 /** Owner-approved wording (2026-10-31). */
 export const ESTIMATE_LABEL = 'Estimate';
 
