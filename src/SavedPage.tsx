@@ -125,7 +125,7 @@ function PriceSinceSaved({ s }: { s: SavedBuild }) {
   // An estimate isn't compared, and neither is a part that has lost its price, so "same price" can't be said of a build
   // that has either still to buy.
   const uncompared = estimatedOf(platform, build, owned) > 0 || unpricedOf(platform, build, owned) > 0;
-  if (Math.abs(drop) < 1) return <>{!uncompared &&<p className="since-saved flat">Same price as when you saved it</p>}{chart}</>;
+  if (Math.abs(drop) < 1) return <>{!uncompared && <pclassName="since-saved flat">Same price as when you saved it</p>}{chart}</>;
   return (
     <div className={'since-saved ' + (drop > 0 ? 'down' : 'up')}>
       {chart}
