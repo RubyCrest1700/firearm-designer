@@ -116,6 +116,8 @@ export const MOVABLE: Record<string, { sides: Side[]; side: Side }> = {
   foregrip: { sides: ['bottom'], side: 'bottom' },
 };
 export const SIDE_LABEL: Record<Side, string> = { top: 'Top', right: 'Right', left: 'Left', bottom: 'Bottom' };
+/** Where a movable accessory sits, in words: the drawing's name for it and the rail slider's value for a screen reader. */
+export const fromReceiverText = (at: number) => `${at} inches from the receiver`;
 
 /** First usable spot, clear of the barrel nut at the receiver face (approximate). */
 const RAIL_START = 0.4;

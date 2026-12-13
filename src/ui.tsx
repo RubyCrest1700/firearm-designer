@@ -338,13 +338,16 @@ export function FitTag({ state, legal }: { state: RegionState; legal?: boolean }
   return <span className={'fit-tag ' + state}>{fitWord(state)}</span>;
 }
 
+/** The words after the chip's figure: shown in the picker (`long`), and on a builder row for a screen reader only. */
+const CHANGE_WHEN = ' this month';
+
 /** Price move over the last 30 days: green when it fell, amber when it rose. */
 export function ChangeChip({ part, long }: { part: Part; long?: boolean }) {
   const c = recentChange(part);
   if (!c) return null;
   return (
     <span className={'change-chip ' + (c.by > 0 ? 'down' : 'up')} title={`${money(c.was)} 30 days ago`}>
-      {c.by > 0 ? '↓' : '↑'} {money(Math.abs(c.by))}{long && ' this month'}
+      {c.by > 0 ? '↓' : '↑'} {money(Math.abs(c.by))}{long ? CHANGE_WHEN : <span className="sr">{CHANGE_WHEN}</span>}
     </span>
   );
 }

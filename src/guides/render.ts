@@ -374,7 +374,7 @@ export function guidePage(g: Guide) {
     </section>
     <section class="sources">
       ${g.sources.length ? `<h2>Sources</h2>
-      <ul>${g.sources.map((s) => `<li><a href="${esc(s.url)}" rel="noopener" target="_blank">${esc(s.label)}</a></li>`).join('')}</ul>` : ''}
+      <ul>${g.sources.map((s) => `<li><a href="${esc(s.url)}" rel="noopener" target="_blank">${esc(s.label)}<span class="sr"> ${NEW_TAB_NOTE}</span></a></li>`).join('')}</ul>` : ''}
       <p class="muted">Updated ${shortDate(g.updated)}.</p>
     </section>
     ${relatedHtml(g)}

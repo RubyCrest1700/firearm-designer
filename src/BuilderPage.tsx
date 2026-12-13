@@ -11,7 +11,7 @@ import { TIER_LABEL, estimatedOf, totalOf, unpricedOf, type SavedBuild } from '.
 import { type CommunityBuild } from './community';
 import { awarenessFor, type Aware } from './awareness';
 import { buildWeight, formatWeight } from './weight';
-import { MOVABLE, SIDE_LABEL, mountsFor, railLength, type Resolved } from './data/addons';
+import { MOVABLE, SIDE_LABEL, fromReceiverText, mountsFor, railLength, type Resolved } from './data/addons';
 import { titleCase, withArticle } from './text';
 import { CLEARED_TEXT, UNSAVED_MARK, markedOwnText, removedText, sameSelection, slotPutBack, startedOverText, switchedText, unsavedEdits } from './draft';
 import type { Build, Issue, Part, Platform, Side, Slot, Tier } from './types';
@@ -504,7 +504,7 @@ function MountControl({ slot, m, onMount }: { slot: Slot; m: Resolved; onMount: 
       )}
       {m.fits && (
         <label className="mount-pos">
-          <input type="range" min={m.min} max={m.max} step={m.step} value={m.at} aria-label={`${slot.name} distance from the receiver`}
+          <input type="range" min={m.min} max={m.max} step={m.step} value={m.at} aria-label={`${slot.name} distance from the receiver`} aria-valuetext={fromReceiverText(m.at)}
             onChange={(e) => onMount(m.side, Number(e.target.value))} />
           <span>{m.at.toFixed(1)}" from receiver</span>
         </label>
@@ -676,7 +676,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
                   <b>{a.title}.</b> {a.message}
                   <span className="aware-basis">
                     {a.basis}
-                    {a.source && <> · <a href={a.source.url} target="_blank" rel="noopener noreferrer">{a.source.label}</a></>}
+                    {a.source && <> · <a href={a.source.url} target="_blank" rel="noopener noreferrer">{a.source.label}<NewTabNote /></a></>}
                   </span>
                 </span>
               </li>
