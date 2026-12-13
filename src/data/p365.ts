@@ -10,10 +10,12 @@ const SPRING_LABEL: Record<string, string> = { std: 'P365', xl: 'P365XL' };
 const slots = [
   { id: 'fcu', name: 'Fire control unit', group: 'Core', required: true, hint: 'The serialized chassis. Fits every P365 grip and slide.' },
   { id: 'grip', name: 'Grip module', group: 'Core', required: true, hint: 'Standard (micro) or XL length.' },
-  { id: 'slide', name: 'Slide assembly', group: 'Upper', required: true, hint: 'Comes with sights and slide parts. 3.1" or 3.7".' },
+  /** Owner-approved wording (2026-12-13). */
+  { id: 'slide', name: 'Slide assembly', group: 'Upper', required: true, hint: '3.1" or 3.7". Sig\'s slides come with sights and slide parts; ZEV\'s come stripped.' },
   { id: 'barrel', name: 'Barrel', group: 'Upper', required: true, hint: 'Must be the length the slide is made for.' },
   { id: 'spring', name: 'Recoil spring', group: 'Upper', required: true, hint: 'Must match the slide length.' },
-  { id: 'sights', name: 'Sights', group: 'Upper', required: false, hint: 'Optional. Slides come with standard-height sights; suppressor height co-witnesses with a dot.' },
+  /** Owner-approved wording (2026-12-13). */
+  { id: 'sights', name: 'Sights', group: 'Upper', required: false, hint: "Optional with Sig's slides, which come with standard-height sights. ZEV's stripped slides need a set. Suppressor height co-witnesses with a dot." },
   { id: 'optic', name: 'Optic', group: 'Accessories', required: false, hint: 'Optic-ready P365 slides take the RMSc and Holosun K footprints.' },
   { id: 'mag', name: 'Magazine', group: 'Accessories', required: true, hint: 'Match the mag to the grip length for a flush fit.' },
   ...pistolAddonSlots,
