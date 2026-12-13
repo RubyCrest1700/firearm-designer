@@ -81,7 +81,7 @@ const allParts = [
       offers: [['PA', 69.95], ['BRN', 74.95], ['MID', 72.99]] },
   ]),
   ...parts('grip', [
-    { id: 'a10-grip-moe', sameAs: 'ar-grip-moe', brand: 'Magpul', name: 'MOE Grip', specs: ['Polymer'], attrs: {},
+    { id: 'a10-grip-moe', sameAs: 'ar-grip-moe', brand: 'Magpul', name: 'MOE Grip', specs: ['Polymer', 'Storage core'], attrs: {},
       offers: [['PA', 19.95], ['PSA', 19.99], ['BRN', 21.95]], pick: pick('budget', 'The default grip.') },
     { id: 'a10-grip-bcm', brand: 'Bravo Company', name: 'Gunfighter Grip Mod 3', specs: ['Steeper angle'], attrs: {},
       offers: [['BRN', 19.95]], pick: pick('value', 'More vertical angle.') },
@@ -110,7 +110,7 @@ const allParts = [
       offers: [['PA', 199.99], ['BRN', 209.99]] },
   ]),
   ...parts('gasblock', [
-    { id: 'a10-gb-750', brand: 'Aero Precision', name: 'Low Profile Gas Block .750', specs: ['.750', 'Low profile'], attrs: { journal: '.750' },
+    { id: 'a10-gb-750', brand: 'Aero Precision', name: 'Low Profile Gas Block .750', specs: ['.750', 'Low profile', 'Set screw'], attrs: { journal: '.750' },
       offers: [['AERO', 24.99], ['PA', 22.99]], pick: pick('value', 'Simple, fits under any free-float rail.') },
     { id: 'a10-gb-sa750', sameAs: 'ar-gb-sa750', brand: 'Superlative Arms', name: 'Adjustable Bleed-Off Gas Block .750', specs: ['.750', 'Adjustable'], attrs: { journal: '.750' },
       offers: [['BRN', 84.99], ['OP', 89.0]] },

@@ -86,7 +86,7 @@ const allParts = [
       offers: [['PA', 69.95], ['BRN', 74.95], ['MID', 72.99]] },
     { id: 'ar-stock-b5', sameAs: 'a9-stock-b5', brand: 'B5 Systems', name: 'Bravo Stock', specs: ['Collapsible', 'Mil-spec diameter', 'QD sockets'], attrs: { fits: ['carbine', 'a5'], qd: true },
       offers: [['PA', 54.99]] },
-    { id: 'ar-stock-ubr', sameAs: 'a10-stock-ubr', brand: 'Magpul', name: 'UBR Gen2 Collapsible Stock', specs: ['Collapsible', 'Mil-spec carbine tube', 'QD sockets'], attrs: { fits: ['carbine'], qd: true },
+    { id: 'ar-stock-ubr', sameAs: 'a10-stock-ubr', brand: 'Magpul', name: 'UBR Gen2 Collapsible Stock', specs: ['Collapsible', 'Adjustable cheek', 'Mil-spec carbine tube', 'QD sockets'], attrs: { fits: ['carbine'], qd: true },
       offers: [['PA', 239.95], ['BRN', 249.95]] },
     { id: 'ar-stock-moerifle', brand: 'Magpul', name: 'MOE Rifle Stock', specs: ['Fixed', 'Rifle length', 'Storage compartment'], attrs: { fits: ['rifle'] },
       offers: [['PA', 54.95], ['BRN', 59.95]] },

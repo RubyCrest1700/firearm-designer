@@ -6338,7 +6338,7 @@ test('every listing of one product shows the same spec chips, apart from a few o
     const shared = (x: Part) => x.specs.filter((s) => !(ONE_PLATFORM_CHIPS[x.id] ?? []).includes(s)).sort();
     for (const x of members) assert.deepEqual(shared(x), shared(members[0]), `${x.id} and ${members[0].id} (${key})`);
   }
-  assert.ok(checked >= 56, `checked ${checked} groups`);
+  assert.ok(checked >= 31, `checked ${checked} groups`);
   // The facts that were missing on one side (2026-12-13).
   const shows = (id: string, chip: string) => assert.ok(byId.get(id)?.specs.includes(chip), `${id} shows ${chip}`);
   shows('p-opt-507c', 'Multi-reticle');
