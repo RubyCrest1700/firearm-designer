@@ -56,6 +56,7 @@ import { buyUrl, knownRetailer, offerUrl, retailerName, tagged } from '../src/da
 import * as Retailers from '../src/data/retailers';
 import * as BuyList from '../src/partsList';
 import * as Engine from '../src/engine';
+import * as CompareModule from '../src/Compare';
 import { LegalNotice } from '../src/ui';
 import * as Builder from '../src/BuilderPage';
 import * as Picking from '../src/Picker';
@@ -11830,6 +11831,215 @@ test('Compare: "Not on" takes the platform\'s own article, the one the platform 
   for (const p of PLATFORMS) assert.equal(notOn(p.id), `Not on ${nameWithArticle(p.name)}`, p.id);
   // No hand-built article is left in front of a platform name.
   assert.doesNotMatch(readFileSync('src/Compare.tsx', 'utf8'), /\ban? \{[^}]*platform\.name\}/);
+});
+
+/* ------------------------------------------------ Compare: same-job slots on one row (PR 5, 2026-12-13) */
+
+type CmpFacts = ReturnType<typeof factsOf>;
+/** A starter build's Compare facts, by the starter's name. */
+const starterFacts = (name: string) => {
+  const s = FEATURED.find((f) => f.name === name);
+  assert.ok(s, name);
+  return factsOf({ kind: 'Starter Build', name, platform: s.platform.id, selection: s.selection });
+};
+/** Part by Part's rows, each as [label, A's cell, B's cell] in plain text. */
+const partTable = (fa: CmpFacts, fb: CmpFacts, onlyDiff = false) => {
+  const html = strip(renderToStaticMarkup(createElement(PartRows, { fa, fb, onlyDiff })));
+  const [t] = compareTables(`${html}</section>`);
+  return t.rows.slice(1).map((r) => r.cells.map((c) => c.text.replace(/&amp;/g, '&')));
+};
+const NOT_ON = /^Not on /;
+
+/**
+ * Part by Part as it was drawn before same-job slots were paired: rows line up by slot id and take A's slot name.
+ * Two builds on one platform must still draw exactly this.
+ */
+function partRowsBefore(fa: CmpFacts, fb: CmpFacts, onlyDiff: boolean): string {
+  const h = createElement;
+  const slots = [...fa.platform.slots, ...fb.platform.slots.filter((s) => !fa.platform.slots.some((x) => x.id === s.id))];
+  const rows = slots.map((slot) => ({
+    slot,
+    same: (fa.build[slot.id]?.id ?? '') === (fb.build[slot.id]?.id ?? '') && fa.owned.other.has(slot.id) === fb.owned.other.has(slot.id) && fa.owned.owned.has(slot.id) === fb.owned.owned.has(slot.id),
+  })).filter((r) => !onlyDiff || !r.same);
+  if (!rows.length) return '<p class="dim cmp-none">These two builds use the same parts.</p>';
+  const fitText: Record<string, string> = { warn: 'Check', error: 'Conflict' };
+  const cell = (f: CmpFacts, slot: (typeof slots)[number]) => {
+    const part = f.build[slot.id];
+    if (!f.platform.slots.some((s) => s.id === slot.id)) return h('span', { className: 'cmp-cell dim', role: 'cell' }, `Not on ${nameWithArticle(f.platform.name)}`);
+    if (f.owned.other.has(slot.id)) return h('span', { className: 'cmp-cell', role: 'cell' }, h('span', { className: 'dim' }, 'Your own part, not in our list'), h('span', { className: 'cmp-price owned-note' }, 'You Own It'));
+    if (!part) return h('span', { className: 'cmp-cell dim', role: 'cell' }, slot.required ? 'Not chosen yet' : 'None');
+    const best = bestOffer(part);
+    const state = f.states[slot.id];
+    const fit = state ? fitText[state] : undefined;
+    return h('span', { className: 'cmp-cell', role: 'cell' },
+      h('span', null, h('span', { className: 'brand-dim' }, part.brand), ' ', part.name),
+      h('span', { className: 'cmp-price' },
+        f.owned.owned.has(slot.id) ? h('span', { className: 'owned-note' }, 'You Own It')
+          : best ? h('span', null, money(best.price), isEstimate(best) && h('small', { className: 'to-buy' }, ' ', Engine.ESTIMATE_LABEL),
+            Engine.isLiveOutOfStock(best) && h(Fragment, null, ' ', h('small', { className: 'to-buy oos' }, Engine.OUT_OF_STOCK_LABEL)))
+          : '—',
+        fit && h('span', { className: 'fit-tag ' + state }, fit)));
+  };
+  return strip(renderToStaticMarkup(h('div', { role: 'table', 'aria-labelledby': 'cmp-parts-title' },
+    h('div', { className: 'sr', role: 'row' }, h('span', { role: 'cell' }), h('span', { role: 'columnheader' }, `Build A: ${fa.item.name}`), h('span', { role: 'columnheader' }, `Build B: ${fb.item.name}`)),
+    ...rows.map(({ slot, same }) => h('div', { key: slot.id, className: 'cmp-grid cmp-row' + (same ? ' same' : ' differs'), role: 'row' },
+      h('span', { className: 'cmp-label', role: 'rowheader' }, slot.name), cell(fa, slot), cell(fb, slot))))));
+}
+
+test('Compare: a Glock 19 and a Sig P365 share one row for the frame and grip module, and one for the recoil springs', () => {
+  const g = starterFacts('Best Value Glock 19');
+  const s = starterFacts('Best Value Sig P365');
+  const rows = partTable(g, s);
+  const labels = rows.map((r) => r[0]);
+  const frame = rows.find((r) => r[0] === 'Frame / Grip module');
+  const spring = rows.find((r) => r[0] === 'Recoil spring assembly / Recoil spring');
+  assert.ok(frame, labels.join(' | '));
+  assert.ok(spring, labels.join(' | '));
+  // Each side shows its own part on the shared row; neither says the slot is missing.
+  assert.ok(g.build.frame && s.build.grip && g.build.rsa && s.build.spring, 'the starters fill these slots');
+  assert.ok(frame[1].includes(g.build.frame.name) && frame[2].includes(s.build.grip.name), frame.join(' | '));
+  assert.ok(spring[1].includes(g.build.rsa.name) && spring[2].includes(s.build.spring.name), spring.join(' | '));
+  for (const r of [frame, spring]) assert.ok(!NOT_ON.test(r[1]) && !NOT_ON.test(r[2]), r.join(' | '));
+  // No half-empty rows are left for them.
+  for (const alone of ['Frame', 'Grip module', 'Recoil spring assembly', 'Recoil spring']) assert.ok(!labels.includes(alone), alone);
+  // Every Glock slot has its row, and the P365's fire control unit, which pairs with nothing, has its own.
+  assert.equal(rows.length, g.platform.slots.length + 1, labels.join(' | '));
+  assert.deepEqual(rows.find((r) => r[0] === 'Fire control unit')?.[1], `Not on ${nameWithArticle(g.platform.name)}`);
+  // The other way round, the row takes A's name first.
+  const flipped = partTable(s, g).map((r) => r[0]);
+  assert.ok(flipped.includes('Grip module / Frame') && flipped.includes('Recoil spring / Recoil spring assembly'), flipped.join(' | '));
+  // The paired rows hold different parts, so Only Show Differences keeps them.
+  const diff = partTable(g, s, true).map((r) => r[0]);
+  assert.ok(diff.includes('Frame / Grip module') && diff.includes('Recoil spring assembly / Recoil spring'), diff.join(' | '));
+  // The joiner is the owner's wording, marked as such.
+  assert.ok(readFileSync('src/Compare.tsx', 'utf8').replace(/\r\n/g, '\n').includes("/** Owner-approved wording (2026-12-13). */\nexport const SAME_JOB_JOIN = ' / ';"));
+});
+
+test('Compare: a Glock against an M&P or a Hellcat shares one trigger row; an M&P or Hellcat recoil spring sits with a Sig one under its one name', () => {
+  for (const other of ['Best Value S&W M&P 2.0', 'Best Value Springfield Hellcat']) {
+    const g = starterFacts('Best Value Glock 19');
+    const o = starterFacts(other);
+    const rows = partTable(g, o);
+    const labels = rows.map((r) => r[0]);
+    const trigger = rows.find((r) => r[0] === 'Trigger & frame parts / Trigger');
+    assert.ok(trigger, `${other}: ${labels.join(' | ')}`);
+    assert.ok(g.build.fcg && trigger[1].includes(g.build.fcg.name), trigger.join(' | '));
+    assert.ok(!NOT_ON.test(trigger[2]), trigger.join(' | '));
+    assert.ok(!labels.includes('Trigger & frame parts') && !labels.includes('Trigger'), labels.join(' | '));
+    assert.ok(partTable(o, g).some((r) => r[0] === 'Trigger / Trigger & frame parts'), other);
+    // Same name on both sides: the row keeps the one name.
+    const sig = starterFacts('Best Value Sig P365');
+    const springs = partTable(o, sig).filter((r) => /Recoil spring/.test(r[0]));
+    assert.equal(springs.length, 1, springs.map((r) => r[0]).join(' | '));
+    assert.equal(springs[0][0], 'Recoil spring');
+    assert.ok(sig.build.spring && springs[0][2].includes(sig.build.spring.name) && !NOT_ON.test(springs[0][1]), springs[0].join(' | '));
+  }
+});
+
+test("Compare: a rifle's trigger group never shares a row with a pistol's trigger; two pistols' triggers still do", () => {
+  for (const rifle of ['ar15', 'ar10', 'ar9']) for (const pistol of ['mp2', 'hellcat']) {
+    const r = factsOf({ kind: 'Saved', name: 'Rifle', platform: rifle, selection: baseSelection(platform(rifle)) });
+    const p = factsOf({ kind: 'Saved', name: 'Pistol', platform: pistol, selection: baseSelection(platform(pistol)) });
+    for (const [fa, fb, rifleCol] of [[r, p, 1], [p, r, 2]] as const) {
+      const rows = partTable(fa, fb);
+      const what = `${fa.platform.id} vs ${fb.platform.id}`;
+      const group = rows.filter((x) => x[0] === 'Trigger group');
+      const trigger = rows.filter((x) => x[0] === 'Trigger');
+      assert.equal(group.length, 1, what);
+      assert.equal(trigger.length, 1, what);
+      assert.equal(group[0][3 - rifleCol], `Not on ${nameWithArticle(p.platform.name)}`, what);
+      assert.equal(trigger[0][rifleCol], `Not on ${nameWithArticle(r.platform.name)}`, what);
+    }
+  }
+  // Pistol to pistol: an M&P and a Hellcat share "Trigger"; a Glock's trigger and frame parts pair with either.
+  const mp = factsOf({ kind: 'Saved', name: 'M', platform: 'mp2', selection: baseSelection(platform('mp2')) });
+  const hc = factsOf({ kind: 'Saved', name: 'H', platform: 'hellcat', selection: baseSelection(hellcat) });
+  const g = factsOf({ kind: 'Saved', name: 'G', platform: 'glock9', selection: baseSelection(glock) });
+  const shared = partTable(mp, hc).filter((x) => x[0] === 'Trigger');
+  assert.equal(shared.length, 1);
+  assert.ok(!NOT_ON.test(shared[0][1]) && !NOT_ON.test(shared[0][2]), shared[0].join(' | '));
+  for (const o of [mp, hc]) {
+    assert.equal(partTable(g, o).filter((x) => x[0] === 'Trigger & frame parts / Trigger').length, 1, o.platform.id);
+    assert.equal(partTable(o, g).filter((x) => x[0] === 'Trigger / Trigger & frame parts').length, 1, o.platform.id);
+  }
+});
+
+test('Compare: every pistol with a frame, grip module, recoil spring or trigger slot is in the same-job table', () => {
+  const table = (CompareModule as unknown as { SAME_JOB?: { platforms: string[]; slot: string }[][] }).SAME_JOB;
+  assert.ok(table, 'SAME_JOB is exported');
+  // The Sig fire control unit is left out on purpose: it is the serialized chassis, not a trigger alone.
+  const jobs = new Set(['frame', 'grip', 'rsa', 'spring', 'fcg', 'trigger']);
+  for (const p of PLATFORMS.filter((x) => x.family === 'Pistol')) for (const s of p.slots.filter((x) => jobs.has(x.id))) {
+    assert.ok(table.some((group) => group.some((g) => g.slot === s.id && g.platforms.includes(p.id))), `${p.id} ${s.id}`);
+  }
+  // And the table names only slots that exist.
+  for (const group of table) for (const g of group) for (const id of g.platforms) assert.ok(platform(id).slots.some((s) => s.id === g.slot), `${id} ${g.slot}`);
+});
+
+test("Compare: a rifle's pistol grip never shares a row with a pistol's grip module", () => {
+  for (const rifle of ['ar15', 'ar10', 'ar9']) for (const pistol of ['p320', 'p365']) {
+    const r = factsOf({ kind: 'Saved', name: 'Rifle', platform: rifle, selection: baseSelection(platform(rifle)) });
+    const p = factsOf({ kind: 'Saved', name: 'Pistol', platform: pistol, selection: baseSelection(platform(pistol)) });
+    for (const [fa, fb, rifleCol] of [[r, p, 1], [p, r, 2]] as const) {
+      const rows = partTable(fa, fb);
+      const what = `${fa.platform.id} vs ${fb.platform.id}`;
+      const grip = rows.filter((x) => x[0] === 'Pistol grip');
+      const module = rows.filter((x) => x[0] === 'Grip module');
+      assert.equal(grip.length, 1, what);
+      assert.equal(module.length, 1, what);
+      assert.equal(grip[0][3 - rifleCol], `Not on ${nameWithArticle(p.platform.name)}`, what);
+      assert.equal(module[0][rifleCol], `Not on ${nameWithArticle(r.platform.name)}`, what);
+      assert.ok(!rows.some((x) => x[0].includes(' / ')), what);
+    }
+  }
+});
+
+test('Compare: across every two platforms, only the listed same-job pairs share a row, each slot once', () => {
+  const joined = new Set<string>();
+  for (const pa of PLATFORMS) for (const pb of PLATFORMS) {
+    const fa = factsOf({ kind: 'Saved', name: 'A', platform: pa.id, selection: baseSelection(pa) });
+    const fb = factsOf({ kind: 'Saved', name: 'B', platform: pb.id, selection: baseSelection(pb) });
+    const rows = partTable(fa, fb);
+    for (const r of rows) if (r[0].includes(' / ')) joined.add(r[0]);
+    // A row on both sides uses one slot of each, so the row count is every slot less one per shared row.
+    const shared = rows.filter((r) => !NOT_ON.test(r[1]) && !NOT_ON.test(r[2])).length;
+    assert.equal(rows.length, pa.slots.length + pb.slots.length - shared, `${pa.id} vs ${pb.id}`);
+  }
+  assert.deepEqual([...joined].sort(), [
+    'Frame / Grip module', 'Grip module / Frame',
+    'Recoil spring / Recoil spring assembly', 'Recoil spring assembly / Recoil spring',
+    'Trigger & frame parts / Trigger', 'Trigger / Trigger & frame parts',
+  ]);
+});
+
+test("Compare: an empty cell says what its own build's slot is, required or not, on a row shared by two platforms", () => {
+  // A Glock's slide is required; an M&P's upgrade slide isn't. Both sit on the "Slide" row (same slot id).
+  const g = factsOf({ kind: 'Saved', name: 'G', platform: 'glock9', selection: { ...baseSelection(glock), slide: '' } });
+  const m = factsOf({ kind: 'Saved', name: 'M', platform: 'mp2', selection: baseSelection(platform('mp2')) });
+  assert.ok(!m.build.slide && !g.build.slide, 'both slides empty');
+  const slide = partTable(g, m).find((r) => r[0] === 'Slide');
+  assert.deepEqual(slide?.slice(1), ['Not chosen yet', 'None']);
+  assert.deepEqual(partTable(m, g).find((r) => r[0] === 'Upgrade slide')?.slice(1), ['None', 'Not chosen yet']);
+});
+
+test('Compare: two builds on one platform draw Part by Part exactly as before, on every platform', () => {
+  for (const p of PLATFORMS) {
+    const base = baseSelection(p);
+    const first = p.slots.find((s) => s.required)!;
+    const second = p.slots.find((s) => s.id !== first.id && base[s.id])!;
+    const sels: [string, Selection][] = [
+      ['Base', base],
+      // An own part not in our list and an owned part, so those cells and the "same" test are covered too.
+      ['Own', { ...base, [first.id]: '', [`+${first.id}`]: 'other', [`+${second.id}`]: 'own' }],
+      // The same slot left empty with no mark: against "Own" only the own-part mark tells the two apart.
+      ['Empty', { ...base, [first.id]: '' }],
+      ...FEATURED.filter((f) => f.platform.id === p.id).map((f): [string, Selection] => [f.name, f.selection]),
+    ];
+    const facts = sels.map(([name, selection]) => factsOf({ kind: 'Saved', name, platform: p.id, selection }));
+    for (const fa of facts) for (const fb of facts) for (const onlyDiff of [false, true]) {
+      assert.equal(strip(renderToStaticMarkup(createElement(PartRows, { fa, fb, onlyDiff }))), partRowsBefore(fa, fb, onlyDiff), `${p.id}: ${fa.item.name} vs ${fb.item.name} ${onlyDiff}`);
+    }
+  }
 });
 
 test('contrast: conflicting picker options and the old price in My Builds are not faded; the line through the old price stays', (t) => {
