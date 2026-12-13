@@ -269,7 +269,7 @@ const shared: Part[] = [
     { id: 'g-mag-oem24', brand: 'Glock', name: 'G17 24-Round Magazine (OEM)', specs: ['24 rd', 'Extended'], attrs: { size: 4 },
       offers: [['GS', 34.99], ['BRN', 36.99]] },
     { id: 'g-mag-pmag21', brand: 'Magpul', name: 'PMAG 21 GL9', specs: ['21 rd', 'Extended'], attrs: { size: 4 },
-      offers: [['PA', 19.95], ['MID', 21.99], ['BRN', 21.99]] },
+      offers: [['PA', 19.95], ['MID', 21.99], ['BRN', 21.99], ['MAGPUL', 17.95]] },
     { id: 'g-mag-oem15', brand: 'Glock', name: 'G19 15-Round Magazine (OEM)', specs: ['15 rd', 'G19 length'], attrs: { size: 2 },
       offers: [['GS', 27.99], ['BRN', 29.99], ['PA', 26.99]] },
     { id: 'g-mag-pmag15', brand: 'Magpul', name: 'PMAG 15 GL9', specs: ['15 rd', 'G19 length'], attrs: { size: 2 },

@@ -6266,6 +6266,39 @@ test('every part marked sameAs in the real catalog passes the same-product guard
   assert.match(check, /for \(const problem of sameProductProblems\(catalog, \{ sources: SOURCES, listPrices: LIST_PRICES, approvals: APPROVALS, weights: WEIGHTS \}\)\) \{ console\.log\(problem\); bad\+\+; \}/);
 });
 
+// Owner decision (2026-12-13): the PMAG 21 GL9 (MAG661) and the Aimpoint PRO Patrol Rifle Optic (12841) are each one
+// product on two platforms. The copy carries its main copy's links, prices and weight, and the two keep one set of
+// estimate offers, merged from both (where both named a store, the main copy's figure was kept).
+test('the PMAG 21 GL9 and the Aimpoint PRO are each one product, listed for the AR-9 as a copy', () => {
+  const groups = [
+    { copy: part(ar9, 'a9-mag-gl9'), main: part(glock, 'g-mag-pmag21'), offers: [['PA', 19.95], ['MID', 21.99], ['BRN', 21.99], ['MAGPUL', 17.95]], weight: { oz: 3.6, basis: 'estimate', src: null } },
+    { copy: part(ar9, 'a9-opt-aimpoint'), main: part(ar15, 'ar-opt-aimpoint'), offers: [['BRN', 439.0], ['OP', 432.0], ['MID', 449.99], ['PA', 469.0], ['GRITR', 482]], weight: { oz: 11.6, basis: 'estimate', src: null } },
+  ];
+  const links = sources.parts as Record<string, Record<string, string> | undefined>;
+  const weights = WEIGHTS_JSON.parts as Record<string, unknown>;
+  const sorted = (offers: unknown[] | undefined) => [...(offers ?? [])].map((o) => JSON.stringify(o)).sort();
+  for (const { copy, main, offers, weight } of groups) {
+    assert.equal(copy.sameAs, main.id, copy.id);
+    assert.equal(main.sameAs, undefined, main.id);
+    assert.equal(productKey(copy), main.id);
+    // One set of estimate offers, the same on both, order aside.
+    assert.deepEqual(sorted(INLINE_OFFERS[main.id]), sorted(offers), main.id);
+    assert.deepEqual(sorted(INLINE_OFFERS[copy.id]), sorted(offers), copy.id);
+    // One weight: the main copy's entry, and none of the copy's own, so the copy shows the main copy's.
+    assert.deepEqual(weights[main.id], weight, main.id);
+    assert.equal(Object.prototype.hasOwnProperty.call(weights, copy.id), false, `${copy.id} has no weight entry of its own`);
+    assert.deepEqual(copy.weight, main.weight, copy.id);
+    // Every store link is filed under the main copy's id.
+    assert.equal(Object.prototype.hasOwnProperty.call(links, copy.id), false, `${copy.id} has no links of its own`);
+  }
+  // The copies' old links now sit under their main copies, beside the main copies' own.
+  assert.deepEqual(Object.keys(links['g-mag-pmag21'] ?? {}).sort(), ['CTD', 'KYG', 'MAGPUL', 'PA', 'RA', 'SPW']);
+  assert.deepEqual(Object.keys(links['ar-opt-aimpoint'] ?? {}).sort(), ['ARD', 'BCM', 'BRN', 'GRITR', 'IMP', 'KYG', 'MI', 'MID', 'PA', 'RA', 'SPW']);
+  // g-opt-507k is the HS507K X2 that gs-opt-507k is, so it takes gs-opt-507k's published weight.
+  assert.deepEqual(weights['g-opt-507k'], weights['gs-opt-507k']);
+  assert.deepEqual(weights['g-opt-507k'], { oz: 1.0, basis: 'published', src: 'https://www.holosun.com/products/hs507k-x2' });
+});
+
 /* ------------------------------------------------------------ honest price dates */
 
 const HOUR_MS = 60 * 60 * 1000;

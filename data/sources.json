@@ -159,7 +159,10 @@
       "ARD": "https://ar15discounts.com/products/aimpoint-patrol-rifle-optic-pro-ar15-ready-qrp2-mount-39mm-spacer/",
       "SPW": "https://www.sportsmans.com/hunting-gear-supplies/optics-binoculars-scopes-rangefinders/red-dots/aimpoint-patrol-rifle-optic-1x-red-dot-2-moa-dot/p/1379668",
       "BCM": "https://bravocompanyusa.com/aimpoint-pro-patrol-rifle-optic/",
-      "IMP": "https://www.impactguns.com/sights/aimpoint-pro-patrol-rifle-optic-30mm-modular-qrp2-ar-15-mount-flip-covers-7350004383399-12841"
+      "IMP": "https://www.impactguns.com/sights/aimpoint-pro-patrol-rifle-optic-30mm-modular-qrp2-ar-15-mount-flip-covers-7350004383399-12841",
+      "KYG": "https://www.kygunco.com/product/aimpoint-12841-patrol-rifle-optic-pro",
+      "GRITR": "https://gritrsports.com/aimpoint-patrol-rifle-optic-pro-12841",
+      "MI": "https://midwestindustriesinc.com/aimpoint-pro-patrol-rifle-optic/"
     },
     "ar-stock-bcm": {
       "BRN": "https://www.brownells.com/gun-parts/rifle-parts/rifle-stocks-parts/ar-15-bcmgunfighter-stock-collapsible-mil-spec/",
@@ -679,7 +682,10 @@
     "g-mag-pmag21": {
       "KYG": "https://www.kygunco.com/product/magpul-mag661-blk-pmag-21rd-gl9-9mm-glock-mag-21rd-black",
       "MAGPUL": "https://magpul.com/pmag21gl9-9x19-glock.html",
-      "PA": "https://www.primaryarms.com/mpi-pmag-gl9-9mm-21rd-mag661"
+      "PA": "https://www.primaryarms.com/mpi-pmag-gl9-9mm-21rd-mag661",
+      "SPW": "https://www.sportsmans.com/shooting-gear-gun-supplies/gun-parts-accessories/gun-parts-magazines/magazines-clips/handgun-magazines/magpul-pmag-21-gl9-glock-9mm-luger-handgun-magazine-21-rounds/p/1440139",
+      "RA": "https://www.rainierarms.com/magpul-pmag-21-gl9-9mm-magazine-for-glock-21rd-black/",
+      "CTD": "https://www.cheaperthandirt.com/magpul-pmag-21-gl9-magazine-9mm-21-rounds-for-glock-polymer-black-mag661blk/fc-840815109709.html"
     },
     "ar-bbl-grendel18": {
       "RTB": "https://www.righttobear.com/ballistic-advantage-18-6-5-grendel-spr-barrel-babl65g003p/",
@@ -970,16 +976,6 @@
     },
     "a9-mz-kak": {
       "AT3": "https://www.at3tactical.com/products/kak-industry-slimline-flash-can-1-2x28-thread"
-    },
-    "a9-mag-gl9": {
-      "SPW": "https://www.sportsmans.com/shooting-gear-gun-supplies/gun-parts-accessories/gun-parts-magazines/magazines-clips/handgun-magazines/magpul-pmag-21-gl9-glock-9mm-luger-handgun-magazine-21-rounds/p/1440139",
-      "RA": "https://www.rainierarms.com/magpul-pmag-21-gl9-9mm-magazine-for-glock-21rd-black/",
-      "CTD": "https://www.cheaperthandirt.com/magpul-pmag-21-gl9-magazine-9mm-21-rounds-for-glock-polymer-black-mag661blk/fc-840815109709.html"
-    },
-    "a9-opt-aimpoint": {
-      "KYG": "https://www.kygunco.com/product/aimpoint-12841-patrol-rifle-optic-pro",
-      "GRITR": "https://gritrsports.com/aimpoint-patrol-rifle-optic-pro-12841",
-      "MI": "https://midwestindustriesinc.com/aimpoint-pro-patrol-rifle-optic/"
     },
     "a9-opt-exps3": {
       "KYG": "https://www.kygunco.com/product/eotech-exps3-2-exps3-2-holographic-sight",

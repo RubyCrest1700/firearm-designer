@@ -416,11 +416,6 @@
       "basis": "estimate",
       "src": null
     },
-    "a9-mag-gl9": {
-      "oz": 3.0,
-      "basis": "estimate",
-      "src": null
-    },
     "a9-mag-metalform": {
       "oz": 5.5,
       "basis": "estimate",
@@ -443,11 +438,6 @@
     },
     "a9-mz-psa": {
       "oz": 3.0,
-      "basis": "estimate",
-      "src": null
-    },
-    "a9-opt-aimpoint": {
-      "oz": 11.6,
       "basis": "estimate",
       "src": null
     },
@@ -1043,8 +1033,8 @@
     },
     "g-opt-507k": {
       "oz": 1.0,
-      "basis": "estimate",
-      "src": null
+      "basis": "published",
+      "src": "https://www.holosun.com/products/hs507k-x2"
     },
     "g-opt-acro": {
       "oz": 2.1,
