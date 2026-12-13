@@ -11971,6 +11971,16 @@ test('Compare: across every two platforms, only the listed same-job pairs share 
   ]);
 });
 
+test("Compare: an empty cell says what its own build's slot is, required or not, on a row shared by two platforms", () => {
+  // A Glock's slide is required; an M&P's upgrade slide isn't. Both sit on the "Slide" row (same slot id).
+  const g = factsOf({ kind: 'Saved', name: 'G', platform: 'glock9', selection: { ...baseSelection(glock), slide: '' } });
+  const m = factsOf({ kind: 'Saved', name: 'M', platform: 'mp2', selection: baseSelection(platform('mp2')) });
+  assert.ok(!m.build.slide && !g.build.slide, 'both slides empty');
+  const slide = partTable(g, m).find((r) => r[0] === 'Slide');
+  assert.deepEqual(slide?.slice(1), ['Not chosen yet', 'None']);
+  assert.deepEqual(partTable(m, g).find((r) => r[0] === 'Upgrade slide')?.slice(1), ['None', 'Not chosen yet']);
+});
+
 test('Compare: two builds on one platform draw Part by Part exactly as before, on every platform', () => {
   for (const p of PLATFORMS) {
     const base = baseSelection(p);
