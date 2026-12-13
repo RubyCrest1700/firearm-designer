@@ -14937,8 +14937,10 @@ test('the FAQ index is unchanged by the platform and guide lists: its page body 
 test('the structured data on the 17 platform pages and the 25 guides is unchanged, byte for byte', () => {
   const ld = (html: string) => [...html.matchAll(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g)].map((m) => m[0]).join('\n');
   const all = [...PAGE_VIEWS.map((v) => ld(platformPage(v))), ...GUIDES.map((g) => ld(guidePage(g)))].join('\n');
-  assert.equal(all.length, 37793);
-  assert.equal(createHash('sha256').update(all).digest('hex'), '2f910536048b9e583af2ad20e6d8f8f2506f35195240bdfb611cfe76287cd8aa');
+  // Moves on purpose only with an approved change to these fields (2026-12-13: guides' Article author, platform WebPage
+  // description; with those two removed it is the earlier 37793 / 2f910536...). No price is in it, so a nightly never moves it.
+  assert.equal(all.length, 42025);
+  assert.equal(createHash('sha256').update(all).digest('hex'), '32eec2593afd09cc900b0c7bc15f2517428f3a252073a958cbd13d5560369995');
 });
 
 // ---- Structured data fields (seo/structured-data-fields; owner-approved 2026-12-13, no new words) ----
