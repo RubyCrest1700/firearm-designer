@@ -4559,7 +4559,7 @@ test('each parts-list row links its store name the same way, and an owned or unk
   assert.match(src, /<PartsList [^>]*\n?[^>]*\bonBuyClick=\{onBuyClick\}/);
   // The Summary element itself, so the Picker's own onBuyClick further down can't stand in for it.
   assert.ok(builderSummaryTag(src).includes(' onBuyClick={onBuyClick} '), builderSummaryTag(src));
-  assert.ok(src.includes("<span className=\"src\">{part && <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />}{label ? `\\u00a0· ${label}` : ''}<OutOfStockTag offer={offer} /></span>{part && <ChangeChip part={part} />}</> : <span className=\"amt dim\">—</span>}"));
+  assert.ok(src.includes("<span className=\"src\">{part && <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />}{label ? `\\u00a0· ${label}` : ''}<OutOfStockTag offer={offer} /></span>{part && (fromSave ? fromSave.change && <SinceSavedChip was={fromSave.change.was} now={fromSave.change.now} /> : <ChangeChip part={part} />)}</> : <span className=\"amt dim\">—</span>}"));
   // The page's own prop reaches four places: the parts list, the summary, the picker, and nothing else.
   assert.equal(src.match(/onBuyClick=\{onBuyClick\}/g)?.length, 3 + 4, 'PartsList, Summary and Picker; the link itself, the row, the card and the cart');
   assert.equal(src.match(/<StoreLink /g)?.length, 3);
@@ -14897,7 +14897,7 @@ test('below the threshold since saving the row shows no chip at all, not the 30-
     const cell = rowPrice(builderOpen(loaded.selection, loaded), 'handguard');
     assert.equal(chipCount(cell), shown ? 1 : 0, `${was}: ${cell}`);
     if (shown) assert.ok(cell.includes(sinceChip(listed[0].was, listed[0].now)), cell);
-    assert.equal(Store.savedRows(loaded).handguard.change, shown ? listed[0] : undefined);
+    assert.deepEqual(Store.savedRows(loaded).handguard.change, shown ? listed[0] : undefined);
     // The price-drop toast uses the same rule.
     assert.equal(droppedBuilds([loaded]).length, shown ? 1 : 0, String(was));
   }
