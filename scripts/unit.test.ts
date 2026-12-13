@@ -10799,8 +10799,8 @@ test('while required parts are missing, the parts and retailers line ends with h
   const empty = strip(summaryHtml(ar15, {}));
   assert.equal(empty.match(/<p class="total-sub">.*?<\/p>/)?.[0], `<p class="total-sub">0 parts from 0 retailers · ${required} required parts missing</p>`);
   assert.doesNotMatch(empty, /weight-line/);
-  // The kicker stays as it is.
-  assert.ok(halfBuiltSummary(ar15, { drop: ['barrel'] }).html.includes('<p class="kicker">Build Total at Best Prices</p>'));
+  // The kicker stays as it is (its words and class; since 2026-12-13 it is the total card's h2).
+  assert.ok(halfBuiltSummary(ar15, { drop: ['barrel'] }).html.includes('<h2 class="kicker">Build Total at Best Prices</h2>'));
 });
 
 test('the half-built words are owner-approved, and count missing parts the way the status line does', () => {
@@ -15197,4 +15197,106 @@ test('"since saved" is owner-approved, written once, and the builder hands the o
   assert.equal(strip(renderToStaticMarkup(createElement(Ui.SinceSavedChip, { was: 200, now: 170 }))), sinceChip(200, 170));
   const src = readFileSync('src/BuilderPage.tsx', 'utf8');
   assert.equal((src.match(/sinceSaved=\{sinceSaved\}/g) ?? []).length, 1);
+});
+
+/**
+ * Focus rings in boxes that clip (2026-12-13). The site's ring is 2px drawn 2px outside the element, and three boxes cut it
+ * off: the header nav (it scrolls sideways), a picker option (overflow hidden) round its full-width Compare button, and
+ * the filter chips' strip on phones (it scrolls sideways, 2px above and below). There the same ring goes inside the edge.
+ */
+test('the focus ring goes inside the edge in the header nav, on a picker option\'s Compare button and on the phone filter chips', () => {
+  const css = readFileSync('src/styles.css', 'utf8').replace(/\r\n/g, '\n');
+  // The site's ring, unchanged: colour and width come from it, and the inset rules change only where it sits.
+  assert.ok(css.includes('\n:focus-visible { outline: 2px solid var(--cta); outline-offset: 2px; }\n'), "the site's ring");
+  assert.ok(css.includes('\n.site-nav :focus-visible, .cand .compare:focus-visible { outline-offset: -2px; }\n'), 'nav and picker, at every width');
+  // The chips only on phones, in the block that makes their strip scroll; on wider screens they wrap and the ring shows whole.
+  const chipAt = css.indexOf('  .filters .chip:focus-visible { outline-offset: -2px; }\n');
+  assert.ok(chipAt >= 0, 'phone chips');
+  const head = '@media (max-width: 719px) {';
+  const blockAt = css.lastIndexOf(head, chipAt);
+  const block = mediaBlock(css.slice(blockAt), head)!;
+  assert.ok(block.includes('.filters .chip:focus-visible { outline-offset: -2px; }'), 'inside the phone block');
+  assert.match(block, /\.filters \{ flex-wrap: nowrap; overflow-x: auto;/, 'the same block that makes the strip scroll');
+  assert.equal(css.split('.chip:focus-visible').length - 1, 1, 'no chip ring rule anywhere else');
+  // Nothing else in these rules: no new colour or width (the header's orange stays the header's own rule).
+  for (const rule of [...css.matchAll(/^\s*([^{}\n]*outline-offset: -2px[^{}\n]*)$/gm)].map((m) => m[1])) {
+    assert.doesNotMatch(rule, /outline:|outline-color|outline-width|outline-style/, rule);
+  }
+  assert.equal(css.split('outline-offset: -2px').length - 1, 2, 'two inset rules');
+  // The rules reach the real elements: the nav, the picker's button inside its option, and the chips' strip.
+  assert.ok(readFileSync('src/App.tsx', 'utf8').includes('<nav className="site-nav" aria-label="Main">'));
+  const picker = readFileSync('src/Picker.tsx', 'utf8');
+  assert.ok(picker.includes("<li className={'cand ' + fit"), 'the option is .cand');
+  assert.ok(picker.includes('<button className="compare"'), 'its button is .compare');
+  for (const f of ['src/CommunityPage.tsx', 'src/Compare.tsx']) {
+    const src = readFileSync(f, 'utf8');
+    assert.ok(src.includes('<div className="filters"') && src.includes("className={'chip'"), f);
+  }
+});
+
+/** The headings of some markup, in order: level and text. */
+const headingsIn = (html: string) => [...html.matchAll(/<h([1-6])\b([^>]*)>([\s\S]*?)<\/h\1>/g)]
+  .map((m) => ({ level: Number(m[1]), attrs: m[2], text: m[3].replace(/<[^>]*>/g, '') }));
+/** Headings that go down more than one level from the one before. */
+const skippedLevels = (hs: { level: number; text: string }[]) => hs.filter((h, i) => i > 0 && h.level > hs[i - 1].level + 1).map((h) => `h${h.level} ${h.text}`);
+
+test("the builder's total card is a heading, h2 like the summary's other cards, in the kicker's look and today's words", () => {
+  const owning = { ...baseSelection(ar15), '+lower': 'own' } as Selection;
+  for (const [p, sel, words] of [[ar15, baseSelection(ar15), 'Build Total at Best Prices'], [glock, baseSelection(glock), 'Build Total at Best Prices'],
+    [ar15, {} as Selection, 'Build Total at Best Prices'], [ar15, owning, 'Left to Buy at Best Prices']] as [Platform, Selection, string][]) {
+    const html = strip(summaryHtml(p, sel));
+    assert.ok(html.includes(`<section class="card total-card"><h2 class="kicker">${words}</h2><p class="total">`), `${p.id}: ${words}`);
+    assert.doesNotMatch(html, /<p class="kicker">/, 'no kicker paragraph left in the summary');
+    // Every summary heading is an h2, the total's first, so heading keys reach the price and the Save buttons.
+    const hs = headingsIn(html);
+    assert.deepEqual(hs.map((h) => h.level), hs.map(() => 2), p.id);
+    assert.equal(hs[0].text, words);
+    assert.ok(html.indexOf(`>${words}</h2>`) < html.indexOf('Save Build'), 'before Save Build');
+  }
+  // The whole page: the h1, the parts groups' h2s, then the summary's; no level skipped.
+  for (const pid of ['ar15', 'glock9']) {
+    const p = PLATFORMS.find((x) => x.id === pid)!;
+    const html = strip(renderToStaticMarkup(createElement(Builder.BuilderPage, undoPage(pid, baseSelection(p)).page)));
+    const hs = headingsIn(html);
+    assert.equal(hs[0].level, 1, `${pid}: h1 first`);
+    assert.deepEqual(skippedLevels(hs), [], pid);
+    assert.ok(hs.some((h) => h.level === 2 && h.text === 'Build Total at Best Prices'), pid);
+  }
+  // The same look: .kicker's font shorthand sets size, weight and line height, and no rule styles an h2 inside the summary.
+  const css = readFileSync('src/styles.css', 'utf8');
+  assert.match(css, /\n\.kicker \{ font: 600 12px\/1\.3 var\(--f-sans\); letter-spacing: \.1em; text-transform: uppercase; color: var\(--cta\); margin-bottom: 6px; \}/);
+  assert.match(css, /\nh1, h2, h3, p \{ margin: 0; \}/, 'h2 and p both lose their margins');
+  assert.doesNotMatch(css, /(^|[\s,])\.(summary|total-card|card)\s+h2\b/m, 'no summary h2 rule');
+});
+
+test('My Builds files the saved builds under a screen-reader heading of their own, after the alerts panel, with no level skipped', () => {
+  const saved = [tabBuild('a1', 'First'), tabBuild('b2', 'Second')];
+  const panels = [
+    createElement(AlertsPanel, { signup: null, hasBuilds: true, onSignUp: async () => {}, onRefresh: noop, onStop: async () => {} }),
+    createElement(AlertsPanel, { signup: { email: 'someone@example.com', token: 't0k', confirmed: true }, hasBuilds: true, onSignUp: async () => {}, onRefresh: noop, onStop: async () => {} }),
+    null,
+  ];
+  for (const alerts of panels) {
+    const html = strip(renderToStaticMarkup(createElement(SavedPage, savedProps(saved, { alerts }))));
+    const hs = headingsIn(html);
+    assert.deepEqual(skippedLevels(hs), []);
+    const at = hs.findIndex((h) => h.text === 'My Builds');
+    assert.ok(at > 0, 'the heading is there');
+    assert.equal(hs[at].level, 2);
+    assert.equal(hs[at].attrs, ' class="sr"', 'screen-reader only, no id or other attributes');
+    // Both cards come after it, and it is the nearest h2 above each.
+    const cards = hs.map((h, i) => [h, i] as const).filter(([h]) => h.level === 3);
+    assert.deepEqual(cards.map(([h]) => h.text), ['First', 'Second']);
+    for (const [, i] of cards) assert.equal(hs.slice(0, i).filter((h) => h.level === 2).pop()!.text, 'My Builds');
+    // Right before the card grid, after the alerts panel.
+    assert.ok(html.includes('<h2 class="sr">My Builds</h2><div class="card-grid">'));
+    if (alerts) assert.ok(html.indexOf('<h2 class="sr">My Builds</h2>') > html.indexOf(`id="${SavedView.ALERTS_HEADING_ID}"`));
+  }
+  // With no builds, the empty state's own h2 stays the only one after the h1 (no empty list heading).
+  const empty = strip(renderToStaticMarkup(createElement(SavedPage, savedProps([]))));
+  assert.doesNotMatch(empty, /<h2 class="sr">/);
+  assert.deepEqual(headingsIn(empty).map((h) => `h${h.level} ${h.text}`), ['h1 Your Saved Builds', 'h2 No Saved Builds Yet']);
+  // The nav's own words, and the hidden heading uses the app's .sr class (no new visible words).
+  assert.match(readFileSync('src/App.tsx', 'utf8'), /\n\s*My Builds\{saved\.length > 0 && <span className="count">/);
+  assert.equal((readFileSync('src/SavedPage.tsx', 'utf8').match(/<h2 className="sr">My Builds<\/h2>/g) ?? []).length, 1);
 });
