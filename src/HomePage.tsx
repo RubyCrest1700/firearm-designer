@@ -158,7 +158,8 @@ export function HomePage({ onPick, onStart, onBrowse, saved = [], onOpen = () =>
           <ol className="steps">
             <li className="card"><b>Pick a Platform</b><span>Start blank, or from a budget, value or premium build that already fits together.</span></li>
             <li className="card"><b>Choose Your Parts</b><span>Every part is checked against the rest of the build. Anything that won't fit, or needs a second look, is flagged before you buy.</span></li>
-            <li className="card"><b>Buy at the Best Price</b><span>See each part's price at every retailer we list, save the build, and get an email if a part drops in price.</span></li>
+            {/** Owner-approved wording (2026-12-13). */}
+            <li className="card"><b>Buy at the Best Price</b><span>See each part's price at every retailer we list, save the build, and get an email when a part's price moves by $20 and 10% or more.</span></li>
           </ol>
         </section>
 

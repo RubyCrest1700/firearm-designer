@@ -16,10 +16,12 @@ const GRIP: Record<string, [string, string]> = {
 const slots = [
   { id: 'fcu', name: 'Fire control unit', group: 'Core', required: true, hint: 'The serialized chassis. Everything else is a swappable part.' },
   { id: 'grip', name: 'Grip module', group: 'Core', required: true, hint: 'Sets grip length and dust cover length.' },
-  { id: 'slide', name: 'Slide assembly', group: 'Upper', required: true, hint: 'Comes with sights and slide parts installed.' },
+  /** Owner-approved wording (2026-12-13). */
+  { id: 'slide', name: 'Slide assembly', group: 'Upper', required: true, hint: "Sig's slides come with sights and slide parts installed. ZEV's come stripped." },
   { id: 'barrel', name: 'Barrel', group: 'Upper', required: true, hint: 'Length and caliber must match the slide.' },
   { id: 'spring', name: 'Recoil spring', group: 'Upper', required: true, hint: 'Matched to slide length.' },
-  { id: 'sights', name: 'Sights', group: 'Upper', required: false, hint: 'Optional. Slides come with standard-height sights; suppressor height co-witnesses with a dot.' },
+  /** Owner-approved wording (2026-12-13). */
+  { id: 'sights', name: 'Sights', group: 'Upper', required: false, hint: "Optional with Sig's slides, which come with standard-height sights. ZEV's stripped slides need a set. Suppressor height co-witnesses with a dot." },
   { id: 'optic', name: 'Optic', group: 'Accessories', required: false, hint: 'Sig optic-ready slides use the Romeo1Pro / DeltaPoint footprint.' },
   { id: 'mag', name: 'Magazine', group: 'Accessories', required: true, hint: 'Should be at least as long as the grip.' },
   ...pistolAddonSlots,
