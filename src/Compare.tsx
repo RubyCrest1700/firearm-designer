@@ -4,7 +4,7 @@ import type { RegionState } from './Blueprint';
 import { Blueprint } from './drawings';
 import { ESTIMATE_LABEL, OUT_OF_STOCK_LABEL, bestOffer, estimateNote, isEstimate, isLiveOutOfStock, money, noPriceNote, ownedOf, totalNotes, type Selection } from './engine';
 import { FEATURED, buildOf, estimatedOf, isRecord, isSelection, isText, selectionFromParts, storedSelection, totalOf, unlistedNote, unlistedParts, unpricedOf, type SavedBuild } from './store';
-import { TAB_COMPARE_KEY } from './draft';
+import { COMMUNITY_ID, TAB_COMPARE_KEY, linkedCommunity, sameSelection } from './draft';
 import { getBuild, listBuilds, type CommunityBuild } from './community';
 import { buildStatus, partsCount, partsCountText, statesFor } from './status';
 import { OFF_GUN, buildWeight, formatWeight } from './weight';
@@ -13,16 +13,54 @@ import { LegalNotice, focusById, issueClass } from './ui';
 import { OPEN_IN_BUILDER } from './nav';
 import { nameWithArticle } from './text';
 
-/** One side of the comparison: where the build came from, its name, and its parts. */
-export interface CompareItem { kind: string; name: string; platform: string; selection: Selection }
+/**
+ * One side of the comparison: where the build came from, its name, and its parts. `savedId` and `communityId` are
+ * the saved build or Community build it was put here from, when that is known, so Open in Builder can open it as
+ * that build (compareOpen). Kept for the tab only, never put in a link.
+ */
+export interface CompareItem { kind: string; name: string; platform: string; selection: Selection; savedId?: string; communityId?: string }
+
+/** The ids of what a side was put here from, only those it has: a side without them is written as before. */
+export const sourceIds = (savedId?: string | null, communityId?: string | null) => ({ ...(savedId ? { savedId } : {}), ...(communityId ? { communityId } : {}) });
 
 const KEY = TAB_COMPARE_KEY;
 
-/** One stored side as a build to compare, or null when it's damaged (the page can't draw it) or for a platform the site doesn't have. */
+/**
+ * One stored side as a build to compare, or null when it's damaged (the page can't draw it) or for a platform the site
+ * doesn't have. An id that isn't the shape the app writes is dropped on its own, and the side is kept (the saved id by
+ * the rule the tab's open saved build is read by, keptOpen).
+ */
 function compareEntry(x: unknown): CompareItem | null {
   if (!isRecord(x) || !isText(x.kind) || !isText(x.name) || !isText(x.platform) || !isSelection(x.selection)) return null;
   const platform = canonicalPlatform(x.platform);
-  return PLATFORMS.some((p) => p.id === platform) ? { kind: x.kind, name: x.name, platform, selection: storedSelection(platform, x.selection) } : null;
+  if (!PLATFORMS.some((p) => p.id === platform)) return null;
+  const savedId = isText(x.savedId) && x.savedId.length > 0 && x.savedId.length <= 100 ? x.savedId : null;
+  const communityId = isText(x.communityId) && COMMUNITY_ID.test(x.communityId) ? x.communityId : null;
+  return { kind: x.kind, name: x.name, platform, selection: storedSelection(platform, x.selection), ...sourceIds(savedId, communityId) };
+}
+
+/**
+ * What Open in Builder opens for a side. A side put here from a saved build that is still in My Builds exactly as it
+ * was (the same platform and parts) opens as that saved build, under its name there, as My Builds opens it: Save then
+ * updates it. Anything else opens as a plain build, as before: a saved build changed or deleted since (never Save
+ * Changes over a newer version), or a side from anywhere else. A Community side's id comes back to be checked with
+ * the service (comparedCommunity).
+ */
+export function compareOpen(item: CompareItem, saved: SavedBuild[]): { platform: string; selection: Selection; name: string; savedId: string | null; communityId: string | null } {
+  const s = item.savedId ? saved.find((x) => x.id === item.savedId) : undefined;
+  if (s && s.platform === item.platform && sameSelection(s.selection, item.selection)) return { platform: s.platform, selection: s.selection, name: s.name, savedId: s.id, communityId: null };
+  return { platform: item.platform, selection: item.selection, name: item.name, savedId: null, communityId: item.communityId ?? null };
+}
+
+/**
+ * The Community build a side opened from Compare is, by the same check as a Community link (linkedCommunity: the
+ * service's answer, the same platform and parts, its 10-second limit), and only while the builder hasn't changed since
+ * (`still`, asked when the answer comes). Anything else is null, and the build stays a plain one. No id asks nothing.
+ */
+export async function comparedCommunity(id: string | null, opened: { platform: string; selection: Selection }, still: () => boolean, get = getBuild): Promise<CommunityBuild | null> {
+  if (!id) return null;
+  const build = await linkedCommunity(id, opened, get);
+  return build && still() ? build : null;
 }
 
 export function loadCompare(): (CompareItem | null)[] {
@@ -111,9 +149,12 @@ export function focusLinkButtonIfLost(doc: Pick<Document, 'activeElement' | 'bod
   (doc.getElementById(inputId) as HTMLInputElement | null)?.form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
 }
 
+/** The build in the builder, as Compare offers it: with the saved build or Community build open in the builder, if any. */
+type CurrentBuild = { platform: string; selection: Selection; name?: string; savedId?: string; communityId?: string };
+
 export function ComparePage({ items, onSet, saved, current, lastPlatform, onOpen, onNote }: {
   items: (CompareItem | null)[]; onSet: (i: number, item: CompareItem | null) => void; saved: SavedBuild[];
-  current: { platform: string; selection: Selection; name?: string } | null; lastPlatform: string; onOpen: (item: CompareItem) => void;
+  current: CurrentBuild | null; lastPlatform: string; onOpen: (item: CompareItem) => void;
   /** Shows a short note (the app's toast): a pasted link that named parts the site no longer lists. */
   onNote?: (text: string) => void;
 }) {
@@ -399,7 +440,7 @@ export async function whileBusy<T>(setBusy: (busy: boolean) => void, work: () =>
 
 /** `skipCurrent`: open on another source than the build in progress, so both sides don't start on the same build. */
 function Chooser({ label, titleId, saved, current, other, lastPlatform, skipCurrent, onPick, onNote }: {
-  label: string; titleId: string; saved: SavedBuild[]; current: { platform: string; selection: Selection; name?: string } | null;
+  label: string; titleId: string; saved: SavedBuild[]; current: CurrentBuild | null;
   other: CompareItem | null; lastPlatform: string; skipCurrent: boolean; onPick: (item: CompareItem) => void; onNote?: (text: string) => void;
 }) {
   const sources: [Source, string][] = [
@@ -455,7 +496,7 @@ function Chooser({ label, titleId, saved, current, other, lastPlatform, skipCurr
       if (changed.current.n !== asked) return;
       if ('error' in found) { setError(found.error); setRefocus(true); return; }
       const hit = found.build;
-      onPick({ kind: 'Community', name: hit.name, platform: canonicalPlatform(hit.platform), selection: selectionFromParts(hit.platform, hit.parts) });
+      onPick({ kind: 'Community', name: hit.name, ...sourceIds(null, hit.id), platform: canonicalPlatform(hit.platform), selection: selectionFromParts(hit.platform, hit.parts) });
       leftOut(unlistedParts(hit.parts));
       return;
     }
@@ -475,13 +516,13 @@ function Chooser({ label, titleId, saved, current, other, lastPlatform, skipCurr
       </div>
       {src === 'saved' && (
         <ul className="cmp-options">
-          {saved.map((s) => option(s.id, s.name, totalText(s.platform, s.selection), { kind: 'My Builds', name: s.name, platform: s.platform, selection: s.selection }))}
+          {saved.map((s) => option(s.id, s.name, totalText(s.platform, s.selection), { kind: 'My Builds', name: s.name, platform: s.platform, selection: s.selection, ...sourceIds(s.id) }))}
         </ul>
       )}
       {src === 'current' && current && (
         <ul className="cmp-options">
           {option('current', current.name ?? 'The build in the builder', totalText(current.platform, current.selection),
-            { kind: 'Current Build', name: current.name ?? (({ platform: p, build }) => `Your ${p.modelOf?.(build)?.name ?? p.name} build`)(buildOf(current.platform, current.selection)), platform: current.platform, selection: { ...current.selection } })}
+            { kind: 'Current Build', name: current.name ?? (({ platform: p, build }) => `Your ${p.modelOf?.(build)?.name ?? p.name} build`)(buildOf(current.platform, current.selection)), platform: current.platform, selection: { ...current.selection }, ...sourceIds(current.savedId, current.communityId) })}
         </ul>
       )}
       {src === 'starter' && (
@@ -499,7 +540,7 @@ function Chooser({ label, titleId, saved, current, other, lastPlatform, skipCurr
       {src === 'community' && (
         <CommunityChoices community={community} failed={failed} onRetry={() => setFailed(false)} row={(c) => {
           const sel = selectionFromParts(c.platform, c.parts);
-          return option(c.id, c.name, `${totalText(c.platform, sel)} · ${c.votes} vote${c.votes === 1 ? '' : 's'}`, { kind: 'Community', name: c.name, platform: c.platform, selection: sel });
+          return option(c.id, c.name, `${totalText(c.platform, sel)} · ${c.votes} vote${c.votes === 1 ? '' : 's'}`, { kind: 'Community', name: c.name, platform: c.platform, selection: sel, ...sourceIds(null, c.id) });
         }} />
       )}
       {src === 'link' && (

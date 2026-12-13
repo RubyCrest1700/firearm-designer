@@ -113,7 +113,7 @@ export const draftEntry = (d: Draft) => ({
 });
 
 /** The shape of a community build's id (the same pattern Compare reads from a pasted link). */
-const COMMUNITY_ID = /^[a-z0-9]{10}$/;
+export const COMMUNITY_ID = /^[a-z0-9]{10}$/;
 
 /** Reads the open saved build and community build out of a stored entry. Anything that isn't what draftEntry stores reads as nothing open. */
 export function keptOpen(entry: unknown): KeptOpen {

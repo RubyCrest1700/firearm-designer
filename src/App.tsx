@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PLATFORMS, PRICES_READ_AT } from './data';
 import { ownsAny, partIds, baseSelection, selectionTokens, withoutOwned, type Selection } from './engine';
-import { ComparePage, loadCompare, storeCompare, type CompareItem } from './Compare';
+import { ComparePage, compareOpen, comparedCommunity, loadCompare, sourceIds, storeCompare, type CompareItem } from './Compare';
 import { droppedBuilds, linkNamesNoParts, linkedPart, loadSavedBuilds, priceChanges, newId, readSharedLink, savedPrices, selectionFromParts, shareUrl, unlistedNote, checkShareLinks, storeSavedBuilds, SAVED_KEY, type SavedBuild } from './store';
 import { TAB_DRAFT_KEY, arrivalText, draftEntry, drawCount, keptDraft, keptOpen, linkedCommunity, linkedCommunityId, openDraft, openedText, replaceDraft, slotPutBack, switchPlatform, undoAfter, unsavedEdits, type Draft, type KeptOpen } from './draft';
 import { recordBuyClick, shareBuild, type CommunityBuild } from './community';
@@ -289,6 +289,25 @@ export default function App() {
     const back = undoAfter(toast === offered.current?.toast ? offered.current : null, draft, undo);
     setDraft(next);
     if (back) offerUndo(said, next, back);
+    return next;
+  };
+  /**
+   * Compare's Open in Builder. A side that is still the saved build it was put there from opens as that saved build,
+   * so Save updates it (compareOpen). A Community side opens as a plain build, then as that Community build once the
+   * service confirms it, unless the builder has changed since: the same count as a Community link, taken at the draw
+   * this open leaves. An Undo on offer still goes back past it.
+   */
+  const openCompared = (item: CompareItem) => {
+    const o = compareOpen(item, saved);
+    const next = replaceBuild(o.platform, o.selection, openedText(o.name), o.savedId);
+    go('build');
+    moves.current = drawCount(moves.current, next);
+    const asked = moves.current.n;
+    void comparedCommunity(o.communityId, o, () => moves.current.n === asked).then((b) => {
+      if (!b) return;
+      setCommunityOpen(b);
+      if (offered.current?.after === next) offered.current = { ...offered.current, after: { ...next, community: b } };
+    });
   };
   const focusLater = useFocusLater();
   /**
@@ -408,7 +427,7 @@ export default function App() {
             shareLink={() => shareUrl(platformId, selOf(platformId), communityOpen?.platform === platformId ? communityOpen.id : undefined)}
             onSlotUndo={(said, slot, before) => setToast(slotUndo(said, platformId, slot, before))}
             onBrowseFeatured={() => go('community')}
-            onCompare={() => addToCompare({ kind: 'Current Build', name: openSaved?.name ?? communityOpen?.name ?? `Your ${PLATFORMS.find((p) => p.id === platformId)?.name} build`, platform: platformId, selection: { ...selOf(platformId) } })}
+            onCompare={() => addToCompare({ kind: 'Current Build', name: openSaved?.name ?? communityOpen?.name ?? `Your ${PLATFORMS.find((p) => p.id === platformId)?.name} build`, platform: platformId, selection: { ...selOf(platformId) }, ...sourceIds(openSaved?.id, communityOpen?.platform === platformId ? communityOpen.id : null) })}
           />
         )}
         {route === 'community' && (
@@ -436,7 +455,7 @@ export default function App() {
             onDuplicate={(s) => setSaved((list) => [{ ...s, id: newId(), name: `${s.name} (copy)`, savedAt: new Date().toISOString() }, ...list])}
             onDelete={(id) => { setSaved((list) => list.filter((s) => s.id !== id)); if (id === openSavedId) setOpenSavedId(null); }}
             onCopyLink={(s) => copyLink(s.platform, s.selection)}
-            onCompare={(s) => addToCompare({ kind: 'My Builds', name: s.name, platform: s.platform, selection: s.selection })}
+            onCompare={(s) => addToCompare({ kind: 'My Builds', name: s.name, platform: s.platform, selection: s.selection, ...sourceIds(s.id) })}
             onCompareAll={() => go('compare')}
             onStart={() => go('build')}
             onBrowse={() => go('community')}
@@ -447,9 +466,9 @@ export default function App() {
             items={compare}
             onSet={(i, item) => setCompare((list) => list.map((x, k) => (k === i ? item : x)))}
             saved={saved}
-            current={opened.has(platformId) && (partIds(selOf(platformId)).length || ownsAny(selOf(platformId))) ? { platform: platformId, selection: selOf(platformId), name: openSaved?.name } : null}
+            current={opened.has(platformId) && (partIds(selOf(platformId)).length || ownsAny(selOf(platformId))) ? { platform: platformId, selection: selOf(platformId), name: openSaved?.name, savedId: openSaved?.id, communityId: communityOpen?.platform === platformId ? communityOpen.id : undefined } : null}
             lastPlatform={platformId}
-            onOpen={(item) => { replaceBuild(item.platform, item.selection, openedText(item.name)); go('build'); }}
+            onOpen={openCompared}
             onNote={setToast}
           />
         )}
