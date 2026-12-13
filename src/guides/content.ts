@@ -292,7 +292,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'pistol-weapon-light-compatibility',
-    updated: '2026-10-08',
+    updated: '2026-12-13',
     title: 'Pistol Weapon Light Compatibility: Glock, Sig P320 and P365 Rails',
     h1: 'Which weapon lights fit your pistol?',
     description: 'TLR-7A, X300 or TLR-7 Sub? See which pistol lights fit the Glock, Glock 43X / 48, Sig P320 and P365 rails, and which holsters carry each light.',
@@ -314,6 +314,10 @@ export const GUIDES: Guide[] = [
           { label: 'Glock 43X / 48 Standard Frame', platform: 'glock43x', with: ['gs-frame-43x'] },
           { label: 'Sig P320', platform: 'p320', with: ['p-grip-carry'] },
           { label: 'Sig P365 and P365XL', platform: 'p365', with: ['p365-grip-std'] },
+          { label: 'Hellcat 3"', platform: 'hellcat', with: ['hc-3'] },
+          { label: 'Hellcat Pro', platform: 'hellcat', with: ['hc-pro'] },
+          { label: 'S&W M&P 2.0', platform: 'mp2', with: ['mp-fs'] },
+          { label: 'Glock 20 / 21', platform: 'glock20', with: ['gl-frame-g4'] },
         ] },
       { a: 'holster', b: 'light', heading: 'Holster and light', intro: 'Glock 19 holsters we list, checked against each light. Other pistols work the same way.' },
     ],
@@ -324,7 +328,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'sig-p320-red-dot-compatibility',
-    updated: '2026-10-10',
+    updated: '2026-12-13',
     title: 'Sig P320 Red Dot Compatibility: Romeo1Pro Footprint, RMR Plates',
     h1: 'Which red dots fit a Sig P320 slide?',
     description: 'Sig P320 optic-ready slides take the Romeo1Pro footprint. See which red dots mount directly, which need an RMR plate, and which slides have no cut.',
@@ -332,7 +336,7 @@ export const GUIDES: Guide[] = [
     lede: 'Sig\'s optic-ready P320 slides are cut for the Romeo1Pro footprint, which is also the DeltaPoint Pro pattern. Optics with that footprint bolt straight on; RMR-pattern optics need a plate.',
     answers: [
       'An <b>optic-ready P320 slide takes Romeo1Pro-footprint optics directly</b>, such as the Romeo1Pro and RomeoX Pro.',
-      '<b>RMR-footprint optics</b> like the Holosun 407C and 507C need an RMR adapter plate, about $40.',
+      '<b>RMR-footprint optics</b> like the Holosun 407C and 507C need an RMR adapter plate on Sig\'s optic-ready slides, about $40. ZEV\'s RMR-cut slides take them directly, and Romeo1Pro-footprint optics don\'t fit those.',
       'A <b>slide with no optic cut</b> can\'t take a red dot unless it is milled.',
       'The optic only cares about the slide. <b>The grip module doesn\'t change which red dots fit.</b>',
     ],
@@ -559,7 +563,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'hellcat-red-dot-compatibility',
-    updated: '2026-10-10',
+    updated: '2026-12-13',
     title: 'Springfield Hellcat Red Dot Compatibility: OSP, RMSc, Holosun K',
     h1: 'Which red dots fit a Springfield Hellcat?',
     description: 'Shield RMSc or Holosun 507K? See which red dots mount directly to the Hellcat and Hellcat Pro OSP cut, which need a plate, and which sights co-witness.',
@@ -568,13 +572,13 @@ export const GUIDES: Guide[] = [
     answers: [
       'The <b>OSP cut takes Shield RMSc-footprint dots directly</b>, such as the Shield RMSc and the Sig RomeoZero Elite. No plate needed.',
       '<b>Holosun K optics</b> like the 407K, 507K and EPS Carry need an adapter plate on the factory OSP cut.',
-      'The <b>Apex Hellcat slide</b> is cut for Holosun K optics directly, and takes Shield RMSc optics too.',
+      'The <b>True Precision Axiom slide</b> we list has the same RMSc cut, so the same dots fit it.',
       'The 3" Hellcat and the Hellcat Pro OSP models we list have the same cut, so <b>a dot that fits one fits the other</b>.',
       'Factory sights sit below the dot. <b>Optic-height sights</b> co-witness through it.',
     ],
     charts: [
       { a: 'pistol', b: 'optic', heading: 'Pistol and optic', intro: 'Every Hellcat we list, checked against every optic.' },
-      { a: 'slide', b: 'optic', heading: 'Upgrade slide and optic', intro: 'The same optics on the aftermarket Pro-length slides.' },
+      { a: 'slide', b: 'optic', heading: 'Upgrade slide and optic', intro: 'The same optics on the aftermarket Pro-length slide.' },
       { a: 'optic', b: 'sights', heading: 'Optic and iron sights', intro: 'Whether the irons show through the window.' },
     ],
     picks: ['optic', 'sights'],

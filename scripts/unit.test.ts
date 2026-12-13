@@ -3025,13 +3025,13 @@ test('a guide page shows its own date, to readers and to search engines, not the
 
 test("the FAQ index's Updated date is the newest of the guides' own dates, not the day the site was built", (t) => {
   const newest = GUIDES.map((g) => g.updated).sort().pop()!;
-  assert.equal(newest, '2026-11-11');
+  assert.equal(newest, '2026-12-13');
   // Drawn on a day years later, as a nightly build would be.
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2031-05-06T08:17:00Z') });
   const first = indexPage();
   // The sentence as it was, with the newest guide's day.
   assert.ok(first.includes(`<p class="muted">Every fit chart is checked part against part with the same rules the builder uses. Updated ${guideDay(newest)}.</p>`));
-  assert.ok(first.includes('with the same rules the builder uses. Updated Nov 11, 2026.</p>'));
+  assert.ok(first.includes('with the same rules the builder uses. Updated Dec 13, 2026.</p>'));
   assert.equal(first.split('Updated ').length, 2, 'one Updated date');
   assert.doesNotMatch(first, /May 6, 2031|2031-05-06|Invalid Date/);
   // Drawn again a night later it is the same page.
@@ -3057,8 +3057,8 @@ const GUIDE_TEXT: Record<string, [updated: string, hash: string]> = {
   'sig-p365-slide-grip-compatibility': ['2026-10-07', 'efe6864c7a3e'],
   'glock-magazine-compatibility': ['2026-10-08', '2cbe601777c5'],
   'glock-trigger-upgrade-compatibility': ['2026-10-07', 'df7a98bd5680'],
-  'pistol-weapon-light-compatibility': ['2026-10-08', '13e5df2c1ec1'],
-  'sig-p320-red-dot-compatibility': ['2026-10-10', '3850cc29e0b3'],
+  'pistol-weapon-light-compatibility': ['2026-12-13', 'a909dbbced14'],
+  'sig-p320-red-dot-compatibility': ['2026-12-13', 'd433f6632b71'],
   'ar-15-barrel-compatibility': ['2026-10-10', 'a544fdc0a8e6'],
   'ar-15-handguard-length-chart': ['2026-10-24', '0e673784a66b'],
   'ar-15-buffer-tube-stock-compatibility': ['2026-10-05', 'ccb3fb1cb7cf'],
@@ -3067,7 +3067,7 @@ const GUIDE_TEXT: Record<string, [updated: string, hash: string]> = {
   'glock-20-red-dot-mos': ['2026-10-05', '9003fcbe746c'],
   'mp-2-0-red-dot-optic-plates': ['2026-10-10', 'f12305a6634e'],
   'mp-2-0-full-size-vs-compact-parts': ['2026-10-10', 'c7ad90e0860d'],
-  'hellcat-red-dot-compatibility': ['2026-10-10', '5e782b652e44'],
+  'hellcat-red-dot-compatibility': ['2026-12-13', '6fd0465dfc15'],
   'hellcat-pro-slide-on-hellcat': ['2026-10-10', '385a75342a2e'],
   'ar-9-glock-vs-colt-magazines': ['2026-10-09', '02634663cff7'],
   'ar-9-last-round-bolt-hold-open': ['2026-10-26', '7399f47919ef'],
@@ -14570,14 +14570,14 @@ test('the FAQ index is unchanged by the platform and guide lists: its page body 
   const html = indexPage();
   const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
   assert.equal(main.length, 14724);
-  assert.equal(createHash('sha256').update(main).digest('hex'), '94f6f338ba14d426ccc1e3f734a5f33e182de5cdd9b5279eb61d8e54784baef4');
+  assert.equal(createHash('sha256').update(main).digest('hex'), '2c9b0f2217d9a888ccf370023adcaee456aead66ac74fdd7ad09a5863ad5b177');
 });
 
 test('the structured data on the 17 platform pages and the 25 guides is unchanged, byte for byte', () => {
   const ld = (html: string) => [...html.matchAll(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g)].map((m) => m[0]).join('\n');
   const all = [...PAGE_VIEWS.map((v) => ld(platformPage(v))), ...GUIDES.map((g) => ld(guidePage(g)))].join('\n');
   assert.equal(all.length, 37793);
-  assert.equal(createHash('sha256').update(all).digest('hex'), '01ed55ae1a0618eed52d3bfc5b944630b39e91b7a58c469bad2408c62b14abf9');
+  assert.equal(createHash('sha256').update(all).digest('hex'), '2f910536048b9e583af2ad20e6d8f8f2506f35195240bdfb611cfe76287cd8aa');
 });
 
 // ---- Alert panel words (copy/alert-panel-words; owner-approved wording, 2026-12-12) ----
