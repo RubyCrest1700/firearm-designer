@@ -272,8 +272,10 @@ const BASE_PISTOLS = ['mp2', 'hellcat'];
 /**
  * Slots that do the same job on different pistols under different ids, so Part by Part puts them on one row. Each
  * group lists, per set of platforms, the slot id that does that job there. Only slots that clearly do one job.
+ * A Sig's fire control unit stays on its own row on purpose (owner decision, 2026-12-13): it is the serialized
+ * chassis, not a trigger alone, so it pairs with neither a Glock's trigger and frame parts nor an M&P's trigger.
  */
-const SAME_JOB: { platforms: string[]; slot: string }[][] = [
+export const SAME_JOB: { platforms: string[]; slot: string }[][] = [
   // The part you hold that the rest is built on: a Glock's frame, a Sig's grip module.
   [{ platforms: GLOCKS, slot: 'frame' }, { platforms: SIGS, slot: 'grip' }],
   // The recoil spring (a Glock's comes as an assembly).
@@ -283,8 +285,11 @@ const SAME_JOB: { platforms: string[]; slot: string }[][] = [
 ];
 const jobOf = (platform: string, slot: string) => SAME_JOB.findIndex((g) => g.some((x) => x.slot === slot && x.platforms.includes(platform)));
 
-/** Slot ids that a rifle and a pistol use for different parts: an AR's pistol grip is not a pistol's grip module. */
-const NOT_ACROSS_FAMILIES = new Set(['grip']);
+/**
+ * Slot ids that a rifle and a pistol use for different parts: an AR's pistol grip is not a pistol's grip module, and
+ * an AR's trigger group is not a pistol's drop-in trigger.
+ */
+const NOT_ACROSS_FAMILIES = new Set(['grip', 'trigger']);
 
 /** The slot on B's platform that does the job of A's slot, if any: the same id, or a same-job pair. */
 function matchingSlot(pa: Facts['platform'], slot: Slot, pb: Facts['platform']): Slot | undefined {
