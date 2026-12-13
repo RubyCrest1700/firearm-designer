@@ -15349,7 +15349,7 @@ test('plate with no optic: one Info note on the plate, and nothing else changes'
     assert.equal(worst(notes), 'info');
   }
   // The same with a plate that doesn't fit the slide: the slide's Conflict stays, and the note is added once.
-  const base = { ...baseSelection(glock), plate: 'g-plate-rmr' };
+  const base: Selection = { ...baseSelection(glock), plate: 'g-plate-rmr' };
   assert.equal(base.optic, undefined);
   assert.equal(plateNotes(glock, base).length, 1);
   assert.equal(errors(glock, base).filter((i) => i.slots.includes('plate')).length, 1, 'the non-MOS slide Conflict');

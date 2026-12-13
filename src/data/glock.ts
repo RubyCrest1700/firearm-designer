@@ -307,6 +307,10 @@ function lengthIssue(FM: Frame, SM: Slide, frameName: string): Issue | null {
   return { severity: 'warn', slots, message: `A ${SM} slide goes on a ${frameName} frame, but the frame's dust cover sticks out past the slide. Many people run it; Glock doesn't make it.` };
 }
 
+// The note for an optic plate left in a build with no optic, like the rifles' rail-section note.
+/** Owner-approved wording (2026-12-13). */
+const PLATE_WITHOUT_OPTIC = 'Nothing in this build needs the optic plate: it holds a red dot on an MOS slide.';
+
 function rules(b: Build): Issue[] {
   const out: Issue[] = [];
   const { frame, fcg, slide, spk, barrel, rsa, sights, optic, plate, muzzle, mag } = b;
@@ -356,6 +360,8 @@ function rules(b: Build): Issue[] {
     out.push({ severity: 'error', slots: ['slide', 'plate'], message: slide.attrs.cut === 'none'
       ? 'This slide has no optic cut. Optic plates fit MOS slides only; pick an MOS slide.'
       : 'Optic plates fit MOS slides only. This slide is cut for the optic directly.' });
+  if (plate && !optic)
+    out.push({ severity: 'info', slots: ['plate'], message: PLATE_WITHOUT_OPTIC });
   out.push(...sightHeightIssues(sights, optic, !!barrel?.attrs.threaded && { slot: 'barrel' }, true));
   if (barrel?.attrs.threaded && !muzzle)
     out.push({ severity: 'info', slots: ['barrel', 'muzzle'], message: `The ${barrel.attrs.thread} threads stick out past the slide with nothing on them. Add a thread protector to keep them from getting dinged.` });
