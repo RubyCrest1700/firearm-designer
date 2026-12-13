@@ -168,7 +168,9 @@ export function SavedPage({ saved, alerts, onOpen, onRename, onDuplicate, onDele
             <button className="btn" onClick={onBrowse}>Browse Community Builds</button>
           </div>
         </div>
-      ) : (
+      ) : (<>
+        {/* The cards' own heading, for screen readers: without it they'd sit under the alerts panel's. */}
+        <h2 className="sr">My Builds</h2>
         <div className="card-grid">
           {saved.map((s) => {
             const platform = PLATFORMS.find((p) => p.id === s.platform)!;
@@ -214,7 +216,7 @@ export function SavedPage({ saved, alerts, onOpen, onRename, onDuplicate, onDele
             );
           })}
         </div>
-      )}
+      </>)}
     </div>
   );
 }

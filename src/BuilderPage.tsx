@@ -579,7 +579,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
   return (
     <aside className="summary" id="summary" aria-label="Build summary">
       <section className="card total-card">
-        <p className="kicker">{ownedCount ? 'Left to Buy at Best Prices' : 'Build Total at Best Prices'}</p>
+        <h2 className="kicker">{ownedCount ? 'Left to Buy at Best Prices' : 'Build Total at Best Prices'}</h2>
         <p className="total"><span>{dollars}</span><small>.{cents}</small></p>
         <p className="total-sub">
           {chosen.length} part{chosen.length === 1 ? '' : 's'}{ownedCount ? ' to buy' : ''} from {retailers} retailer{retailers === 1 ? '' : 's'}
