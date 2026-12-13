@@ -485,8 +485,8 @@ export function BuildCard({ platformId, selection, badge, title, titleId: tid, f
   platformId: string; selection: Selection; badge?: ReactNode; title: ReactNode; titleId?: string; focusTitle?: boolean; meta: ReactNode; body?: ReactNode; actions: ReactNode; className?: string;
 }) {
   const { platform, build, place } = buildOf(platformId, selection);
-  const { issues, states } = statesFor(platform, build, place);
   const owned = ownedOf(selection);
+  const { issues, states } = statesFor(platform, build, place, owned.other);
   const status = buildStatus(platform, build, issues, owned.other);
   const ownsSome = owned.owned.size + owned.other.size > 0;
   const noPrice = noPriceNote(unpricedOf(platform, build, owned.owned));

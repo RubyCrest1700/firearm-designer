@@ -61,7 +61,7 @@ export function parseBuildLink(text: string): { platform: string; selection: Sel
 export function factsOf(item: CompareItem) {
   const { platform, build, place } = buildOf(item.platform, item.selection);
   const owned = ownedOf(item.selection);
-  const { issues, states } = statesFor(platform, build, place);
+  const { issues, states } = statesFor(platform, build, place, owned.other);
   const count = partsCount(platform, build, owned.other);
   const weight = buildWeight(platform, build);
   /** Slots of this platform holding the builder's own unlisted part (a stray mark for another slot doesn't count). */

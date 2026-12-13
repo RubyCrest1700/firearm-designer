@@ -15300,3 +15300,164 @@ test('My Builds files the saved builds under a screen-reader heading of their ow
   assert.match(readFileSync('src/App.tsx', 'utf8'), /\n\s*My Builds\{saved\.length > 0 && <span className="count">/);
   assert.equal((readFileSync('src/SavedPage.tsx', 'utf8').match(/<h2 className="sr">My Builds<\/h2>/g) ?? []).length, 1);
 });
+
+/* ------------------------------------------------------------------ an optic plate with no optic */
+
+/** Owner-approved wording (2026-12-13), Q2 A: an Info note when the Glock's MOS optic plate has no optic to hold. */
+const PLATE_NOTE_TEXT = 'Nothing in this build needs the optic plate: it holds a red dot on an MOS slide.';
+const plateNotes = (p: Platform, sel: Selection) => issuesFor(p, toBuild(p, sel)).filter((i) => i.message === PLATE_NOTE_TEXT);
+/** A list of part ids as a selection, one part per slot. */
+const idsSelection = (p: Platform, ids: string[]) => Object.fromEntries(ids.map((id) => [part(p, id).slot, id])) as Selection;
+/** A Glock model's starter build as a selection. */
+const glockStarter = (m: NonNullable<Platform['models']>[number], tier: 'budget' | 'value' | 'premium') => idsSelection(glock, m.presets[tier]);
+/** Every Glock starter that holds the optic plate (each holds an optic too): every Premium, and the G45, G19X and G47 Best Value. */
+const PLATE_STARTERS = glock.models!.flatMap((m) => (['budget', 'value', 'premium'] as const)
+  .filter((t) => m.presets[t].some((id) => part(glock, id).slot === 'plate')).map((t) => ({ name: `${m.short} ${t}`, sel: glockStarter(m, t) })));
+
+test('plate with no optic: only the double-stack Glock builder has an optic plate slot, and its plates are MOS plates', () => {
+  assert.deepEqual(PLATFORMS.filter((p) => p.slots.some((s) => s.id === 'plate' || /plate/i.test(s.name))).map((p) => p.id), ['glock9']);
+  const plates = listedParts(glock, 'plate');
+  assert.ok(plates.length >= 3);
+  for (const x of plates) assert.match(x.name, /\bMOS\b/, x.id);
+  assert.deepEqual(PLATE_STARTERS.map((s) => s.name).sort(), [
+    'G17 premium', 'G19 premium', 'G19X premium', 'G19X value', 'G26 premium', 'G34 premium', 'G45 premium', 'G45 value', 'G47 premium', 'G47 value',
+  ]);
+});
+
+test('plate with no optic: one Info note on the plate, and nothing else changes', () => {
+  for (const { name, sel } of PLATE_STARTERS) {
+    assert.ok(sel.optic && sel.plate, name);
+    const noOptic = { ...sel };
+    delete noOptic.optic;
+    const neither = { ...noOptic };
+    delete neither.plate;
+    // Plate, no optic: the note exactly once, as a note on the plate alone.
+    const notes = plateNotes(glock, noOptic);
+    assert.deepEqual(notes, [{ severity: 'info', slots: ['plate'], message: PLATE_NOTE_TEXT }], name);
+    // Every other issue is what the same build without the plate gives.
+    const others = issuesFor(glock, toBuild(glock, noOptic)).filter((i) => i.message !== PLATE_NOTE_TEXT);
+    assert.deepEqual(others, issuesFor(glock, toBuild(glock, neither)), name);
+    // Plate with an optic, and neither: no note.
+    assert.deepEqual(plateNotes(glock, sel), [], name);
+    assert.deepEqual(plateNotes(glock, neither), [], name);
+    // An Info note: no Check or Conflict count, no fix button, and the plate's drawing state stays as it was.
+    const b = toBuild(glock, noOptic);
+    const { issues, states } = statesFor(glock, b);
+    assert.deepEqual(buildStatus(glock, b, issues), buildStatus(glock, toBuild(glock, neither), issuesFor(glock, toBuild(glock, neither))), name);
+    assert.deepEqual(Builder.fixSlots(glock, b, ownedOf(noOptic), notes[0]), [], name);
+    assert.equal(states.plate, 'ok', name);
+    assert.equal(worst(notes), 'info');
+  }
+  // The same with a plate that doesn't fit the slide: the slide's Conflict stays, and the note is added once.
+  const base: Selection = { ...baseSelection(glock), plate: 'g-plate-rmr' };
+  assert.equal(base.optic, undefined);
+  assert.equal(plateNotes(glock, base).length, 1);
+  assert.equal(errors(glock, base).filter((i) => i.slots.includes('plate')).length, 1, 'the non-MOS slide Conflict');
+});
+
+test('plate with no optic: no starter build of any builder or model gets the note', () => {
+  for (const p of PLATFORMS) {
+    for (const t of STARTER_TIERS) assert.deepEqual(issuesFor(p, starterBuild(p, t)).filter((i) => i.message === PLATE_NOTE_TEXT), [], `${p.id} ${t}`);
+    for (const m of p.models ?? []) {
+      if (m.base) assert.deepEqual(plateNotes(p, idsSelection(p, m.base)), [], `${m.id} base`);
+      for (const t of ['budget', 'value', 'premium'] as const) assert.deepEqual(plateNotes(p, idsSelection(p, m.presets[t])), [], `${m.id} ${t}`);
+    }
+  }
+});
+
+test('plate with no optic: where the note shows (builder summary, the plate row, the plate picker) and where notes never show (Compare, build cards)', () => {
+  const sel = { ...PLATE_STARTERS.find((s) => s.name === 'G19 premium')!.sel };
+  delete sel.optic;
+  const count = (html: string) => html.split(PLATE_NOTE_TEXT).length - 1;
+  // Builder summary: once, tagged Note, with no Change button.
+  const summary = summaryHtml(glock, sel);
+  assert.equal(count(summary), 1);
+  assert.ok(summary.includes(`<li class="issue info"><span class="issue-tag">Note</span><span>${PLATE_NOTE_TEXT}</span></li>`), summary);
+  // The parts list: once, under the plate's row.
+  const build = toBuild(glock, sel);
+  const { issues, states } = statesFor(glock, build);
+  const noop = () => {};
+  const list = strip(renderToStaticMarkup(createElement(PartsList, { platform: glock, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf(sel), onToggleOwn: noop })));
+  assert.equal(count(list), 1);
+  const row = list.slice(list.indexOf(`id="${Builder.rowOpenId('plate')}"`));
+  assert.ok(row.slice(0, row.indexOf('</button>')).includes(`<span class="row-issue info">${PLATE_NOTE_TEXT}</span>`), 'in the plate row');
+  // The plate picker: each plate lists it, and its fit tag stays Fits; the optic picker never does.
+  for (const x of listedParts(glock, 'plate')) {
+    const iss = candidateIssues(glock, build, x);
+    assert.equal(iss.filter((i) => i.message === PLATE_NOTE_TEXT).length, 1, x.id);
+    assert.notEqual(worst(iss), 'warn', x.id);
+  }
+  for (const x of listedParts(glock, 'optic')) assert.equal(candidateIssues(glock, build, x).filter((i) => i.message === PLATE_NOTE_TEXT).length, 0, x.id);
+  // Compare's Fit Notes leave notes out, and build cards list no issues at all.
+  const compare = renderToStaticMarkup(createElement(ComparePage, {
+    items: [{ kind: 'Saved', name: 'A', platform: 'glock9', selection: sel }, { kind: 'Saved', name: 'B', platform: 'glock9', selection: sel }],
+    onSet: () => {}, saved: [], current: null, lastPlatform: 'glock9', onOpen: () => {},
+  }));
+  assert.equal(count(compare), 0);
+  assert.equal(count(renderToStaticMarkup(createElement(BuildCard, { platformId: 'glock9', selection: sel, title: 'T', meta: 'M', actions: null }))), 0);
+});
+
+test('plate with no optic: the wording appears in src exactly once, marked owner-approved', () => {
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? files(`${dir}/${e.name}`) : /\.(ts|tsx)$/.test(e.name) ? [`${dir}/${e.name}`] : []);
+  const hits = files('src').filter((f) => readFileSync(f, 'utf8').includes(PLATE_NOTE_TEXT));
+  assert.deepEqual(hits, ['src/data/glock.ts']);
+  const text = readFileSync(hits[0], 'utf8');
+  assert.equal(text.split(PLATE_NOTE_TEXT).length, 2, 'once');
+  const lines = text.split(/\r?\n/);
+  const at = lines.findIndex((l) => l.includes(PLATE_NOTE_TEXT));
+  assert.equal(lines[at - 1].trim(), '/** Owner-approved wording (2026-12-13). */');
+});
+
+/**
+ * The plate picker's options as the real builder page opens them for a selection: the page is drawn, the plate row
+ * pressed, and the picker drawer's contents read (it is a portal on the page's body). Each option's issues.
+ */
+function plateOptionIssues(sel: Selection): Issue[][] {
+  const { page } = undoPage('glock9', sel);
+  const picker = pickerIn(treeAfter(Builder.BuilderPage, page, [openRow('plate')]))!;
+  assert.ok(picker, 'the plate picker opened');
+  const g = globalThis as { document?: unknown };
+  const had = Object.getOwnPropertyDescriptor(g, 'document');
+  g.document = { nodeType: 9, body: { nodeType: 1 }, activeElement: null, getElementById: () => null };
+  try {
+    const tree = treeAfter((p: typeof picker.props) => (Picking.Picker(p) as unknown as { children: unknown }).children, picker.props);
+    const options = tree.filter((e) => e.type === Picking.Candidate);
+    assert.equal(options.length, listedParts(glock, 'plate').length);
+    return options.map((e) => e.props.issues as Issue[]);
+  } finally {
+    if (had) Object.defineProperty(g, 'document', had); else delete g.document;
+  }
+}
+
+test('plate with no optic: no note when the optic is the builder\'s own unlisted dot (Use My Own), and still one when it is simply removed', () => {
+  const premium = PLATE_STARTERS.find((s) => s.name === 'G19 premium')!.sel;
+  // The real Use My Own press in the optic picker: it marks the slot `other` and drops the listed optic, keeping the plate.
+  const { page, writes } = undoPage('glock9', premium);
+  treeAfter(Builder.BuilderPage, page, [openRow('optic'), (tree) => pickerIn(tree)!.props.onOwnOther()]);
+  assert.equal(writes.length, 1);
+  const own = writes[0];
+  assert.equal(own['+optic'], 'other');
+  assert.equal(own.optic, undefined);
+  assert.equal(own.plate, 'g-plate-rmr');
+  assert.ok(ownedOf(own).other.has('optic'));
+  const removed = { ...premium };
+  delete removed.optic;
+  const count = (html: string) => html.split(PLATE_NOTE_TEXT).length - 1;
+
+  // The builder page as first drawn: the summary and the parts list (each lists the note once when it shows).
+  assert.equal(count(builderOn('glock9', own)), 0, 'own dot');
+  assert.equal(count(builderOn('glock9', removed)), 2, 'optic removed: summary and plate row');
+  const tree = treeAfter(Builder.BuilderPage, undoPage('glock9', own).page);
+  const summary = tree.find((e) => e.type === Summary)!;
+  assert.deepEqual(summary.props.issues.filter((i: Issue) => i.message === PLATE_NOTE_TEXT), []);
+  assert.deepEqual(partsListIn(tree).props.issues.filter((i: Issue) => i.message === PLATE_NOTE_TEXT), []);
+
+  // The plate picker: no option carries the note with the own dot; each carries it once with the optic removed.
+  for (const iss of plateOptionIssues(own)) assert.deepEqual(iss.filter((i) => i.message === PLATE_NOTE_TEXT), []);
+  for (const iss of plateOptionIssues(removed)) assert.equal(iss.filter((i) => i.message === PLATE_NOTE_TEXT).length, 1);
+
+  // Compare and build cards draw the same build's fit from the same marks (notes never show there either way).
+  assert.deepEqual(factsOf({ kind: 'Saved', name: 'A', platform: 'glock9', selection: own }).issues.filter((i) => i.message === PLATE_NOTE_TEXT), []);
+  assert.equal(factsOf({ kind: 'Saved', name: 'A', platform: 'glock9', selection: removed }).issues.filter((i) => i.message === PLATE_NOTE_TEXT).length, 1);
+});

@@ -79,17 +79,17 @@ export function toBuild(platform: Platform, sel: Selection): Build {
   return b;
 }
 
-export function issuesFor(platform: Platform, build: Build, place: Placement = {}): Issue[] {
-  return platform.rules(build, place).sort((a, b) => RANK[b.severity] - RANK[a.severity]);
+export function issuesFor(platform: Platform, build: Build, place: Placement = {}, other?: ReadonlySet<string>): Issue[] {
+  return platform.rules(build, place, other).sort((a, b) => RANK[b.severity] - RANK[a.severity]);
 }
 
 /** The parts the picker lists for a slot: every part in the catalog that goes in it. */
 export const listedParts = (platform: Platform, slot: string) => platform.parts.filter((p) => p.slot === slot);
 
 /** Issues the candidate would cause, given everything else in the build. */
-export function candidateIssues(platform: Platform, build: Build, part: Part, place: Placement = {}): Issue[] {
+export function candidateIssues(platform: Platform, build: Build, part: Part, place: Placement = {}, other?: ReadonlySet<string>): Issue[] {
   const trial = { ...build, [part.slot]: part };
-  return platform.rules(trial, place).filter((i) => i.slots.includes(part.slot));
+  return platform.rules(trial, place, other).filter((i) => i.slots.includes(part.slot));
 }
 
 export function bestOffer(part: Part): Offer | undefined {
