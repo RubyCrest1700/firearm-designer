@@ -14810,3 +14810,179 @@ test('the saved page doesn\'t say "same price" while a part still to buy has los
   setPrice(t, liveOffer(150), LONG_HISTORY);
   assert.ok(savedPage(build).includes(SAME_PRICE));
 });
+
+/* ------------------------------------------------------------------ a saved build's rows show the change since saving */
+
+const SINCE_CLOCK = '2026-11-30T12:00:00Z';
+/** Runs `f` at SINCE_CLOCK, so the 30-day chip reads the tests' own history the same way every day. */
+function atSinceClock<T>(f: () => T): T {
+  mock.timers.enable({ apis: ['Date'], now: Date.parse(SINCE_CLOCK) });
+  try {
+    return f();
+  } finally {
+    mock.timers.reset();
+  }
+}
+/** A build saved before every test date here, with checked prices, holding `selection` (MOVER alone by default). */
+const sinceBuild = (prices: Record<string, number>, selection: Selection = { handguard: MOVER }) =>
+  moverBuild({ selection, prices, pricesChecked: true, savedAt: '2026-10-20T12:00:00Z' });
+/** The AR-15 builder page as first drawn, with `openSaved` open. */
+const builderOpen = (selection: Selection, openSaved: SavedBuild | null) => atSinceClock(() => strip(renderToStaticMarkup(createElement(Builder.BuilderPage, {
+  platformId: 'ar15', startPart: null, setPlatformId: noop, selection, setSelection: noop, startOver: noop, openSaved, communityOpen: null,
+  onSave: noop, onShare: async () => {}, onCopyLink: noop, onBuyClick: noop, onBrowseFeatured: noop, onCompare: noop,
+}))));
+/** A row's price cell: from its part-price span up to the I Own This button. */
+function rowPrice(html: string, slot: string) {
+  const li = [...html.matchAll(/<li [^>]*class="part-row[\s\S]*?<\/li>/g)].map((m) => m[0]).find((l) => l.includes(`id="${Ui.titleId('row', slot)}"`));
+  assert.ok(li, slot);
+  return li!.match(/<span class="part-price">([\s\S]*?)<button class="own-btn/)![1];
+}
+const sinceChip = (was: number, now: number) =>
+  `<span class="change-chip ${was > now ? 'down' : 'up'}" title="${money(was)} when saved">${was > now ? '↓' : '↑'} ${money(Math.abs(was - now))} since saved</span>`;
+const monthChip = (was: number, now: number) =>
+  `<span class="change-chip ${was > now ? 'down' : 'up'}" title="${money(was)} 30 days ago">${was > now ? '↓' : '↑'} ${money(Math.abs(was - now))}<span class="sr"> this month</span></span>`;
+const chipCount = (cell: string) => cell.split('class="change-chip').length - 1;
+
+test('a saved build opened after a save and a page load: the row shows "↓ $30 since saved", My Builds\' own figure, and no 30-day chip', (t) => {
+  // $200 when saved, $160 a month ago, $170 now: this month says up $10, since saving says down $30.
+  setPrice(t, liveOffer(170), [['2026-10-01', 160]]);
+  const loaded = loadAt(SINCE_CLOCK, sinceBuild({ [MOVER]: 200 }));
+  // The saved figure survives the load (priceSnapshot keeps it), and My Builds compares it with today's.
+  assert.deepEqual(loaded.prices, { [MOVER]: 200 });
+  const { changes } = priceChanges(loaded);
+  assert.equal(changes.length, 1);
+  const [c] = changes;
+  assert.deepEqual([c.part.id, c.was, c.now], [MOVER, 200, 170]);
+  // The row's figures are priceChanges' own, part for part.
+  assert.deepEqual(Store.savedRows(loaded), { handguard: { id: MOVER, change: c } });
+  const cell = rowPrice(builderOpen(loaded.selection, loaded), 'handguard');
+  assert.ok(cell.includes(sinceChip(c.was, c.now)), cell);
+  assert.ok(cell.includes(`↓ ${money(30)} since saved`), cell);
+  assert.equal(chipCount(cell), 1, 'no 30-day chip beside it');
+  assert.ok(!cell.includes('this month'), 'the visible words say when; no hidden " this month" too');
+  // The toast counts the same build.
+  assert.deepEqual(droppedBuilds([loaded]).map((s) => s.id), ['m']);
+  // A second page load keeps the same saved figure and the same chip.
+  const again = loadAt(SINCE_CLOCK, loaded);
+  assert.deepEqual(again.prices, { [MOVER]: 200 });
+  assert.ok(rowPrice(builderOpen(again.selection, again), 'handguard').includes(sinceChip(200, 170)));
+  // The same parts with no saved build open: this month's chip, as before.
+  const plain = rowPrice(builderOpen(loaded.selection, null), 'handguard');
+  assert.ok(plain.includes(monthChip(160, 170)), plain);
+  assert.ok(!plain.includes('since saved'));
+  // A saved build for another builder is not this page's (App only passes the open one for this platform).
+  const elsewhere = rowPrice(builderOpen(loaded.selection, { ...loaded, platform: 'ar10' }), 'handguard');
+  assert.ok(elsewhere.includes(monthChip(160, 170)), elsewhere);
+  assert.ok(!elsewhere.includes('since saved'));
+});
+
+test('a rise since saving reads "↑ … since saved" the same way', (t) => {
+  setPrice(t, liveOffer(170), [['2026-10-01', 170]]);
+  const loaded = loadAt(SINCE_CLOCK, sinceBuild({ [MOVER]: 150 }));
+  const [c] = priceChanges(loaded).changes;
+  assert.deepEqual([c.was, c.now], [150, 170]);
+  const cell = rowPrice(builderOpen(loaded.selection, loaded), 'handguard');
+  assert.ok(cell.includes(sinceChip(150, 170)), cell);
+  assert.ok(cell.includes(`↑ ${money(20)} since saved`), cell);
+  assert.equal(chipCount(cell), 1);
+});
+
+test('below the threshold since saving the row shows no chip at all, not the 30-day one; the boundary is the toast\'s worthShowing', (t) => {
+  // This month is a clear $10 rise, so a fallback to the 30-day chip would show.
+  setPrice(t, liveOffer(170), [['2026-10-01', 160]]);
+  for (const [was, shown] of [[171, false], [175, false], [176, true], [170.5, false]] as [number, boolean][]) {
+    const loaded = loadAt(SINCE_CLOCK, sinceBuild({ [MOVER]: was }));
+    const listed = priceChanges(loaded).changes;
+    assert.equal(listed.length, 1, `My Builds lists ${was}`);
+    const cell = rowPrice(builderOpen(loaded.selection, loaded), 'handguard');
+    assert.equal(chipCount(cell), shown ? 1 : 0, `${was}: ${cell}`);
+    if (shown) assert.ok(cell.includes(sinceChip(listed[0].was, listed[0].now)), cell);
+    assert.equal(Store.savedRows(loaded).handguard.change, shown ? listed[0] : undefined);
+    // The price-drop toast uses the same rule.
+    assert.equal(droppedBuilds([loaded]).length, shown ? 1 : 0, String(was));
+  }
+  // The same price: nothing.
+  const same = loadAt(SINCE_CLOCK, sinceBuild({ [MOVER]: 170 }));
+  assert.deepEqual(priceChanges(same), noMove);
+  assert.equal(chipCount(rowPrice(builderOpen(same.selection, same), 'handguard')), 0);
+});
+
+test('an unsaved build keeps this month\'s chip on every row, unchanged', (t) => {
+  setPrice(t, liveOffer(170), [['2026-10-01', 160]]);
+  setPrice(t, liveOffer(50), [['2026-10-01', 40]], OTHER);
+  const sel = { handguard: MOVER, grip: OTHER };
+  const html = builderOpen(sel, null);
+  assert.ok(!html.includes('since saved'));
+  for (const [slot, id] of Object.entries(sel)) {
+    const chip = atSinceClock(() => strip(renderToStaticMarkup(createElement(ChangeChip, { part: part(ar15, id) }))));
+    assert.notEqual(chip, '');
+    assert.ok(rowPrice(html, slot).includes(chip), slot);
+  }
+});
+
+test('an edited saved build: parts it was saved with compare with their saved price; added or swapped parts keep this month\'s chip', (t) => {
+  setPrice(t, liveOffer(170), [['2026-10-01', 160]]);
+  setPrice(t, liveOffer(50), [['2026-10-01', 40]], OTHER);
+  const swap = ar15.parts.find((p) => p.slot === 'handguard' && p.id !== MOVER)!;
+  setPrice(t, liveOffer(300), [['2026-10-01', 250]], swap.id);
+  const loaded = loadAt(SINCE_CLOCK, sinceBuild({ [MOVER]: 200 }));
+  // A grip added since opening it: the handguard still says since saved, the grip says this month.
+  const added = builderOpen({ ...loaded.selection, grip: OTHER }, loaded);
+  assert.ok(rowPrice(added, 'handguard').includes(sinceChip(200, 170)));
+  assert.ok(rowPrice(added, 'grip').includes(monthChip(40, 50)));
+  assert.ok(!rowPrice(added, 'grip').includes('since saved'));
+  // Another handguard in its place: that row is a new part, so this month's chip.
+  const swapped = rowPrice(builderOpen({ handguard: swap.id }, loaded), 'handguard');
+  assert.ok(swapped.includes(monthChip(250, 300)), swapped);
+  assert.ok(!swapped.includes('since saved'));
+  // Save Changes (App's re-save: savedPrices keeping the saved figures): the kept handguard keeps its $200, and the grip is
+  // saved at today's $50, so it has no change since saving and shows no chip.
+  const edited = { ...loaded.selection, grip: OTHER };
+  const resaved = atSinceClock(() => ({ ...loaded, selection: edited, ...savedPrices('ar15', edited, loaded.prices) }));
+  assert.deepEqual(resaved.prices, { [MOVER]: 200, [OTHER]: 50 });
+  const after = builderOpen(edited, resaved);
+  assert.ok(rowPrice(after, 'handguard').includes(sinceChip(200, 170)));
+  assert.equal(chipCount(rowPrice(after, 'grip')), 0);
+});
+
+test('a part that lost its price shows no chip, and after a load its saved figure is gone, so its return is no change since saving', (t) => {
+  setPrice(t, [], [['2026-10-01', 160]]);
+  const loaded = loadAt(SINCE_CLOCK, sinceBuild({ [MOVER]: 200 }));
+  assert.deepEqual(loaded.prices, {}, 'priceSnapshot drops a part with no offer now');
+  assert.deepEqual(priceChanges(loaded), noMove);
+  const cell = rowPrice(builderOpen(loaded.selection, loaded), 'handguard');
+  assert.equal(chipCount(cell), 0, cell);
+  assert.ok(cell.includes('<span class="amt dim">—</span>'));
+  // Its price back: the next load stores today's figure, My Builds sees no move, and neither does the row.
+  setPrice(t, liveOffer(170), [['2026-10-01', 160]]);
+  const back = loadAt(SINCE_CLOCK, loaded);
+  assert.deepEqual(back.prices, { [MOVER]: 170 });
+  assert.deepEqual(priceChanges(back), noMove);
+  assert.equal(chipCount(rowPrice(builderOpen(back.selection, back), 'handguard')), 0);
+});
+
+test('owned parts follow My Builds: no saved price and no chip, owned now or owned when saved', (t) => {
+  setPrice(t, liveOffer(170), [['2026-10-01', 160]]);
+  const owned = loadAt(SINCE_CLOCK, sinceBuild({ [MOVER]: 200 }, { handguard: MOVER, '+handguard': 'own' }));
+  assert.deepEqual(owned.prices, {});
+  assert.deepEqual(priceChanges(owned), noMove);
+  assert.equal(chipCount(rowPrice(builderOpen(owned.selection, owned), 'handguard')), 0);
+  // Owned when saved, not owned now: no saved price to compare with, and not a new part either.
+  const unowned = rowPrice(builderOpen({ handguard: MOVER }, owned), 'handguard');
+  assert.equal(chipCount(unowned), 0, unowned);
+  // Owned now, in a build saved with its price: the row says You Own It, with no chip, as it always has.
+  const saved = loadAt(SINCE_CLOCK, sinceBuild({ [MOVER]: 200 }));
+  assert.equal(chipCount(rowPrice(builderOpen({ handguard: MOVER, '+handguard': 'own' }, saved), 'handguard')), 0);
+});
+
+test('"since saved" is owner-approved, written once, and the builder hands the open saved build to the parts list', () => {
+  const ui = readFileSync('src/ui.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(ui.includes("/** Owner-approved wording (2026-12-13). */\nconst SINCE_SAVED = ' since saved';"));
+  for (const f of readdirSync('src', { recursive: true }).map(String).filter((x) => /\.(tsx?)$/.test(x))) {
+    const code = readFileSync(`src/${f}`, 'utf8').split(/\r?\n/).filter((l) => !/^\s*(\/\*\*|\*|\/\/)/.test(l)).join('\n');
+    assert.equal((code.match(/since saved/g) ?? []).length, f === 'ui.tsx' ? 1 : 0, f);
+  }
+  assert.equal(strip(renderToStaticMarkup(createElement(Ui.SinceSavedChip, { was: 200, now: 170 }))), sinceChip(200, 170));
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8');
+  assert.equal((src.match(/sinceSaved=\{sinceSaved\}/g) ?? []).length, 1);
+});
