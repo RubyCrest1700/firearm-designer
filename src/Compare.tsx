@@ -11,6 +11,7 @@ import { OFF_GUN, buildWeight, formatWeight } from './weight';
 import type { Issue, Part, Slot } from './types';
 import { LegalNotice, focusById, issueClass } from './ui';
 import { OPEN_IN_BUILDER } from './nav';
+import { nameWithArticle } from './text';
 
 /** One side of the comparison: where the build came from, its name, and its parts. */
 export interface CompareItem { kind: string; name: string; platform: string; selection: Selection }
@@ -287,7 +288,7 @@ const FIT_TEXT: Partial<Record<RegionState, string>> = { warn: 'Check', error: '
 
 function PartCell({ f, slot }: { f: Facts; slot: Slot }) {
   const part: Part | undefined = f.build[slot.id];
-  if (!f.platform.slots.some((s) => s.id === slot.id)) return <span className="cmp-cell dim" role="cell">Not on a {f.platform.name}</span>;
+  if (!f.platform.slots.some((s) => s.id === slot.id)) return <span className="cmp-cell dim" role="cell">Not on {nameWithArticle(f.platform.name)}</span>;
   if (f.owned.other.has(slot.id)) return <span className="cmp-cell" role="cell"><span className="dim">Your own part, not in our list</span><span className="cmp-price owned-note">You Own It</span></span>;
   if (!part) return <span className="cmp-cell dim" role="cell">{slot.required ? 'Not chosen yet' : 'None'}</span>;
   const best = bestOffer(part);
