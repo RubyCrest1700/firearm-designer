@@ -2062,7 +2062,8 @@ test('Copy Parts List copies plain text: the total, each part to buy with its st
   const legal: Issue = { severity: 'warn', slots: ['barrel', 'stock'], message: SBR_MESSAGE, legal: true };
   // The pinned sample: a live price, an unknown store, an estimate, a part with no price, the owned stock left out,
   // the no-price note, and (owner decision 2026-11-28) the build's own full Legal notice message right under the
-  // first line, exactly as helpers.ts has it, with no label.
+  // first line, exactly as helpers.ts has it, with no label. Since 2026-12-13 (owner, Q2 A) the builder's parts-only
+  // line sits just before the confirm line.
   assert.equal(BuyList.partsListText(platform, build, owned, [legal]), [
     'My AR-15 build: $210.00 at the best prices we found',
     'A barrel under 16" with a stock may be regulated under the National Firearms Act and can require ATF approval before assembly. Some states ban it. Not legal advice: check federal, state and local law before you build.',
@@ -2071,14 +2072,16 @@ test('Copy Parts List copies plain text: the total, each part to buy with its st
     'Barrel: Acme Test barrel, $90.00 at Brownells (Estimate)',
     'Handguard: Acme Test handguard',
     '1 part has no price',
+    'Parts only. Shipping, tax and any FFL transfer fee are extra.',
     'Always confirm the price at the retailer.',
   ].join('\n'));
-  // Without a Legal notice or a part with no price, neither line is there.
+  // Without a Legal notice or a part with no price, neither line is there; the parts-only line always is.
   const plainSel = { trigger: sel.trigger, barrel: sel.barrel };
   assert.equal(BuyList.partsListText(platform, toBuild(platform, plainSel), ownedOf(plainSel), []), [
     'My AR-15 build: $190.00 at the best prices we found',
     'Trigger group: Acme Test trigger, $100.00 at Faxon Firearms',
     'Barrel: Acme Test barrel, $90.00 at Brownells (Estimate)',
+    'Parts only. Shipping, tax and any FFL transfer fee are extra.',
     'Always confirm the price at the retailer.',
   ].join('\n'));
   // A real short-barrel build raises the notice from the platform's own rules, and the total is the summary's.
@@ -4998,20 +5001,130 @@ test('a price checked by hand shows its day beside its label in the builder row,
   for (const f of filed) assert.equal(Ui.datedPriceLabel({ retailer: f.retailer, price: f.price, inStock: true, basis: f.basis, asOf: f.asOf }), `${f.basis === 'list' ? 'List Price' : 'Factory Part'} ${shortDate(f.asOf)}`);
 });
 
-test('the copied parts list is unchanged for a live out-of-stock part, and the one-store carts leave that part out', () => {
+test('the copied parts list marks a live out-of-stock part as the builder does, and the one-store carts leave that part out', () => {
   const o = { ...LIVE, inStock: false };
   const { text, platform, build, owned } = stockSurfaces(o);
   const inStock = stockSurfaces(LIVE).text;
-  // The same lines as for the same price in stock: no tag, no stock words.
-  assert.equal(text, inStock);
-  assert.ok(text.split('\n').includes('Pistol grip: Acme Test grip, $100.00 at Faxon Firearms'), text);
-  assert.doesNotMatch(text, /out of stock/i);
+  // Since 2026-12-13 (owner, Q2 A): the in-stock lines with "(Out of Stock)" after that part's price, and nothing else changed.
+  const grip = 'Pistol grip: Acme Test grip, $100.00 at Faxon Firearms';
+  assert.ok(inStock.split('\n').includes(grip), inStock);
+  assert.equal(text, inStock.replace(`${grip}\n`, `${grip} (Out of Stock)\n`));
+  assert.notEqual(text, inStock);
+  assert.equal(text.match(/out of stock/gi)?.length, 1, text);
   // "Leaves out parts ... that are marked out of stock": the grip, now marked, is not in the Faxon cart.
   const carts = singleRetailerCarts(BuyList.buyRows(platform, build, owned).map((r: { part: Part }) => r.part));
   const fax = carts.find((c) => c.retailer === 'FAX')!;
   assert.ok(fax.items.every((i) => i.part.slot !== 'grip'));
   assert.ok(fax.missing.some((p) => p.slot === 'grip'));
   assert.ok(!carts.some((c) => c.items.some((i) => i.part.slot === 'grip')));
+});
+
+/* ------------------------------------------------------------------ copied parts list says what the builder says (owner, 2026-12-13, Q2 A) */
+
+test('the copied parts list says the prices are parts only, on the line just before the confirm line', () => {
+  const PARTS_ONLY = 'Parts only. Shipping, tax and any FFL transfer fee are extra.';
+  const CONFIRM = 'Always confirm the price at the retailer.';
+  const link = 'https://example.test/?b=ar15~made-up';
+  const { platform, build, owned } = whereToBuyFixture();
+  const legal: Issue = { severity: 'warn', slots: ['barrel', 'stock'], message: SBR_MESSAGE, legal: true };
+  for (const issues of [[], [legal]]) {
+    const lines = BuyList.partsListText(platform, build, owned, issues).split('\n');
+    // After the no-price note, before the confirm line, and once.
+    assert.deepEqual(lines.slice(-3), ['1 part has no price', PARTS_ONLY, CONFIRM]);
+    assert.equal(lines.filter((l: string) => l === PARTS_ONLY).length, 1);
+    // With the build's link, the link line still comes last.
+    assert.deepEqual(BuyList.partsListText(platform, build, owned, issues, link).split('\n').slice(-3), [PARTS_ONLY, CONFIRM, `Open this build: ${link}`]);
+  }
+  // The builder's own words, the one constant its total card shows.
+  assert.equal(Engine.TOTAL_EXCLUDES, PARTS_ONLY);
+  // Every platform's starter build, its first line and Legal notice lines untouched.
+  for (const p of PLATFORMS) {
+    const s = baseSelection(p);
+    const b = toBuild(p, s);
+    const lines = BuyList.partsListText(p, b, ownedOf(s), issuesFor(p, b)).split('\n');
+    assert.deepEqual(lines.slice(-2), [PARTS_ONLY, CONFIRM], p.id);
+    assert.equal(lines.filter((l: string) => l === PARTS_ONLY).length, 1, p.id);
+  }
+});
+
+/** The words after the store link in a builder parts-list row's price (its price label, then its stock tag), each "· " piece as plain text. */
+function builderRowLabels(row: string): string[] {
+  const src = row.slice(row.indexOf('<span class="src">'));
+  assert.ok(src.includes('</a>'), row);
+  const after = src.slice(src.indexOf('</a>') + '</a>'.length).replace(/<span class="oos">(.*?)<\/span>/g, '$1');
+  const inside = after.slice(0, after.indexOf('</span>'));
+  assert.doesNotMatch(inside, /</, row);
+  return inside.split(/[\s ]·\s/).map((s) => s.trim()).filter(Boolean);
+}
+
+test('the copied parts list labels a hand-checked price with its day and a live sold-out price as Out of Stock; nothing else changes', () => {
+  const grip = (o: Offer, tail: string) => `Pistol grip: Acme Test grip, ${money(o.price)} at Faxon Firearms${tail}`;
+  const out = (o: Offer): Offer => ({ ...o, inStock: false });
+  const cases: [string, Offer, string][] = [
+    // Checked by hand: the builder's label and the day on file, in the brackets "(Estimate)" uses.
+    ['list price', LIST, ' (List Price Oct 1)'],
+    ['dated factory part', FACTORY_DATED, ' (Factory Part Oct 1)'],
+    ['list price, out of stock', out(LIST), ' (List Price Oct 1)'],
+    ['dated factory part, out of stock', out(FACTORY_DATED), ' (Factory Part Oct 1)'],
+    // A live price the store marked sold out, the builder's rule (isLiveOutOfStock).
+    ['live, out of stock', out(LIVE), ' (Out of Stock)'],
+    ["a holster's live base price, out of stock", out(FROM_LIVE), ' (Out of Stock)'],
+    // Estimates keep "(Estimate)" alone, sold out or not. An undated Factory Part reads as the builder row does,
+    // "Factory Part, Estimate" (owner, 2026-12-13, review W1; it was "(Estimate)" in the first round).
+    ['estimate', { ...SAMPLE, retailer: 'FAX' }, ' (Estimate)'],
+    ['estimate, out of stock', out({ ...SAMPLE, retailer: 'FAX' }), ' (Estimate)'],
+    ["a holster's estimated base price, out of stock", out({ ...SAMPLE, retailer: 'FAX', basis: 'from' as const }), ' (Estimate)'],
+    ['undated factory part', FACTORY_UNDATED, ' (Factory Part, Estimate)'],
+    ['undated factory part, out of stock', out(FACTORY_UNDATED), ' (Factory Part, Estimate)'],
+    // A live price in stock: nothing extra.
+    ['live, in stock', LIVE, ''],
+    ["a holster's live base price, in stock", FROM_LIVE, ''],
+  ];
+  const plain = stockSurfaces(LIVE).text.split('\n');
+  const at = plain.indexOf(grip(LIVE, ''));
+  assert.ok(at > 0, plain.join('\n'));
+  const link = 'https://example.test/?b=ar15~made-up';
+  for (const [name, o, tail] of cases) {
+    const { text, grip: g, platform, build, owned } = stockSurfaces(o);
+    assert.equal(bestOffer(g), o, name);
+    const lines = text.split('\n');
+    // That one line, exactly; the first line is the summary's total (the fixture prices differ); every other line as
+    // for the same build with the live price in stock.
+    assert.equal(lines[at], grip(o, tail), name);
+    assert.equal(lines[0], `My AR-15 build: ${money(totalOf(platform, build, owned.owned))} at the best prices we found`, name);
+    assert.deepEqual([...lines.slice(1, at), ...lines.slice(at + 1)], [...plain.slice(1, at), ...plain.slice(at + 1)], name);
+    assert.equal(text.match(/\(/g)?.length, (tail ? 1 : 0) + 1, `${name}: the barrel's "(Estimate)" and this one only`);
+    // The link line is unchanged and still last.
+    assert.equal(BuyList.partsListText(platform, build, owned, statesFor(platform, build).issues, link), `${text}\nOpen this build: ${link}`, name);
+    // The same words as the builder's parts-list row for the same offer (its label, then its stock tag), so a
+    // change to the builder's labels can't leave the copied list behind (review S1).
+    const words = builderRowLabels(stockSurfaces(o).row);
+    assert.ok(words.length <= 1, `${name}: ${words}`);
+    assert.equal(tail, words.length ? ` (${words[0]})` : '', name);
+  }
+  // The row reader itself finds each kind of label, so the check above can't pass empty.
+  assert.deepEqual(builderRowLabels(stockSurfaces(out(LIVE)).row), ['Out of Stock']);
+  assert.deepEqual(builderRowLabels(stockSurfaces(FACTORY_UNDATED).row), ['Factory Part, Estimate']);
+  assert.deepEqual(builderRowLabels(stockSurfaces(LIST).row), ['List Price Oct 1']);
+  assert.deepEqual(builderRowLabels(stockSurfaces(LIVE).row), []);
+
+  // The hand-checked prices on file (data/list-prices.json, which the nightly job never writes): each copies with the
+  // builder's own label and the day on file, read from the file so a new check day moves the test with it.
+  const filed = Object.values(RAW_LIST.parts);
+  assert.ok(filed.length > 0);
+  for (const f of filed) {
+    const o: Offer = { retailer: f.retailer, price: f.price, inStock: true, basis: f.basis, asOf: f.asOf };
+    const { text, grip: g } = stockSurfaces(o);
+    assert.equal(bestOffer(g), o, f.retailer);
+    const want = `${f.basis === 'list' ? 'List Price' : 'Factory Part'} ${shortDate(f.asOf)}`;
+    assert.equal(Ui.datedPriceLabel(o), want);
+    assert.equal(text.split('\n')[at], `Pistol grip: Acme Test grip, ${money(f.price)} at ${retailerName(f.retailer)} (${want})`);
+  }
+
+  // The words come from the builder's own constant and helper, never typed again here.
+  const src = readFileSync('src/partsList.ts', 'utf8');
+  for (const name of ['TOTAL_EXCLUDES', 'OUT_OF_STOCK_LABEL', 'isLiveOutOfStock', 'datedPriceLabel']) assert.match(src, new RegExp(`\\b${name}\\b`), name);
+  for (const words of ['Parts only', 'List Price', 'Factory Part', 'Out of Stock']) assert.ok(!src.includes(words), words);
 });
 
 /** The builder page as first drawn, for a build on the AR-15. */
@@ -10834,19 +10947,21 @@ test("the app's main landmark is focusable only once the skip link is used, and 
 });
 
 // Totals are parts only (owner-approved wording, 2026-12-10; D2 option A): one line under the builder's total and one
-// on every platform page's starter-builds line, from one constant, and nowhere else.
+// on every platform page's starter-builds line, from one constant. Since 2026-12-13 (owner, Q2 A) the copied parts
+// list carries it too, from the same constant; nowhere else.
 const TOTAL_EXCLUDES_TEXT = 'Parts only. Shipping, tax and any FFL transfer fee are extra.';
 
 test('the parts-only note is one owner-approved constant with that exact text', () => {
   assert.equal(Engine.TOTAL_EXCLUDES, TOTAL_EXCLUDES_TEXT);
   const src = readFileSync('src/engine.ts', 'utf8').replace(/\r\n/g, '\n');
   assert.ok(src.includes(`/** Owner-approved wording (2026-12-10). */\nexport const TOTAL_EXCLUDES = '${TOTAL_EXCLUDES_TEXT}';`), 'declared once with its comment');
-  // The words are written once in the site's source (the constant) and used only by the builder and the generated pages.
+  // The words are written once in the site's source (the constant) and used only by the builder, the copied parts list
+  // and the generated pages.
   const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? files(`${dir}/${e.name}`) : /\.(tsx?|css|html)$/.test(e.name) ? [`${dir}/${e.name}`] : []);
   const all = files('src');
   assert.deepEqual(all.filter((f) => readFileSync(f, 'utf8').includes(TOTAL_EXCLUDES_TEXT)), ['src/engine.ts']);
-  assert.deepEqual(all.filter((f) => readFileSync(f, 'utf8').includes('TOTAL_EXCLUDES')).sort(), ['src/BuilderPage.tsx', 'src/engine.ts', 'src/guides/render.ts']);
+  assert.deepEqual(all.filter((f) => readFileSync(f, 'utf8').includes('TOTAL_EXCLUDES')).sort(), ['src/BuilderPage.tsx', 'src/engine.ts', 'src/guides/render.ts', 'src/partsList.ts']);
 });
 
 test("the builder's total card says once, right under the total line, that the total is parts only", () => {
