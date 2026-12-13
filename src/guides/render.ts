@@ -182,8 +182,11 @@ function gridHtml(platform: Platform, c: PairChart & { columns: (p: Part) => str
       </table></div>`;
 }
 
-function chartHtml(platform: Platform, c: FitChart) {
-  const headingId = !('slot' in c) && c.columns ? `chart-${textId(c.heading)}` : '';
+/** A chart heading's id: the scrolling grids always carry one, and every chart does on a page with an "On This Page" list. */
+const chartId = (c: FitChart) => `chart-${textId(c.heading)}`;
+
+function chartHtml(platform: Platform, c: FitChart, listed: boolean) {
+  const headingId = listed || (!('slot' in c) && c.columns) ? chartId(c) : '';
   const body = 'slot' in c ? listHtml(acrossChart(c)) : c.columns ? gridHtml(platform, { ...c, columns: c.columns }, headingId) : listHtml(fitChart(platform, c.a, c.b, c.with));
   return `
     <section class="chart">
@@ -346,17 +349,19 @@ export function guidePage(g: Guide) {
   const crumb = esc(g.crumb ?? platform.name);
   // The link-preview picture: the card of the page the breadcrumb leads to (a model's page has its own), or the site's card.
   const image = home ? `/og/${home.pageId}.png` : '/og/site.png';
+  const listed = g.charts.length >= ON_PAGE_MIN;
   const body = `
   <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> › <a href="/faq/">FAQ</a> › ${home ? `<a href="/build/${platformSlug(home)}/">${crumb}</a>` : `<span>${crumb}</span>`}</nav>
   <article>
     <h1>${esc(g.h1)}</h1>
-    <p class="lede">${esc(g.lede)}</p>${legalNoticeHtml(raisesShortBarrelNotice(platform, guideBarrels(platform, g)))}
+    <p class="lede">${esc(g.lede)}</p>${legalNoticeHtml(raisesShortBarrelNotice(platform, guideBarrels(platform, g)))}${listed ? `
+    ${onPageHtml(g.charts.map((c) => ({ id: chartId(c), text: titleCase(c.heading) })))}` : ''}
     <section class="answers">
       <h2>The Short Answer</h2>
       <ul>${g.answers.map((a) => `<li>${a}</li>`).join('')}</ul>
       <a class="cta" href="${baseUrl(platform)}">Check Your Own ${esc(platform.name)} Build</a>
     </section>
-    ${g.charts.map((c) => chartHtml(platform, c)).join('')}
+    ${g.charts.map((c) => chartHtml(platform, c, listed)).join('')}
     <section>
       <h2>Parts Worth a Look</h2>
       <p class="muted">Our picks from the ${esc(platform.name)} catalog, with the lowest price we list${PRICES_READ_AT ? ` (prices last checked ${shortDate(PRICES_READ_AT)})` : ''}. Estimates are marked.</p>
@@ -467,6 +472,18 @@ const GENERAL_FAQ: { section: string; items: { q: string; a: string; link?: { te
 const FAQ_ITEMS = GENERAL_FAQ.flatMap((g) => g.items);
 /** Owner-approved wording (2026-12-12). */
 const ON_THIS_PAGE = 'On This Page';
+/** Guides and platform pages list their sections only when they have at least this many. */
+const ON_PAGE_MIN = 3;
+/**
+ * The "On This Page" list: each link is a section heading's own words, to that heading's id. Headings that repeat on a
+ * page would give two links the same words, so they stop the build instead.
+ */
+function onPageHtml(sections: { id: string; text: string }[]) {
+  const texts = sections.map((s) => s.text);
+  const ids = sections.map((s) => s.id);
+  if (new Set(texts).size !== texts.length || new Set(ids).size !== ids.length) throw new Error(`On This Page: headings repeat: ${texts.join(', ')}`);
+  return `<nav class="on-page" aria-labelledby="on-this-page"><h2 id="on-this-page">${ON_THIS_PAGE}</h2><ul class="guide-list cols">${sections.map((s) => `<li><a href="#${s.id}">${esc(s.text)}</a></li>`).join('')}</ul></nav>`;
+}
 const answerHtml = (f: (typeof FAQ_ITEMS)[number]) => {
   const html = esc(f.a);
   if (!f.link) return html;
@@ -489,7 +506,7 @@ export function indexPage() {
   <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> › <span>FAQ</span></nav>
   <h1>Frequently Asked Questions</h1>
   <p class="lede">How the site works, and straight answers to "will this fit?" for the most common pistol and rifle builds.</p>
-  <nav class="on-page" aria-labelledby="on-this-page"><h2 id="on-this-page">${ON_THIS_PAGE}</h2><ul class="guide-list cols">${headings.map((h) => `<li><a href="#${textId(h)}">${esc(h)}</a></li>`).join('')}</ul></nav>
+  ${onPageHtml(headings.map((h) => ({ id: textId(h), text: h })))}
   ${GENERAL_FAQ.map((g) => `
   <section>
     <h2 id="${textId(g.section)}">${esc(g.section)}</h2>
@@ -560,16 +577,19 @@ function starterListHtml(platform: Platform) {
   }).join('');
 }
 
+/** A platform page's slot sections: each slot that lists parts, with its heading's words and id. */
+const slotSections = (platform: PageView) =>
+  platform.slots.filter((s) => platform.parts.some((p) => p.slot === s.id)).map((s) => ({ slot: s, text: titleCase(s.name), id: textId(s.name) }));
+
 function slotTableHtml(platform: PageView) {
-  return platform.slots
-    .map((slot) => {
+  return slotSections(platform)
+    .map(({ slot, text, id }) => {
       const parts = partsByPrice(platform.parts.filter((p) => p.slot === slot.id));
-      if (!parts.length) return '';
       const prices = parts.map((p) => bestOffer(p)?.price).filter((n): n is number => n != null);
       const range = prices.length ? (prices[0] === prices[prices.length - 1] ? money(prices[0]) : `${money(prices[0])} to ${money(prices[prices.length - 1])}`) : '';
       return `
       <section class="slot">
-        <h3>${esc(titleCase(slot.name))}</h3>
+        <h3 id="${id}">${esc(text)}</h3>
         <p class="muted">${parts.length} option${parts.length > 1 ? 's' : ''}${range ? `, ${range}${estimatedCount(parts) ? ', some estimated' : ''}` : ''}.${slot.hint ? ` ${esc(slot.hint)}` : ''}</p>
         <div class="grid-wrap"><table class="parts">
           <tbody>${parts.map((p) => `
@@ -597,12 +617,14 @@ export function platformPage(platform: PageView) {
   const related = guides.length ? guides : GUIDES.filter((g) => platformOf(g.platform).maker === platform.maker).slice(0, 4);
   const others = PAGE_VIEWS.filter((p) => p.pageId !== platform.pageId);
   const { total: budget, note: budgetNote, estimates: budgetEstimates } = presetTotal(platform, 'budget');
+  const sections = slotSections(platform);
   const body = `
   <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> › <a href="/build/">Platforms</a> › <span>${esc(platform.name)}</span></nav>
   <article>
     <h1>${esc(platform.name)} Build Planner: Parts, Fit and Prices</h1>
     <p class="lede">${esc(platform.blurb)} ${platform.parts.length} parts from ${brands} brands, each checked for fit against the rest of your build, with prices compared across retailers.</p>${includesHtml(platform)}${legalNoticeHtml(raisesShortBarrelNotice(platform, platform.parts.filter((p) => p.slot === 'barrel')))}
-    <a class="cta" href="${baseUrl(platform)}">Open the ${esc(platform.name)} Builder</a>
+    <a class="cta" href="${baseUrl(platform)}">Open the ${esc(platform.name)} Builder</a>${sections.length >= ON_PAGE_MIN ? `
+    ${onPageHtml(sections)}` : ''}
     <section>
       <h2>Start from a Complete Build</h2>
       <p class="muted">Three ${esc(platform.name)} builds where every part already fits, from ${money(budget)}${budgetNote ? ` (${esc(budgetNote)})` : ''}.${budgetEstimates ? ` ${esc(budgetEstimates)}.` : ''} Open one in the builder and swap anything you like.</p>
