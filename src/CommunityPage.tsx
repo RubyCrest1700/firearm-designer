@@ -171,7 +171,7 @@ export function CommunityPage({ onOpen, onOpenStarter, onSave, onCopyLink, onCom
             <button className="btn primary" aria-describedby={tid} onClick={() => { noteScroll(); onOpen(b); }}>{OPEN_IN_BUILDER}</button>
             <button className="btn ghost" aria-describedby={tid} onClick={() => onSave(b.name, b.platform, sel)}>Save</button>
             <button className="btn ghost" aria-describedby={tid} onClick={() => onCopyLink(b)}>{linkText}</button>
-            <button className="btn ghost" aria-describedby={tid} onClick={() => { noteScroll(); onCompare({ kind: 'Community', name: b.name, platform: b.platform, selection: sel }); }}>Compare</button>
+            <button className="btn ghost" aria-describedby={tid} onClick={() => { noteScroll(); onCompare({ kind: 'Community', name: b.name, platform: b.platform, selection: sel, communityId: b.id }); }}>Compare</button>
             <button className="btn ghost" id={reportId(list, b.id)} aria-describedby={tid} onClick={() => setConfirmReport(asking)}>Report</button>
           </>
         )}

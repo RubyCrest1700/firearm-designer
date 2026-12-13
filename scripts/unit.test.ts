@@ -3023,7 +3023,7 @@ test('a late Community answer is dropped once the builder has changed, even when
   ].join('\n')));
   assert.equal(app.match(/linkedCommunity\(/g)?.length, 1, 'asked once, as the page opens');
   assert.equal(app.match(/linkedCommunityId\b/g)?.length, 2, 'the import and the one read');
-  assert.equal(app.match(/setCommunityOpen\(b\)/g)?.length, 2, 'sharing a build, and a confirmed Community link');
+  assert.equal(app.match(/setCommunityOpen\(b\)/g)?.length, 3, "sharing a build, a confirmed Community link, and a confirmed Community side from Compare's Open in Builder (openCompared)");
   // The address is still cleaned on open, `c` with it: the whole query goes.
   assert.ok(app.includes("  useBeforePaint(() => { if (shared) history.replaceState(null, '', location.pathname + (location.hash || '#build')); }, [shared]);"));
 });
@@ -6001,6 +6001,7 @@ test('every whole-build replace can be undone: starter chips, Clear Build, the m
     '    const back = undoAfter(toast === offered.current?.toast ? offered.current : null, draft, undo);',
     '    setDraft(next);',
     '    if (back) offerUndo(said, next, back);',
+    '    return next;',
     '  };',
   ].join('\n')));
   assert.ok(app.includes([
@@ -6018,7 +6019,9 @@ test('every whole-build replace can be undone: starter chips, Clear Build, the m
   assert.ok(app.includes(`onOpen={(b) => { replaceBuild(b.platform, selectionFromParts(b.platform, b.parts), openedText(b.name), null, b); go('build'); }}`), 'Community');
   assert.ok(app.includes(`onOpenStarter={(fb) => { replaceBuild(fb.platform.id, fb.selection, openedText(fb.name)); go('build'); }}`), 'starter cards');
   assert.ok(app.includes(`onOpen={(s) => { replaceBuild(s.platform, s.selection, openedText(s.name), s.id); go('build'); }}`), 'My Builds');
-  assert.ok(app.includes(`onOpen={(item) => { replaceBuild(item.platform, item.selection, openedText(item.name)); go('build'); }}`), 'Compare');
+  // Compare's goes through openCompared, which opens an unchanged saved build as itself (pinned in the Compare source tests).
+  assert.ok(app.includes('onOpen={openCompared}'), 'Compare');
+  assert.ok(app.includes(`    const next = replaceBuild(o.platform, o.selection, openedText(o.name), o.savedId);\n    go('build');\n`), 'Compare');
   // Six: the home page's saved builds open with the same line as My Builds (pinned in the home saved-builds tests).
   assert.equal(app.match(/replaceBuild\(/g)?.length, 6);
   assert.equal(app.match(/undoToast\(/g)?.length, 1, 'only where an Undo is offered');
@@ -7912,7 +7915,7 @@ test('a damaged Compare entry is dropped when the tab reloads, and the other sid
   }
   // Something kept that isn't a list reads as nothing chosen.
   for (const list of [7, 'ab', true, {}, { 0: sound, 1: sound }, sound, null]) assert.deepEqual(read(list), [null, null], JSON.stringify(list));
-  // Only the four things a side is made of are read: its source, name, platform and parts.
+  // Only what a side is made of is read: its source, name, platform and parts (and the ids of what it came from, tested with Compare's Open in Builder).
   assert.deepEqual(read([{ ...sound, extra: { deep: [1] } }, null]), [sound, null]);
   // The old ids still read as the current ones.
   assert.deepEqual(read([{ ...sound, platform: 'glock19', selection: { rsa: OLD_SLIM_SPRING } }])[0], { ...sound, platform: 'glock9', selection: { rsa: currentId(OLD_SLIM_SPRING) } });
@@ -16014,4 +16017,304 @@ test('every part the new guide sentences name is in the catalog, and fits the wa
     const onSlide = pairIssues('hellcat', { pistol: pro, slide: hcSlides[0], optic: o }, 'optic', 'slide').map((i) => i.severity);
     assert.deepEqual(onSlide, onPistol, o.id);
   }
+});
+
+/* ------------------------------------------------ Compare's Open in Builder keeps the build's source (PR 1, 2026-12-13 late night) */
+
+type SourcedItem = { kind: string; name: string; platform: string; selection: Selection; savedId?: string; communityId?: string };
+// Read through the module object, so these tests bundle before the names exist (tests first).
+const Sourced = CompareModule as unknown as {
+  compareOpen: (item: SourcedItem, saved: SavedBuild[]) => { platform: string; selection: Selection; name: string; savedId: string | null; communityId: string | null };
+  comparedCommunity: (id: string | null, opened: { platform: string; selection: Selection }, still: () => boolean, get?: (id: string) => Promise<CommunityBuild | undefined>) => Promise<CommunityBuild | null>;
+  sourceIds: (savedId?: string | null, communityId?: string | null) => { savedId?: string; communityId?: string };
+  storeCompare: (list: (SourcedItem | null)[]) => void;
+};
+/** Made up: a saved AR-15 build of the Budget parts. `savedAt` is only the field a saved build must have; nothing here reads the clock or a price. */
+const sourcedSaved = (more: Partial<SavedBuild> = {}): SavedBuild => ({ id: 's1', name: 'Range rifle', platform: 'ar15', savedAt: '2026-12-01T00:00:00.000Z', selection: presetSelection(ar15, 'budget'), ...more });
+
+/**
+ * Runs the whole app (treeAfter) at an address with this tab's Compare list and My Builds as given, and nothing else
+ * kept. Each step presses something in the tree; the last tree comes back. Everything the app touches in the browser
+ * is a stand-in, put back afterwards.
+ */
+function appRun(hash: string, compare: unknown, saved: unknown[], steps: ((tree: ReactElement[]) => void)[]) {
+  const names = ['location', 'sessionStorage', 'localStorage', 'window', 'history'] as const;
+  const had = names.map((n) => [n, Object.getOwnPropertyDescriptor(globalThis, n)] as const);
+  const set = (n: string, value: unknown) => Object.defineProperty(globalThis, n, { value, configurable: true, writable: true });
+  set('location', { pathname: '/', search: '', hash });
+  set('sessionStorage', { getItem: (k: string) => (k === Drafts.TAB_COMPARE_KEY ? JSON.stringify(compare) : null), setItem: noop, removeItem: noop });
+  set('localStorage', { getItem: (k: string) => (k === Store.SAVED_KEY ? JSON.stringify(saved) : null), setItem: noop, removeItem: noop });
+  set('window', { scrollTo: noop, scrollY: 0, addEventListener: noop, removeEventListener: noop });
+  set('history', { pushState: noop, replaceState: noop });
+  try {
+    return treeAfter(App as unknown as (p: object) => unknown, {}, steps);
+  } finally {
+    for (const [n, d] of had) if (d) Object.defineProperty(globalThis, n, d); else delete (globalThis as Record<string, unknown>)[n];
+  }
+}
+const builderIn = (tree: ReactElement[]) => { const b = tree.filter((e) => e.type === Builder.BuilderPage); assert.equal(b.length, 1); return b[0]; };
+const pressOpenOnSide = (i: number) => (tree: ReactElement[]) => {
+  const page = tree.filter((e) => e.type === ComparePage);
+  assert.equal(page.length, 1);
+  page[0].props.onOpen(page[0].props.items[i]);
+};
+
+test('Compare: a side put there from a saved build opens as that saved build only while it is unchanged; anything else opens as a plain build', () => {
+  const budget = presetSelection(ar15, 'budget');
+  const s = sourcedSaved();
+  const item: SourcedItem = { kind: 'My Builds', name: 'Range rifle', platform: 'ar15', selection: { ...budget }, savedId: 's1' };
+  const asSaved = { platform: 'ar15', selection: s.selection, name: 'Range rifle', savedId: 's1', communityId: null };
+  assert.deepEqual(Sourced.compareOpen(item, [s]), asSaved);
+  assert.equal(Sourced.compareOpen(item, [s]).selection, s.selection, "My Builds' own copy, as My Builds opens it");
+  assert.deepEqual(Sourced.compareOpen({ ...item, selection: Object.fromEntries(Object.entries(budget).reverse()) }, [s]).savedId, 's1', 'the same parts in another key order');
+  // Renamed in My Builds since: still that build, under the name My Builds has for it now (never a stored name).
+  assert.deepEqual(Sourced.compareOpen({ ...item, name: 'Old name' }, [sourcedSaved({ name: 'Renamed' })]), { ...asSaved, name: 'Renamed' });
+
+  // Changed or deleted since it was put into Compare, or never from My Builds: a plain build, as before, under the side's name.
+  const plain = { platform: 'ar15', selection: item.selection, name: 'Range rifle', savedId: null, communityId: null };
+  const otherBarrel = ar15.parts.find((p) => p.slot === 'barrel' && p.id !== budget.barrel)!.id;
+  const misses: [string, SavedBuild[]][] = [
+    ['another part since', [sourcedSaved({ selection: { ...budget, barrel: otherBarrel } })]],
+    ['a part removed since', [sourcedSaved({ selection: Object.fromEntries(Object.entries(budget).filter(([k]) => k !== 'barrel')) })]],
+    ['an owned mark since', [sourcedSaved({ selection: { ...budget, '+barrel': 'own' } })]],
+    ['a rail position since', [sourcedSaved({ selection: { ...budget, '@light': 'r45' } })]],
+    ['another platform', [sourcedSaved({ platform: 'ar10' })]],
+    ['deleted', []],
+    ['deleted, another saved build left', [sourcedSaved({ id: 's2' })]],
+  ];
+  for (const [why, saved] of misses) assert.deepEqual(Sourced.compareOpen(item, saved), plain, why);
+  const { savedId: _none, ...before } = item;
+  assert.deepEqual(Sourced.compareOpen(before, [s]), plain, 'a side stored before ids were kept');
+  for (const kind of ['Starter Build', 'Shared Link']) assert.deepEqual(Sourced.compareOpen({ ...before, kind }, [s]), plain, kind);
+
+  // A Community side: a plain build, with the id to check with the service. A side that is its saved build opens as that.
+  const fromCommunity: SourcedItem = { kind: 'Community', name: 'Range Day', platform: 'ar15', selection: budget, communityId: 'abc123def0' };
+  assert.deepEqual(Sourced.compareOpen(fromCommunity, [s]), { platform: 'ar15', selection: budget, name: 'Range Day', savedId: null, communityId: 'abc123def0' });
+  assert.deepEqual(Sourced.compareOpen({ ...item, communityId: 'abc123def0' }, [s]), asSaved, 'opened as the saved build, as from My Builds');
+  assert.deepEqual(Sourced.compareOpen({ ...item, communityId: 'abc123def0' }, []), { ...plain, communityId: 'abc123def0' });
+});
+
+test('Compare: a Community side becomes the open Community build only when the service confirms that same build and the builder has not changed', async () => {
+  const budget = presetSelection(ar15, 'budget');
+  const parts = selectionTokens(budget);
+  const opened = { platform: 'ar15', selection: budget };
+  // Made up: a Community build of the AR-15 Budget parts.
+  const build: CommunityBuild = { id: 'abc123def0', platform: 'ar15', name: 'Range Day', note: 'A note', parts, createdAt: '', votes: 3, clicks: 1 };
+  const asked: string[] = [];
+  const serve = (answer: CommunityBuild | undefined) => async (id: string) => { asked.push(id); return answer; };
+
+  assert.deepEqual(await Sourced.comparedCommunity('abc123def0', opened, () => true, serve(build)), build, 'name and all from the service');
+  assert.deepEqual(asked, ['abc123def0'], 'asked once, by the id');
+  // No id (a saved build, a starter, a shared link): nothing is asked.
+  assert.equal(await Sourced.comparedCommunity(null, opened, () => true, serve(build)), null);
+  assert.deepEqual(asked, ['abc123def0']);
+
+  // The builder changed while it was asked: checked when the answer comes, not before.
+  let moved = false;
+  assert.equal(await Sourced.comparedCommunity('abc123def0', opened, () => !moved, async () => { moved = true; return build; }), null, 'moved on while asked');
+  assert.equal(await Sourced.comparedCommunity('abc123def0', opened, () => false, serve(build)), null);
+
+  // Anything but that same build, or no answer: nothing, so the build stays a plain one.
+  const otherBarrel = ar15.parts.find((p) => p.slot === 'barrel' && p.id !== budget.barrel)!.id;
+  const misses: [string, CommunityBuild | undefined][] = [
+    ['removed', undefined],
+    ['another platform', { ...build, platform: 'ar10' }],
+    ['a part fewer', { ...build, parts: parts.slice(1) }],
+    ['another part in a slot', { ...build, parts: parts.map((id) => (id === budget.barrel ? otherBarrel : id)) }],
+    ['another build', { ...build, id: 'zzz123def0' }],
+  ];
+  for (const [why, answer] of misses) assert.equal(await Sourced.comparedCommunity('abc123def0', opened, () => true, serve(answer)), null, why);
+  assert.equal(await Sourced.comparedCommunity('abc123def0', opened, () => true, async () => { throw new Error('unreachable'); }), null, 'the service fails');
+  // Without a stand-in it is the #218 check (linkedCommunity: getBuild and its 10-second limit).
+  const src = readFileSync('src/Compare.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes([
+    'export async function comparedCommunity(id: string | null, opened: { platform: string; selection: Selection }, still: () => boolean, get = getBuild): Promise<CommunityBuild | null> {',
+    '  if (!id) return null;',
+    '  const build = await linkedCommunity(id, opened, get);',
+    '  return build && still() ? build : null;',
+    '}',
+  ].join('\n')));
+});
+
+test('Compare: stored sides keep a saved or Community id of the right shape, drop a junk one and keep the rest, and old sides read as before', () => {
+  const sound = { kind: 'My Builds', name: 'Range rifle', platform: 'ar15', selection: { barrel: 'ar-bbl-ba16', '@light': 'r45' } };
+  const read = (kept: unknown) => withTabKept(Drafts.TAB_COMPARE_KEY, kept, loadCompare);
+  assert.deepEqual(read([sound, sound]), [sound, sound], 'a side stored before ids were kept');
+  const mine = { ...sound, savedId: 'k3j9x0aa' };
+  const theirs = { ...sound, kind: 'Community', communityId: 'abc123def0' };
+  assert.deepEqual(read([mine, theirs]), [mine, theirs]);
+  assert.deepEqual(read([{ ...sound, savedId: 'x'.repeat(100), communityId: 'abc123def0' }])[0], { ...sound, savedId: 'x'.repeat(100), communityId: 'abc123def0' }, 'the saved id rule the tab already keeps (keptOpen)');
+  for (const savedId of [7, null, true, {}, ['k3j9x0aa'], '', 'x'.repeat(101)]) assert.deepEqual(read([{ ...sound, savedId }, mine]), [sound, mine], `savedId ${JSON.stringify(savedId)}`);
+  for (const communityId of [7, null, {}, ['abc123def0'], '', 'ABC123DEF0', 'abc123def', 'abc123def01', 'abc-23def0', ' abc123def0', '../abc123d'])
+    assert.deepEqual(read([{ ...sound, communityId }, theirs]), [sound, theirs], `communityId ${JSON.stringify(communityId)}`);
+  // A damaged side is still dropped whole, ids or not.
+  assert.deepEqual(read([{ ...mine, selection: 7 }, theirs]), [null, theirs]);
+  // What is stored reads back the same.
+  let written = '';
+  Object.defineProperty(globalThis, 'sessionStorage', { value: { setItem: (_k: string, v: string) => { written = v; } }, configurable: true });
+  try { Sourced.storeCompare([mine, theirs]); } finally { delete (globalThis as { sessionStorage?: unknown }).sessionStorage; }
+  assert.deepEqual(read(JSON.parse(written)), [mine, theirs]);
+  // Only the ids a side has: none is written as an empty field.
+  assert.deepEqual(Sourced.sourceIds(), {});
+  assert.deepEqual(Sourced.sourceIds(null, null), {});
+  assert.deepEqual(Sourced.sourceIds('s1', null), { savedId: 's1' });
+  assert.deepEqual(Sourced.sourceIds(undefined, 'abc123def0'), { communityId: 'abc123def0' });
+});
+
+test('Compare: each way onto the page carries the id of what it came from, where it knows it; a starter and a ?b= link carry none', async (t) => {
+  const budget = presetSelection(ar15, 'budget');
+  const s = sourcedSaved();
+  const chooser = (current: { platform: string; selection: Selection; name?: string; savedId?: string; communityId?: string }) => {
+    const page = treeAfter(ComparePage, { items: [null, null], onSet: noop, saved: [s], current, lastPlatform: 'ar15', onOpen: noop });
+    const el = page.filter((e) => typeof e.props.onPick === 'function' && typeof e.props.label === 'string')[0];
+    const picked: SourcedItem[] = [];
+    return { component: el.type as (p: object) => unknown, props: { ...el.props, onPick: (item: SourcedItem) => picked.push(item), onNote: noop }, picked };
+  };
+  const chip = (label: string) => (tree: ReactElement[]) => tree.find((e) => e.type === 'button' && e.props.children === label)!.props.onClick();
+  const firstOption = (tree: ReactElement[]) => tree.find((e) => e.type === 'button' && e.props.className === 'cmp-option')!.props.onClick();
+
+  // My Builds, the build in progress (open from My Builds and the Community page), and a starter.
+  const c = chooser({ platform: 'ar15', selection: budget, name: 'Range rifle', savedId: 's1', communityId: 'abc123def0' });
+  // Only a step that changes the chooser draws it again, so each pick is its own run (treeAfter).
+  treeAfter(c.component, c.props, [firstOption]);
+  treeAfter(c.component, c.props, [chip('Current Build'), firstOption]);
+  treeAfter(c.component, c.props, [chip('Starter Builds'), firstOption]);
+  assert.deepEqual(c.picked.slice(0, 2), [
+    { kind: 'My Builds', name: 'Range rifle', platform: 'ar15', selection: s.selection, savedId: 's1' },
+    { kind: 'Current Build', name: 'Range rifle', platform: 'ar15', selection: budget, savedId: 's1', communityId: 'abc123def0' },
+  ]);
+  assert.deepEqual(Object.keys(c.picked[2]).sort(), ['kind', 'name', 'platform', 'selection'], 'a starter');
+  // A build in progress opened from neither carries no id.
+  const plain = chooser({ platform: 'ar15', selection: budget });
+  treeAfter(plain.component, plain.props, [chip('Current Build'), firstOption]);
+  assert.deepEqual(Object.keys(plain.picked[0]).sort(), ['kind', 'name', 'platform', 'selection']);
+
+  // A pasted /c/ link: the id of the build the service found. A ?b= link: none.
+  await withFakeFetch(t, async () => ({ ok: true, status: 200, json: async () => ({ build: sentBuild('abc123def0') }) }), async () => {
+    const { component, props, picked } = linkChooser();
+    treeAfter(component, props, pasteSteps('https://example.test/c/abc123def0'));
+    await settle();
+    assert.equal(picked.length, 1);
+    assert.equal((picked[0] as SourcedItem).communityId, 'abc123def0');
+    assert.equal((picked[0] as SourcedItem).savedId, undefined);
+  });
+  await withFakeFetch(t, async () => { throw new Error('nothing is asked'); }, async (seen) => {
+    const { component, props, picked } = linkChooser();
+    treeAfter(component, props, [...pasteSteps(`https://example.test/?b=${encodeURIComponent(`ar15~${selectionTokens(budget).join('.')}`)}`)]);
+    assert.equal(seen.calls.length, 0);
+    assert.deepEqual(Object.keys(picked[0] as object).sort(), ['kind', 'name', 'platform', 'selection']);
+  });
+
+  // The Community page's Compare button: that build's id. Its starter cards' Compare: none.
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  t.after(() => {
+    if (had) Object.defineProperty(globalThis, 'window', had);
+    else delete (globalThis as { window?: unknown }).window;
+    forgetPlace();
+  });
+  Object.defineProperty(globalThis, 'window', { value: { scrollY: 0 }, configurable: true, writable: true });
+  CommunityView.rememberCommunity({ filter: 'all', builds: [sharedBuild('bbbbbbbbbb', 'glock9', 'Kept Glock')] });
+  const compared: SourcedItem[] = [];
+  const cards = treeAfter(CommunityView.CommunityPage, { ...communityProps, onCompare: (item: SourcedItem) => compared.push(item) }).filter((e) => e.type === BuildCard);
+  const press = (card: ReactElement) => elementsIn(card.props.actions).find((e) => e.type === 'button' && e.props.children === 'Compare')!.props.onClick();
+  press(cards.find((x) => x.props.title === 'Kept Glock')!);
+  press(cards.find((x) => x.props.className === 'starter')!);
+  assert.equal(compared[0].communityId, 'bbbbbbbbbb');
+  assert.deepEqual(Object.keys(compared[1]).sort(), ['kind', 'name', 'platform', 'selection'], 'a starter card');
+
+  // The app's two: My Builds' Compare (the saved id) and the builder's Compare (the open saved or Community build's id).
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(app.includes(`onCompare={(s) => addToCompare({ kind: 'My Builds', name: s.name, platform: s.platform, selection: s.selection, ...sourceIds(s.id) })}`));
+  assert.ok(app.includes("onCompare={() => addToCompare({ kind: 'Current Build', name: openSaved?.name ?? communityOpen?.name ?? `Your ${PLATFORMS.find((p) => p.id === platformId)?.name} build`, platform: platformId, selection: { ...selOf(platformId) }, ...sourceIds(openSaved?.id, communityOpen?.platform === platformId ? communityOpen.id : null) })}"));
+  assert.ok(app.includes('current={opened.has(platformId) && (partIds(selOf(platformId)).length || ownsAny(selOf(platformId))) ? { platform: platformId, selection: selOf(platformId), name: openSaved?.name, savedId: openSaved?.id, communityId: communityOpen?.platform === platformId ? communityOpen.id : undefined } : null}'));
+  // Ids are kept for the tab only: no link is made from a Compare side.
+  assert.doesNotMatch(readFileSync('src/Compare.tsx', 'utf8'), /shareUrl|savedId=|[?&]c=/);
+});
+
+test('Compare: Open in Builder opens an unchanged saved build as itself, so Save updates it; a changed or deleted one opens plain and Save adds a build', () => {
+  const s = sourcedSaved();
+  const other = sourcedSaved({ id: 's2', name: 'Other', selection: presetSelection(ar15, 'premium') });
+  const side = { kind: 'My Builds', name: 'Range rifle', platform: 'ar15', selection: s.selection, savedId: 's1' };
+
+  // Unchanged: open as that saved build ("My Builds · Range rifle", Save Changes), and Save updates it in place.
+  const asItself = appRun('#compare', [side, null], [s, other], [
+    pressOpenOnSide(0),
+    (tree) => {
+      const b = builderIn(tree);
+      assert.equal(b.props.openSaved?.id, 's1');
+      assert.equal(b.props.platformId, 'ar15');
+      assert.ok(Drafts.sameSelection(b.props.selection, s.selection));
+      assert.equal(b.props.communityOpen, null);
+      b.props.onSave('Range rifle', false);
+    },
+  ]);
+  assert.deepEqual(builderIn(asItself).props.savedNames, ['Range rifle', 'Other'], 'no copy made');
+  assert.equal(builderIn(asItself).props.openSaved?.id, 's1');
+
+  // Changed since it was compared, or deleted: a plain build, as before, and Save adds a new build.
+  const otherBarrel = ar15.parts.find((p) => p.slot === 'barrel' && p.id !== s.selection.barrel)!.id;
+  for (const [why, saved] of [['changed', [sourcedSaved({ selection: { ...s.selection, barrel: otherBarrel } }), other]], ['deleted', [other]]] as [string, SavedBuild[]][]) {
+    const plain = appRun('#compare', [side, null], saved, [
+      pressOpenOnSide(0),
+      (tree) => {
+        const b = builderIn(tree);
+        assert.equal(b.props.openSaved, null, why);
+        assert.ok(Drafts.sameSelection(b.props.selection, s.selection), `${why}: the side's own parts`);
+        b.props.onSave('Range rifle 2', false);
+      },
+    ]);
+    assert.deepEqual(builderIn(plain).props.savedNames, ['Range rifle 2', ...saved.map((x) => x.name)], why);
+  }
+
+  // Unchanged as before from My Builds and Home (both open with the saved id).
+  const fromMyBuilds = appRun('#saved', [null, null], [s, other], [
+    (tree) => tree.find((e) => e.type === SavedPage)!.props.onOpen(s),
+  ]);
+  assert.equal(builderIn(fromMyBuilds).props.openSaved?.id, 's1');
+});
+
+test('Compare: Open in Builder on a Community side opens a plain build at once and asks the service by its id; other sides ask nothing', async (t) => {
+  const answer = sentBuild('abc123def0');
+  const selection = selectionFromParts('ar15', answer.parts);
+  const theirs = { kind: 'Community', name: 'Build abc123def0', platform: 'ar15', selection, communityId: 'abc123def0' };
+  await withFakeFetch(t, async () => ({ ok: true, status: 200, json: async () => ({ build: answer }) }), async (seen) => {
+    const tree = appRun('#compare', [theirs, { ...theirs, kind: 'Starter Build', communityId: undefined }], [], [pressOpenOnSide(0)]);
+    const b = builderIn(tree);
+    assert.equal(b.props.communityOpen, null, 'a plain build until the service confirms it');
+    assert.equal(b.props.openSaved, null);
+    assert.ok(Drafts.sameSelection(b.props.selection, selection));
+    await settle();
+    assert.equal(seen.calls.length, 1);
+    assert.match(seen.calls[0].url, /\/api\/builds\/abc123def0$/);
+    seen.calls.length = 0;
+    appRun('#compare', [theirs, { ...theirs, kind: 'Starter Build', communityId: undefined }], [], [pressOpenOnSide(1)]);
+    await settle();
+    assert.equal(seen.calls.length, 0, 'no id, nothing asked');
+  });
+
+  // The confirmed build is put in only while the builder is as the open left it (the same count as a Community link), and
+  // an Undo on offer still goes back past it.
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(app.includes([
+    '  const openCompared = (item: CompareItem) => {',
+    '    const o = compareOpen(item, saved);',
+    '    const next = replaceBuild(o.platform, o.selection, openedText(o.name), o.savedId);',
+    "    go('build');",
+    '    moves.current = drawCount(moves.current, next);',
+    '    const asked = moves.current.n;',
+    '    void comparedCommunity(o.communityId, o, () => moves.current.n === asked).then((b) => {',
+    '      if (!b) return;',
+    '      setCommunityOpen(b);',
+    '      if (offered.current?.after === next) offered.current = { ...offered.current, after: { ...next, community: b } };',
+    '    });',
+    '  };',
+  ].join('\n')));
+  assert.ok(app.includes('onOpen={openCompared}'));
+  assert.equal(app.match(/openCompared\b/g)?.length, 2);
+  // The count the open is asked at is the one its own draw leaves: drawCount keeps it for a draft with the same four parts.
+  const start: Draft = { platform: 'glock9', selections: {}, openSavedId: null, community: null };
+  const { next } = replaceDraft(start, 'ar15', selection);
+  const ahead = Drafts.drawCount({ draft: start, n: 4 }, next);
+  assert.equal(ahead.n, 5);
+  assert.equal(Drafts.drawCount(ahead, { platform: next.platform, selections: next.selections, openSavedId: next.openSavedId, community: next.community }), ahead, 'the draw after the open');
 });
