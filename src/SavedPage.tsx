@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { PLATFORMS } from './data';
 import { money, ownedOf, ownsAny, partIds, partsLabel } from './engine';
-import { buildOf, estimatedOf, priceChanges, totalParts, type SavedBuild } from './store';
+import { buildOf, estimatedOf, priceChanges, totalParts, unpricedOf, type SavedBuild } from './store';
 import { totalSeries } from './data/history';
 import { PriceChart } from './PriceChart';
 import { ALERTS_BEHIND, type AlertSignup } from './alerts';
@@ -122,9 +122,10 @@ function PriceSinceSaved({ s }: { s: SavedBuild }) {
   const { build, platform } = buildOf(s.platform, s.selection);
   const { owned } = ownedOf(s.selection);
   const chart = <PriceChart points={totalSeries(totalParts(platform, build, owned), s.savedAt.slice(0, 10))} label="Build Total Since You Saved It" />;
-  // An estimate isn't compared, so "same price" can't be said of a build that has one still to buy.
-  const estimated = estimatedOf(platform, build, owned) > 0;
-  if (Math.abs(drop) < 1) return <>{!estimated && <p className="since-saved flat">Same price as when you saved it</p>}{chart}</>;
+  // An estimate isn't compared, and neither is a part that has lost its price, so "same price" can't be said of a build
+  // that has either still to buy.
+  const uncompared = estimatedOf(platform, build, owned) > 0 || unpricedOf(platform, build, owned) > 0;
+  if (Math.abs(drop) < 1) return <>{!uncompared &&<p className="since-saved flat">Same price as when you saved it</p>}{chart}</>;
   return (
     <div className={'since-saved ' + (drop > 0 ? 'down' : 'up')}>
       {chart}

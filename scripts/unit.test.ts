@@ -14757,9 +14757,11 @@ test("the rail-position slider reads as the drawing's own words, \"<n> inches fr
   assert.ok(sliders[0].includes(' aria-label="Weapon light distance from the receiver"'), sliders[0]);
   assert.ok(sliders[0].includes(' aria-valuetext="7.5 inches from the receiver"'), sliders[0]);
   assert.ok(html.includes('<span>7.5&quot; from receiver</span>'), 'the visible words stay');
-  // One helper says it for both the drawing and the slider: the phrase is written once under src/.
+  // One helper says it for both the drawing and the slider: the phrase is written once under src/ (comments aside;
+  // types.ts describes the field in these words).
   for (const f of readdirSync('src', { recursive: true }).map(String).filter((x) => /\.(tsx?)$/.test(x))) {
-    const count = (readFileSync(`src/${f}`, 'utf8').match(/inches from the receiver/g) ?? []).length;
+    const code = readFileSync(`src/${f}`, 'utf8').split(/\r?\n/).filter((l) => !/^\s*(\/\*\*|\*|\/\/)/.test(l)).join('\n');
+    const count = (code.match(/inches from the receiver/g) ?? []).length;
     assert.equal(count, f.replace(/\\/g, '/') === 'data/addons.ts' ? 1 : 0, f);
   }
   assert.ok(readFileSync('src/Blueprint.tsx', 'utf8').includes('${mv ? `, ${fromReceiverText(mv.at)}. Arrow keys move it along the rail` : \'\'}'));

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { calloutScale } from './callouts';
-import { mountsFor } from './data/addons';
+import { fromReceiverText, mountsFor } from './data/addons';
 import { AR_PROFILES, type ArPiece } from './data/arProfiles';
 import { OPTIC_PROFILES } from './data/opticProfiles';
 import { IRON_PROFILES } from './data/ironProfiles';
@@ -3126,7 +3126,7 @@ export function Blueprint({ platform, build, place, states, active, onPick, onHo
             className={cls + (mv ? ' movable' : '') + (dragging === slot.id ? ' dragging' : '')}
             role="button"
             tabIndex={0}
-            aria-label={`${numberOf.get(slot.id)}. ${slot.name}${part ? `: ${part.brand} ${part.name}` : ', empty'}${fitWords?.[slot.id] ? `, ${fitWords[slot.id]}` : ''}${mv ? `, ${mv.at} inches from the receiver. Arrow keys move it along the rail` : ''}`}
+            aria-label={`${numberOf.get(slot.id)}. ${slot.name}${part ? `: ${part.brand} ${part.name}` : ', empty'}${fitWords?.[slot.id] ? `, ${fitWords[slot.id]}` : ''}${mv ? `, ${fromReceiverText(mv.at)}. Arrow keys move it along the rail` : ''}`}
             onClick={() => { if (dragged.current) { dragged.current = false; return; } onPick(slot.id); }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(slot.id); }
