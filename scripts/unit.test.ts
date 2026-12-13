@@ -15461,3 +15461,128 @@ test('plate with no optic: no note when the optic is the builder\'s own unlisted
   assert.deepEqual(factsOf({ kind: 'Saved', name: 'A', platform: 'glock9', selection: own }).issues.filter((i) => i.message === PLATE_NOTE_TEXT), []);
   assert.equal(factsOf({ kind: 'Saved', name: 'A', platform: 'glock9', selection: removed }).issues.filter((i) => i.message === PLATE_NOTE_TEXT).length, 1);
 });
+
+// ---- Guide claims match the catalog (guide/catalog-claims; owner-approved 2026-12-13, Q3 A) ----
+import { acrossChart } from '../src/guides/render';
+import type { AcrossChart } from '../src/guides/content';
+
+const claimGuide = (slug: string) => GUIDES.find((g) => g.slug === slug)!;
+const claimPlatform = (id: string) => PLATFORMS.find((p) => p.id === builderIdOf(id))!;
+const claimPart = (platform: string, id: string) => claimPlatform(platform).parts.find((p) => p.id === id);
+/** The issues a build raises that involve both slots and aren't notes: the ones a fit chart cell shows as Check or Won't fit. */
+const pairIssues = (platform: string, build: Record<string, Part>, a: string, b: string) =>
+  claimPlatform(platform).rules(build).filter((i) => i.severity !== 'info' && i.slots.includes(a) && i.slots.includes(b));
+
+const LIGHT_COLUMNS = [
+  'Glock 17 / 19 / 26 / 34', 'Glock 45 / 19X / 47', 'Glock 43X / 48 Rail Frame', 'Glock 43X / 48 Standard Frame', 'Sig P320', 'Sig P365 and P365XL',
+  'Hellcat 3"', 'Hellcat Pro', 'S&W M&P 2.0', 'Glock 20 / 21',
+];
+
+test('the pistol light chart has a column for every pistol builder that lists a light, and a row for every light any of them lists', () => {
+  const g = claimGuide('pistol-weapon-light-compatibility');
+  const chart = g.charts.find((c): c is AcrossChart => 'slot' in c && c.slot === 'light')!;
+  assert.deepEqual(chart.models.map((m) => m.label), LIGHT_COLUMNS);
+  // The four new columns, each on its own builder, checked with the part that carries the rail.
+  assert.deepEqual(chart.models.slice(6), [
+    { label: 'Hellcat 3"', platform: 'hellcat', with: ['hc-3'] },
+    { label: 'Hellcat Pro', platform: 'hellcat', with: ['hc-pro'] },
+    { label: 'S&W M&P 2.0', platform: 'mp2', with: ['mp-fs'] },
+    { label: 'Glock 20 / 21', platform: 'glock20', with: ['gl-frame-g4'] },
+  ]);
+  for (const m of chart.models) for (const id of m.with ?? []) assert.ok(claimPart(m.platform, id), `${m.label}: ${id}`);
+  // Every pistol builder that lists a light has a column.
+  const withLights = PLATFORMS.filter((p) => p.family === 'Pistol' && p.parts.some((x) => x.slot === 'light')).map((p) => p.id).sort();
+  assert.deepEqual([...new Set(chart.models.map((m) => builderIdOf(m.platform)))].sort(), withLights);
+  // Every light those builders list is a row, the Hellcat's TLR-7 Sub included.
+  const lights = new Set(PLATFORMS.filter((p) => p.family === 'Pistol').flatMap((p) => p.parts.filter((x) => x.slot === 'light').map((x) => x.id)));
+  const rows = acrossChart(chart);
+  assert.deepEqual(rows.map((r) => r.part.id).sort(), [...lights].sort());
+  const verdicts = (id: string) => Object.fromEntries(rows.find((r) => r.part.id === id)!.groups.flatMap((gr) => gr.labels.map((l) => [l, gr.verdict])));
+  // The Hellcat TLR-7 Sub fits the 3" Hellcat's own rail and nothing else; the 3" Hellcat takes no other light.
+  assert.deepEqual(Object.entries(verdicts('p-light-tlr7sub-h')).filter(([, v]) => v === 'ok').map(([l]) => l), ['Hellcat 3"']);
+  for (const r of rows) if (r.part.id !== 'p-light-tlr7sub-h') assert.equal(verdicts(r.part.id)['Hellcat 3"'], 'error', r.part.id);
+  // Each new column agrees with its own builder: the lights that builder lists for that pistol fit there.
+  const OWN_LIGHTS: Record<string, string[]> = {
+    'Hellcat 3"': ['p-light-tlr7sub-h'],
+    'Hellcat Pro': ['p-light-tlr7sub-p'],
+    'S&W M&P 2.0': ['p-light-tlr7a', 'p-light-x300'],
+    'Glock 20 / 21': ['p-light-tlr7a', 'p-light-x300'],
+  };
+  for (const m of chart.models.slice(6)) {
+    assert.deepEqual(OWN_LIGHTS[m.label].filter((id) => claimPart(m.platform, id)), OWN_LIGHTS[m.label], `${m.label}: listed by its builder`);
+    for (const id of OWN_LIGHTS[m.label]) assert.equal(verdicts(id)[m.label], 'ok', `${m.label}: ${id}`);
+  }
+  // The page shows every column name and every row.
+  const html = guidePage(g);
+  for (const l of LIGHT_COLUMNS) assert.ok(html.includes(htmlEsc(l)), l);
+  for (const r of rows) assert.ok(html.includes(`<h3>${htmlEsc(r.part.name.startsWith(r.part.brand) ? r.part.name : `${r.part.brand} ${r.part.name}`)}</h3>`), r.part.id);
+  assert.ok(html.includes('<h3>Streamlight TLR-7 Sub, Springfield Hellcat</h3>'));
+});
+
+/** Each replaced guide sentence, word for word, and what replaced it (owner-approved 2026-12-13, Q3 A). */
+const GUIDE_SENTENCES: { slug: string; old: string; now: string }[] = [
+  { slug: 'sig-p320-red-dot-compatibility',
+    old: '<b>RMR-footprint optics</b> like the Holosun 407C and 507C need an RMR adapter plate, about $40.',
+    now: '<b>RMR-footprint optics</b> like the Holosun 407C and 507C need an RMR adapter plate on Sig\'s optic-ready slides, about $40. ZEV\'s RMR-cut slides take them directly, and Romeo1Pro-footprint optics don\'t fit those.' },
+  { slug: 'hellcat-red-dot-compatibility',
+    old: 'The <b>Apex Hellcat slide</b> is cut for Holosun K optics directly, and takes Shield RMSc optics too.',
+    now: 'The <b>True Precision Axiom slide</b> we list has the same RMSc cut, so the same dots fit it.' },
+];
+
+test('the P320 and Hellcat red dot guides lose the sentences the catalog contradicts and carry the approved ones', () => {
+  for (const s of GUIDE_SENTENCES) {
+    const g = claimGuide(s.slug);
+    assert.ok(!g.answers.includes(s.old), `${s.slug}: old sentence gone`);
+    assert.equal(g.answers.filter((a) => a === s.now).length, 1, `${s.slug}: new sentence once`);
+    const html = guidePage(g);
+    assert.ok(!html.includes(s.old), `${s.slug}: old sentence not on the page`);
+    assert.ok(html.includes(`<li>${s.now}</li>`), `${s.slug}: new sentence on the page`);
+  }
+  // The Hellcat's slide chart says "slide": the catalog lists one.
+  const intros = claimGuide('hellcat-red-dot-compatibility').charts.map((c) => c.intro);
+  assert.ok(intros.includes('The same optics on the aftermarket Pro-length slide.'));
+  assert.ok(!intros.includes('The same optics on the aftermarket Pro-length slides.'));
+  // No guide answer still names the Apex Hellcat slide.
+  for (const g of GUIDES) for (const a of g.answers) assert.doesNotMatch(a, /Apex Hellcat slide/, g.slug);
+});
+
+test('every part the new guide sentences name is in the catalog, and fits the way the sentence says', () => {
+  // P320: the Holosun 407C and 507C are listed, RMR footprint.
+  const holosun = ['p-opt-407c', 'p-opt-507c'].map((id) => claimPart('p320', id)!);
+  assert.deepEqual(holosun.map((p) => [p.brand, p.name, p.attrs.footprint]), [['Holosun', 'HS407C X2', 'rmr'], ['Holosun', 'HS507C X2', 'rmr']]);
+  const slides = claimPlatform('p320').parts.filter((p) => p.slot === 'slide');
+  const optics = claimPlatform('p320').parts.filter((p) => p.slot === 'optic');
+  const sigReady = slides.filter((s) => s.brand === 'Sig Sauer' && s.attrs.cut !== 'none');
+  const zev = slides.filter((s) => s.brand === 'ZEV');
+  assert.ok(sigReady.length > 0);
+  assert.deepEqual(zev.map((s) => s.attrs.cut), ['rmr', 'rmr', 'rmr'], "ZEV's slides are RMR-cut");
+  assert.ok(zev.every((s) => s.name.includes('RMR Cut')));
+  const r1p = optics.filter((o) => o.attrs.footprint === 'romeo1pro');
+  assert.ok(r1p.length > 0);
+  for (const o of holosun) {
+    // On Sig's optic-ready slides they need a plate (a Check, about $40); on ZEV's RMR-cut slides they mount directly.
+    for (const s of sigReady) {
+      const iss = pairIssues('p320', { slide: s, optic: o }, 'slide', 'optic');
+      assert.deepEqual(iss.map((i) => i.severity), ['warn'], `${s.id} ${o.id}`);
+      assert.match(iss[0].message, /RMR adapter plate \(about \$40\)/);
+    }
+    for (const s of zev) assert.deepEqual(pairIssues('p320', { slide: s, optic: o }, 'slide', 'optic'), [], `${s.id} ${o.id}`);
+  }
+  // Romeo1Pro-footprint optics don't fit ZEV's RMR-cut slides.
+  for (const s of zev) for (const o of r1p) assert.deepEqual(pairIssues('p320', { slide: s, optic: o }, 'slide', 'optic').map((i) => i.severity), ['error'], `${s.id} ${o.id}`);
+
+  // Hellcat: the one slide listed is True Precision's Axiom, with the factory OSP's RMSc cut; no Apex slide is listed.
+  const hcSlides = claimPlatform('hellcat').parts.filter((p) => p.slot === 'slide');
+  assert.deepEqual(hcSlides.map((s) => [s.id, s.brand, s.attrs.cut]), [['hc-slide-tp', 'True Precision', 'rmsc']]);
+  assert.ok(hcSlides[0].name.startsWith('Axiom '));
+  assert.ok(!hcSlides.some((s) => s.brand === 'Apex Tactical'));
+  const pistols = claimPlatform('hellcat').parts.filter((p) => p.slot === 'pistol');
+  assert.ok(pistols.every((p) => p.attrs.cut === 'rmsc'));
+  // "The same dots fit it": every optic gets the same verdict on the Axiom slide as on the factory Hellcat Pro.
+  const pro = claimPart('hellcat', 'hc-pro')!;
+  for (const o of claimPlatform('hellcat').parts.filter((p) => p.slot === 'optic')) {
+    const onPistol = pairIssues('hellcat', { pistol: pro, optic: o }, 'optic', 'pistol').map((i) => i.severity);
+    const onSlide = pairIssues('hellcat', { pistol: pro, slide: hcSlides[0], optic: o }, 'optic', 'slide').map((i) => i.severity);
+    assert.deepEqual(onSlide, onPistol, o.id);
+  }
+});
