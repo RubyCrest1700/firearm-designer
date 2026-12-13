@@ -352,6 +352,24 @@ export function ChangeChip({ part, long }: { part: Part; long?: boolean }) {
   );
 }
 
+/** Owner-approved wording (2026-12-13). */
+const SINCE_SAVED = ' since saved';
+/** Owner-approved wording (2026-12-13). */
+const WHEN_SAVED = ' when saved';
+
+/**
+ * A part's price move since its saved build was saved (store.ts savedRows), on a builder row while that build is open, in
+ * place of ChangeChip. The words are visible, so a screen reader needs nothing hidden.
+ */
+export function SinceSavedChip({ was, now }: { was: number; now: number }) {
+  const by = was - now;
+  return (
+    <span className={'change-chip ' + (by > 0 ? 'down' : 'up')} title={money(was) + WHEN_SAVED}>
+      {by > 0 ? '↓' : '↑'} {money(Math.abs(by))}{SINCE_SAVED}
+    </span>
+  );
+}
+
 /** The event every drawer sends on the document as it opens. The app listens, to clear a link toast (toastAfterChange). */
 export const DRAWER_OPEN = 'drawer-open';
 

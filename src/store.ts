@@ -221,6 +221,22 @@ export function priceChanges(s: SavedBuild): { changes: PriceChange[]; drop: num
   return { changes, drop: changes.reduce((sum, c) => sum + c.was - c.now, 0) };
 }
 
+/** A part of a saved build, by slot, and its move since saving when it's big enough to show (worthShowing). */
+export interface SavedRow { id: string; change?: PriceChange }
+
+/**
+ * What the builder's rows show while a saved build is open: each slot's part in the saved build, with priceChanges' own
+ * figures for the ones that moved enough to show (the toast's rule, droppedBuilds). A row whose part is listed here with a
+ * change shows it in place of the 30-day chip; every other row keeps its 30-day chip, as on any build.
+ */
+export function savedRows(s: SavedBuild): Record<string, SavedRow> {
+  const { build } = buildOf(s.platform, s.selection);
+  const moved = new Map(priceChanges(s).changes.filter((c) => worthShowing(c.was, c.now)).map((c) => [c.part.id, c]));
+  const rows: Record<string, SavedRow> = {};
+  for (const [slot, part] of Object.entries(build)) if (part) rows[slot] = moved.has(part.id) ? { id: part.id, change: moved.get(part.id) } : { id: part.id };
+  return rows;
+}
+
 /** Saved builds that cost less now than when they were saved. */
 export const droppedBuilds = (list: SavedBuild[]) => list.filter((s) => { const { drop, changes } = priceChanges(s); return drop > 0 && changes.some((c) => worthShowing(c.was, c.now)); });
 

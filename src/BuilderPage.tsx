@@ -7,7 +7,7 @@ import type { Offer } from './types';
 import type { RegionState } from './Blueprint';
 import { Blueprint, useDrawings } from './drawings';
 import { buildStatus, missingCount, missingText, nextPartLabel, nextRequired, partsCountText, statesFor } from './status';
-import { TIER_LABEL, estimatedOf, totalOf, unpricedOf, type SavedBuild } from './store';
+import { TIER_LABEL, estimatedOf, savedRows, totalOf, unpricedOf, type SavedBuild, type SavedRow } from './store';
 import { type CommunityBuild } from './community';
 import { awarenessFor, type Aware } from './awareness';
 import { buildWeight, formatWeight } from './weight';
@@ -20,7 +20,7 @@ import { OwnedFinder } from './OwnedFinder';
 import { Picker } from './Picker';
 import { useLinkLabel } from './sendLink';
 import { scrollBehavior } from './nav';
-import { ChangeChip, FitTag, datedPriceLabel, fitWord, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, focusById, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
+import { ChangeChip, FitTag, SinceSavedChip, datedPriceLabel, fitWord, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, focusById, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
 
 export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, savedNames, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts, shareLink, onSlotUndo }: {
   platformId: string; startPart: Part | null; setPlatformId: (id: string) => void; selection: Selection; setSelection: (s: Selection) => void;
@@ -93,6 +93,8 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
   const total = totalOf(platform, build, owned.owned);
   const noPrice = noPriceNote(unpricedOf(platform, build, owned.owned));
   const estimates = estimateNote(estimatedOf(platform, build, owned.owned));
+  // While a saved build of this builder is open, its parts' rows show the change since it was saved (My Builds' figures).
+  const sinceSaved = openSaved && openSaved.platform === platform.id ? savedRows(openSaved) : undefined;
   const ownsSome = owned.owned.size + owned.other.size > 0;
   const chosen = platform.slots.filter((s) => build[s.id] || owned.other.has(s.id)).length;
   // The Start Over choices close when the build is cleared or the platform changes, so they aren't standing open on the next build.
@@ -225,7 +227,7 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
             <p className="hint">{zoom ? 'Zoomed in. Swipe the drawing sideways to see the rest, or tap a part to change it. ' : ''}{chosen === 0 ? 'Blank build. Pick parts from the list or click any part on the drawing, or start from a ready-made build above.' : Object.keys(mounts).length ? 'Select any part to change it. Drag a light, laser or grip along the rail to move it; pick its side in the parts list. Parts on the left side show as dashed lines.' : 'Select any part on the drawing or in the list to change it. The drawing updates with every part you choose.'}</p>
           </div>
           <PartsList platform={platform} build={build} issues={issues} states={states} hover={hover} onHover={setHover} onOpen={setOpenSlot} onRemove={remove}
-            mounts={mounts} onMount={setMount} owned={owned} onToggleOwn={toggleOwn} onBuyClick={onBuyClick} />
+            mounts={mounts} onMount={setMount} owned={owned} onToggleOwn={toggleOwn} onBuyClick={onBuyClick} sinceSaved={sinceSaved} />
           <Summary
             key={platform.id}
             platform={platform} build={build} issues={issues} aware={awarenessFor(platform, build)} states={states} status={status} total={total}
@@ -399,11 +401,13 @@ export const ownHint = (own: boolean) => (own ? "Count this part's price in the 
 /** The id of the row's hidden copy of that tooltip, which describes the button with the part's name. */
 export const ownHintId = (slotId: string) => `${titleId('row', slotId)}-hint`;
 
-export function PartsList({ platform, build, issues, states, hover, onHover, onOpen, onRemove, mounts, onMount, owned, onToggleOwn, onBuyClick }: {
+export function PartsList({ platform, build, issues, states, hover, onHover, onOpen, onRemove, mounts, onMount, owned, onToggleOwn, onBuyClick, sinceSaved }: {
   platform: Platform; build: Build; issues: Issue[]; states: Record<string, RegionState>; hover: string | null;
   onHover: (s: string | null) => void; onOpen: (s: string) => void; onRemove: (s: string) => void;
   mounts: Record<string, Resolved>; onMount: (slot: string, side: Side, at: number) => void;
   owned: Owned; onToggleOwn: (s: string) => void; onBuyClick?: () => void;
+  /** The open saved build's parts by slot (savedRows): their rows show the change since saving instead of the 30-day one. */
+  sinceSaved?: Record<string, SavedRow>;
 }) {
   return (
     <section className="card parts" aria-label="Parts list">
@@ -422,6 +426,8 @@ export function PartsList({ platform, build, issues, states, hover, onHover, onO
               const own = owned.owned.has(slot.id);
               const other = owned.other.has(slot.id);
               const rowIssues = slotIssues(issues, slot.id);
+              // A part the open saved build was saved with, and moved enough since: its change since saving in place of the 30-day one.
+              const since = part && sinceSaved?.[slot.id]?.id === part.id ? sinceSaved[slot.id].change : undefined;
               return (
                 <li key={slot.id} className={'part-row ' + (other ? 'other' : states[slot.id]) + (own ? ' owned' : '') + (hover === slot.id ? ' hover' : '')}
                   onMouseEnter={() => onHover(slot.id)} onMouseLeave={() => onHover(null)}>
@@ -440,7 +446,7 @@ export function PartsList({ platform, build, issues, states, hover, onHover, onO
                   <span className="part-price">
                     {other ? <span className="src owned-note">You Own It</span>
                       : own && offer ? <><s className="amt dim">{money(offer.price)}</s><span className="src owned-note">You Own It</span></>
-                      : offer ? <><span className="amt">{money(offer.price)}</span><span className="src">{part && <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />}{label ? `\u00a0· ${label}` : ''}<OutOfStockTag offer={offer} /></span>{part && <ChangeChip part={part} />}</> : <span className="amt dim">—</span>}
+                      : offer ? <><span className="amt">{money(offer.price)}</span><span className="src">{part && <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />}{label ? `\u00a0· ${label}` : ''}<OutOfStockTag offer={offer} /></span>{part && (since ? <SinceSavedChip was={since.was} now={since.now} /> : <ChangeChip part={part} />)}</> : <span className="amt dim">—</span>}
                     {part && (<>
                       <button className={'own-btn' + (own ? ' on' : '')} aria-pressed={own} aria-describedby={`${titleId('row', slot.id)} ${ownHintId(slot.id)}`} onClick={() => onToggleOwn(slot.id)}
                         title={ownHint(own)}>
