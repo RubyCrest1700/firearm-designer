@@ -174,6 +174,8 @@ export async function sharePage(request, env) {
 
   const index = await priceIndex();
   const { title, description, priced, notice } = describe(index, platform, parts, name, note);
-  const target = `${SITE}/?b=${encodeURIComponent(`${platform}~${parts.join('.')}`)}`;
+  // A /c/ link also names its Community build, so the site can open it as that build (linkedCommunityId in
+  // src/draft.ts). The id is the path's own 10 letters or digits; page() escapes the & in its attributes.
+  const target = `${SITE}/?b=${encodeURIComponent(`${platform}~${parts.join('.')}`)}${community ? `&c=${community[1]}` : ''}`;
   return html({ title, description, image, url: url.href, target, priced, notice });
 }

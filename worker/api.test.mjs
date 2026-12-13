@@ -247,6 +247,72 @@ test('a share link for any build names its platform and best-price total', async
   assert.equal(meta(r.text, 'og:image'), 'https://dropinbuilds.com/og/glock9.png');
   assert.equal(meta(r.text, 'twitter:card'), 'summary_large_image');
   assert.match(r.text, /url=https:\/\/dropinbuilds\.com\/\?b=glock9~g19-frame-g5\.g-fcg-apex5\.g19-slide-mos\.at-light-r45/);
+  // Strictly, as a browser reads each place: a /b/ link names no Community build.
+  const want = 'https://dropinbuilds.com/?b=glock9~g19-frame-g5.g-fcg-apex5.g19-slide-mos.at-light-r45';
+  assert.deepEqual(redirectTargets(r.text), { refresh: want, link: want, script: want });
+  assert.equal(new URL(want).searchParams.get('c'), null);
+});
+
+/** Undoes the page's attribute escaping (esc: `&#<code>;`) the way a browser's HTML parser would. */
+const unescapeHtml = (s) => {
+  assert.doesNotMatch(s, /&(?!#\d+;)/, `a bare & in an attribute: ${s}`);
+  return s.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+};
+/** Where a share page sends the browser: its meta refresh, its link and its script, each decoded as a browser would. */
+const redirectTargets = (text) => {
+  const refresh = text.match(/^<meta http-equiv="refresh" content="0; url=([^"]*)">$/m);
+  const link = text.match(/^<p>Opening <a style="color: #ec8a45" href="([^"]*)">/m);
+  const script = text.match(/<script>location\.replace\(("[^<]*")\)<\/script>/);
+  assert.ok(refresh && link && script, text);
+  assert.equal(text.match(/<script>/g).length, 1);
+  return { refresh: unescapeHtml(refresh[1]), link: unescapeHtml(link[1]), script: JSON.parse(script[1]) };
+};
+
+test('a community share link sends the browser to the build with its Community id beside it', async () => {
+  const e = env();
+  const s = await share(e, { name: 'Carry "G19" & more', note: 'Daily carry' });
+  const id = s.body.build.id;
+  assert.match(id, /^[a-z0-9]{10}$/);
+  const r = await page(e, `/c/${id}`);
+  assert.equal(r.status, 200);
+  const want = `https://dropinbuilds.com/?b=glock9~g19-frame-g5.g-fcg-apex5.g19-slide-mos&c=${id}`;
+  assert.deepEqual(redirectTargets(r.text), { refresh: want, link: want, script: want });
+  // In the HTML the & is escaped in the attributes and raw in the script.
+  assert.ok(r.text.includes(`url=https://dropinbuilds.com/?b=glock9~g19-frame-g5.g-fcg-apex5.g19-slide-mos&#38;c=${id}">`));
+  assert.ok(r.text.includes(`location.replace("https://dropinbuilds.com/?b=glock9~g19-frame-g5.g-fcg-apex5.g19-slide-mos&c=${id}")`));
+  // The site reads exactly these two values (linkedCommunityId in src/draft.ts).
+  const q = new URL(want).searchParams;
+  assert.deepEqual([...q.keys()], ['b', 'c']);
+  assert.equal(q.get('b'), 'glock9~g19-frame-g5.g-fcg-apex5.g19-slide-mos');
+  assert.equal(q.get('c'), id);
+  // og:url still echoes the share link itself.
+  assert.equal(meta(r.text, 'og:url'), `https://share.example/c/${id}`);
+});
+
+test('a community share page allows its redirect script by that page\'s own hash', async () => {
+  const { default: worker } = await import('./src/index.js');
+  const e = env();
+  const s = await share(e, { name: 'Carry' });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify(INDEX));
+  try {
+    const r = await worker.fetch(new Request(`https://share.example/c/${s.body.build.id}`), e);
+    assert.equal(r.status, 200);
+    const csp = r.headers.get('content-security-policy');
+    const script = (await r.text()).match(/<script>([^<]*)<\/script>/)[1];
+    assert.ok(script.includes(`&c=${s.body.build.id}"`), script);
+    const hash = createHash('sha256').update(script).digest('base64');
+    assert.ok(csp.includes(`script-src 'sha256-${hash}'`), csp);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('a removed community build still gets the site card, a 404 and the bare site as its target', async () => {
+  const r = await page(env(), '/c/aaaaaaaaaa');
+  assert.equal(r.status, 404);
+  assert.equal(meta(r.text, 'og:title'), 'Build Not Found');
+  assert.deepEqual(redirectTargets(r.text), { refresh: 'https://dropinbuilds.com', link: 'https://dropinbuilds.com', script: 'https://dropinbuilds.com' });
 });
 
 test('a community share link uses the build name and note, escaped', async () => {
