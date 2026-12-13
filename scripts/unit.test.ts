@@ -6300,18 +6300,15 @@ test('the PMAG 21 GL9 and the Aimpoint PRO are each one product, listed for the 
 });
 
 /**
- * Spec chips a copy (sameAs) or its main copy may show alone, because they speak to one platform's fit rather than
- * to the product. Each is also, or stands beside, a fit attr on that part only. Keep this list short: any other chip
- * is a fact about the product and belongs on every listing of it.
+ * Spec chips a copy (sameAs) or its main copy may show alone, because they speak to how it fits or reads on one
+ * platform rather than to the product. Keep this list short: any other chip is a fact about the product and belongs
+ * on every listing of it.
  */
 const ONE_PLATFORM_CHIPS: Record<string, string[]> = {
-  // AR-15 buffer-tube fit (beside its `fits` attr); the AR-10 builder doesn't check tube diameter.
-  'ar-stock-moesl': ['Mil-spec diameter'],
-  'ar-stock-ctr': ['Mil-spec diameter'],
+  // The AR-15 listing's buffer-tube note, beside its `fits: ['carbine']` attr; the AR-10 copy has no `fits` attr.
+  // Owner decision (2026-12-13): stays on the AR-15 only.
   'ar-stock-ubr': ['Mil-spec carbine tube'],
-  // Shown beside the AR-15's `profile: 'low'` fit attr, which the AR-10 copy doesn't carry.
-  'ar-gb-sa750': ['Low profile'],
-  // The 5.56 bore matters on a 9mm barrel (its `bore` attr); the AR-10 lists it among its own .224 devices.
+  // Both listings carry `bore: .224`, but only on the AR-9, where it sits on a 9mm barrel, is the 5.56 bore worth a chip.
   'a9-mz-a2': ['5.56 bore'],
   // Which magazine family it is on a 9mm AR (`family` attr), and how far it stands out of a Glock (`size` attr).
   'a9-mag-gl9': ['Glock pattern'],
@@ -6347,7 +6344,16 @@ test('every listing of one product shows the same spec chips, apart from a few o
   shows('gs-opt-rmr', 'Duty-grade');
   shows('a10-grip-moe', 'Storage core');
   shows('a10-gb-750', 'Set screw');
-  shows('ar-stock-ubr', 'Adjustable cheek');
+  shows('a10-stock-moesl', 'Mil-spec diameter');
+  shows('a10-stock-ctr', 'Mil-spec diameter');
+  shows('a10-gb-sa750', 'Low profile');
+  // Owner decision (2026-12-13): Magpul describes the UBR Gen2's cheek as fixed, so no listing says it adjusts.
+  for (const x of all.filter((y) => /UBR/.test(y.name))) assert.ok(!x.specs.includes('Adjustable cheek'), `${x.id} shows no Adjustable cheek`);
+  assert.deepEqual(all.filter((y) => /UBR/.test(y.name)).map((y) => y.id).sort(), ['a10-stock-ubr', 'ar-stock-ubr']);
+  // The AR-10 copies keep no fit attrs they didn't have: the profile and tube attrs stay the AR-15's.
+  assert.deepEqual(byId.get('a10-gb-sa750')?.attrs, { journal: '.750' });
+  assert.deepEqual(byId.get('a10-stock-moesl')?.attrs, { qd: true });
+  assert.deepEqual(byId.get('a10-stock-ctr')?.attrs, { qd: true });
 });
 
 /* ------------------------------------------------------------ honest price dates */
