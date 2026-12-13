@@ -14700,3 +14700,111 @@ test('home: the app\'s home page shows the first 3 stored builds, read by My Bui
   assert.deepEqual(rowTitles(app), ['Home Build 1', 'Home Build 2', 'Home Build 3']);
   assert.ok(!app.includes('>Bad<'));
 });
+
+// ---- Screen-reader words and "same price" (fix/sr-notes-and-same-price, owner-approved 2026-12-13; no new words) ----
+import * as Addons from '../src/data/addons';
+
+test("the builder's Heads Up source links say they open a new tab, in the store links' own screen-reader words", () => {
+  const build = toBuild(ar15, baseSelection(ar15));
+  const owned = ownedOf(baseSelection(ar15));
+  const { issues, states } = statesFor(ar15, build);
+  const aware = [
+    { level: 'note' as const, title: 'Made-up note', message: 'Some words.', basis: '10" barrel', source: { label: 'A made-up source', url: 'https://example.com/a' } },
+    { level: 'caution' as const, title: 'Made-up caution', message: 'More words.', basis: '7" barrel' },
+  ];
+  const html = strip(renderToStaticMarkup(createElement(Summary, {
+    platform: ar15, build, issues, aware, states, status: buildStatus(ar15, build, issues, owned.other), total: totalOf(ar15, build, owned.owned), owned, openSaved: null,
+    onSave: noop, onShare: async () => {}, onCopyLink: noop, onOpen: noop, onCompare: noop, onFindOwned: noop,
+  })));
+  const basis = [...html.matchAll(/<span class="aware-basis">(.*?)<\/span><\/span><\/li>/g)].map((m) => m[1]);
+  assert.equal(basis.length, 2, html);
+  // The link's own words stay, then the hidden note, once; the item with no source has no link and no note.
+  assert.equal(basis[0], `10&quot; barrel · <a href="https://example.com/a" target="_blank" rel="noopener noreferrer">A made-up source${NEW_TAB_SR}</a>`);
+  assert.equal(basis[1], '7&quot; barrel');
+  assert.equal(html.split(NEW_TAB_SR).length - 1, html.split('target="_blank"').length - 1);
+  // The one shared piece, not a copy of its words.
+  assert.ok(readFileSync('src/BuilderPage.tsx', 'utf8').includes('{a.source && <> · <a href={a.source.url} target="_blank" rel="noopener noreferrer">{a.source.label}<NewTabNote /></a></>}'));
+});
+
+test("every guide's Sources link says it opens a new tab, in the store links' own screen-reader words", () => {
+  let n = 0;
+  for (const g of GUIDES) {
+    const html = guidePage(g);
+    const section = html.match(/<section class="sources">([\s\S]*?)<\/section>/)![1];
+    const links = [...section.matchAll(/<a [^>]*>(.*?)<\/a>/g)].map((m) => m[0]);
+    assert.equal(links.length, g.sources.length, g.slug);
+    g.sources.forEach((s, i) => {
+      assert.equal(links[i], `<a href="${amp(s.url)}" rel="noopener" target="_blank">${s.label.replace(/&/g, '&amp;')}${NEW_TAB_SR}</a>`, `${g.slug}: ${s.url}`);
+      n++;
+    });
+    // Every new-tab link on the page carries the words once: store links, sources and nothing else opens a new tab.
+    assert.equal(html.split(NEW_TAB_SR).length - 1, html.split('target="_blank"').length - 1, g.slug);
+  }
+  assert.ok(n > 0);
+  assert.ok(readFileSync('src/guides/render.ts', 'utf8').includes('<li><a href="${esc(s.url)}" rel="noopener" target="_blank">${esc(s.label)}<span class="sr"> ${NEW_TAB_NOTE}</span></a></li>'));
+});
+
+test("the rail-position slider reads as the drawing's own words, \"<n> inches from the receiver\"; what it shows is unchanged", () => {
+  assert.equal(typeof Addons.fromReceiverText, 'function');
+  assert.equal(Addons.fromReceiverText(7.5), '7.5 inches from the receiver');
+  assert.equal(Addons.fromReceiverText(3), '3 inches from the receiver');
+  const build = toBuild(ar15, FIT_STATES_SEL);
+  const { issues, states } = statesFor(ar15, build, placementOf(FIT_STATES_SEL));
+  const mounts = { light: { side: 'right' as const, at: 7.5, len: 4, min: 0.4, max: 12, step: 0.5, fits: true } };
+  const html = strip(renderToStaticMarkup(createElement(PartsList, { platform: ar15, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts, onMount: noop, owned: ownedOf(FIT_STATES_SEL), onToggleOwn: noop })));
+  const sliders = [...html.matchAll(/<input type="range"[^>]*>/g)].map((m) => m[0]);
+  assert.equal(sliders.length, 1);
+  assert.ok(sliders[0].includes(' aria-label="Weapon light distance from the receiver"'), sliders[0]);
+  assert.ok(sliders[0].includes(' aria-valuetext="7.5 inches from the receiver"'), sliders[0]);
+  assert.ok(html.includes('<span>7.5&quot; from receiver</span>'), 'the visible words stay');
+  // One helper says it for both the drawing and the slider: the phrase is written once under src/.
+  for (const f of readdirSync('src', { recursive: true }).map(String).filter((x) => /\.(tsx?)$/.test(x))) {
+    const count = (readFileSync(`src/${f}`, 'utf8').match(/inches from the receiver/g) ?? []).length;
+    assert.equal(count, f.replace(/\\/g, '/') === 'data/addons.ts' ? 1 : 0, f);
+  }
+  assert.ok(readFileSync('src/Blueprint.tsx', 'utf8').includes('${mv ? `, ${fromReceiverText(mv.at)}. Arrow keys move it along the rail` : \'\'}'));
+  assert.ok(readFileSync('src/BuilderPage.tsx', 'utf8').includes('aria-valuetext={fromReceiverText(m.at)}'));
+});
+
+test("the builder row's price chip adds the picker's \" this month\" for screen readers only; the picker's chip is unchanged", (t) => {
+  const x = part(ar15, MOVER);
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-30T12:00:00Z') });
+  try {
+    setPrice(t, liveOffer(395), [['2026-10-01', 300]]);
+    const row = strip(renderToStaticMarkup(createElement(ChangeChip, { part: x })));
+    const picker = strip(renderToStaticMarkup(createElement(ChangeChip, { part: x, long: true })));
+    // The picker shows the words, as it did.
+    assert.equal(picker, `<span class="change-chip up" title="${money(300)} 30 days ago">↑ ${money(95)} this month</span>`);
+    // The row shows what it did, and a screen reader hears the picker's words.
+    assert.equal(row, `<span class="change-chip up" title="${money(300)} 30 days ago">↑ ${money(95)}<span class="sr"> this month</span></span>`);
+    assert.equal(row.replace(/<span class="sr">.*?<\/span>/, ''), picker.replace(' this month', ''));
+    // A drop the same way.
+    setPrice(t, liveOffer(200), [['2026-10-01', 300]]);
+    assert.equal(strip(renderToStaticMarkup(createElement(ChangeChip, { part: x }))), `<span class="change-chip down" title="${money(300)} 30 days ago">↓ ${money(100)}<span class="sr"> this month</span></span>`);
+    // No chip, no words.
+    setPrice(t, estimateOffer(200), [['2026-10-01', 300]]);
+    assert.equal(renderToStaticMarkup(createElement(ChangeChip, { part: x })), '');
+  } finally {
+    mock.timers.reset();
+  }
+  // The words are written once in ui.tsx, for both chips.
+  assert.equal((readFileSync('src/ui.tsx', 'utf8').match(/ this month/g) ?? []).length, 1);
+});
+
+test('the saved page doesn\'t say "same price" while a part still to buy has lost its price; an owned one keeps the line', (t) => {
+  // The handguard's store went away: no offer at all now, and it had a live price when saved.
+  setPrice(t, [], LONG_HISTORY);
+  setPrice(t, liveOffer(50), LONG_HISTORY, OTHER);
+  const sel = { handguard: MOVER, grip: OTHER };
+  const build = moverBuild({ selection: sel, prices: { [MOVER]: 150, [OTHER]: 50 } });
+  assert.deepEqual(priceChanges(build), noMove, 'nothing to compare, so the build reads as unmoved');
+  assert.equal(unpricedOf(ar15, toBuild(ar15, sel)), 1);
+  const html = savedPage(build);
+  assert.ok(!html.includes(SAME_PRICE), html);
+  assert.ok(html.includes('Build Total Since You Saved It'), 'the chart stays');
+  // An owned part with no price isn't in the comparison, so the line stays, word for word.
+  assert.ok(savedPage({ ...build, selection: { ...sel, '+handguard': 'own' } }).includes(SAME_PRICE));
+  // Its price back, the line is back.
+  setPrice(t, liveOffer(150), LONG_HISTORY);
+  assert.ok(savedPage(build).includes(SAME_PRICE));
+});
