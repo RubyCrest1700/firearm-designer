@@ -87,7 +87,8 @@ export interface Platform {
   blurb: string;
   slots: Slot[];
   parts: Part[];
-  rules: (b: Build, place?: Placement) => Issue[];
+  /** `other`: slots holding the builder's own unlisted part (Use My Own), which the rules can't check but can know are filled. */
+  rules: (b: Build, place?: Placement, other?: ReadonlySet<string>) => Issue[];
   presets: Record<Tier, string[]>;
   /** The plain factory build the builder opens on: stock trigger, muzzle and magazine, iron sights, no add-ons. Defaults to the budget starter. */
   base?: string[];

@@ -1,4 +1,4 @@
-import type { Build, Issue, Part, Platform, PlatformModel, Tier } from '../types';
+import type { Build, Issue, Part, Placement, Platform, PlatformModel, Tier } from '../types';
 import { parts, pick, threadIssue, sightHeightIssues } from './helpers';
 import { holsters, pistolAddonRules, pistolAddonSlots, pistolCases, pistolLights } from './addons';
 
@@ -311,7 +311,7 @@ function lengthIssue(FM: Frame, SM: Slide, frameName: string): Issue | null {
 /** Owner-approved wording (2026-12-13). */
 const PLATE_WITHOUT_OPTIC = 'Nothing in this build needs the optic plate: it holds a red dot on an MOS slide.';
 
-function rules(b: Build): Issue[] {
+function rules(b: Build, _place?: Placement, other?: ReadonlySet<string>): Issue[] {
   const out: Issue[] = [];
   const { frame, fcg, slide, spk, barrel, rsa, sights, optic, plate, muzzle, mag } = b;
   const FM = frame?.attrs.model as Frame | undefined;
@@ -360,7 +360,8 @@ function rules(b: Build): Issue[] {
     out.push({ severity: 'error', slots: ['slide', 'plate'], message: slide.attrs.cut === 'none'
       ? 'This slide has no optic cut. Optic plates fit MOS slides only; pick an MOS slide.'
       : 'Optic plates fit MOS slides only. This slide is cut for the optic directly.' });
-  if (plate && !optic)
+  // The builder's own unlisted dot (Use My Own) still needs the plate.
+  if (plate && !optic && !other?.has('optic'))
     out.push({ severity: 'info', slots: ['plate'], message: PLATE_WITHOUT_OPTIC });
   out.push(...sightHeightIssues(sights, optic, !!barrel?.attrs.threaded && { slot: 'barrel' }, true));
   if (barrel?.attrs.threaded && !muzzle)

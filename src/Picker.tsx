@@ -27,8 +27,9 @@ export function rememberPicker(change: { sort?: SortKey; hideConflicts?: boolean
   if (change.hideConflicts !== undefined) remembered.hideConflicts = change.hideConflicts;
 }
 
-export function Picker({ platform, slot, focusId: focusProp, number, model, build, place, selectedId, ownsSelected, onChoose, onToggleOwn, onOwnOther, onRemove, onClose, onBuyClick }: {
-  platform: Platform; slot: Slot; focusId?: string; number: number; model?: PlatformModel; build: Build; place: Placement; selectedId?: string; ownsSelected: boolean;
+export function Picker({ platform, slot, focusId: focusProp, number, model, build, place, other, selectedId, ownsSelected, onChoose, onToggleOwn, onOwnOther, onRemove, onClose, onBuyClick }: {
+  /** `other`: slots holding the builder's own unlisted part, for the fit rules. */
+  platform: Platform; slot: Slot; focusId?: string; number: number; model?: PlatformModel; build: Build; place: Placement; other?: ReadonlySet<string>; selectedId?: string; ownsSelected: boolean;
   onChoose: (id: string, own: boolean) => void; onToggleOwn: () => void; onOwnOther: () => void; onRemove?: () => void; onClose: () => void; onBuyClick: () => void;
 }) {
   const [sort, setSort] = useState<SortKey>(() => pickerChoice().sort);
@@ -44,7 +45,7 @@ export function Picker({ platform, slot, focusId: focusProp, number, model, buil
   const inSlot = listedParts(platform, slot.id);
   const forModel = model?.parts ? inSlot.filter((p) => model.parts!(p) || p.id === selectedId) : inSlot;
   const all = (allModels ? inSlot : forModel).map((p) => {
-    const iss = candidateIssues(platform, build, p, place);
+    const iss = candidateIssues(platform, build, p, place, other);
     return { part: p, issues: iss, sev: worst(iss) ?? ('ok' as const), price: bestOffer(p)?.price ?? Infinity };
   });
   // "Hide conflicts" never hides the part already in the build: on a phone the picker is the one place its

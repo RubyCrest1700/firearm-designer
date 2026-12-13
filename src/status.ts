@@ -11,8 +11,8 @@ function slotState(build: Build, issues: Issue[], slotId: string): RegionState {
   return w === 'error' ? 'error' : w === 'warn' ? 'warn' : 'ok';
 }
 
-export function statesFor(platform: Platform, build: Build, place: Placement = {}) {
-  const issues = issuesFor(platform, build, place);
+export function statesFor(platform: Platform, build: Build, place: Placement = {}, other?: ReadonlySet<string>) {
+  const issues = issuesFor(platform, build, place, other);
   const states = Object.fromEntries(platform.slots.map((s) => [s.id, slotState(build, issues, s.id)])) as Record<string, RegionState>;
   return { issues, states };
 }

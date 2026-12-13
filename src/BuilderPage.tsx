@@ -71,7 +71,8 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
   }, [zoom, platformId]);
   const build = toBuild(platform, selection);
   const place = placementOf(selection);
-  const { issues, states } = statesFor(platform, build, place);
+  const owned = ownedOf(selection);
+  const { issues, states } = statesFor(platform, build, place, owned.other);
   const drawings = useDrawings();
   const spec = drawings ? drawings.sceneFor(platform, build, place).spec : '';
   const railLen = railLength(build, platform.id === 'ar10');
@@ -87,7 +88,6 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
     if (now && after && now.side === after.side && now.at === after.at) return;
     setSelection(next);
   };
-  const owned = ownedOf(selection);
   const status = buildStatus(platform, build, issues, owned.other);
   const next = nextRequired(platform, build, owned.other);
   const total = totalOf(platform, build, owned.owned);
@@ -250,6 +250,7 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
           model={model}
           build={build}
           place={place}
+          other={owned.other}
           selectedId={build[openSlotObj.id]?.id}
           ownsSelected={owned.owned.has(openSlotObj.id)}
           onChoose={(id, own) => choose(openSlotObj.id, id, own)}
