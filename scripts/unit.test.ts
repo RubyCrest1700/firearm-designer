@@ -16375,3 +16375,102 @@ test('Compare: Open in Builder on a Community side opens a plain build at once a
   assert.equal(ahead.n, 5);
   assert.equal(Drafts.drawCount(ahead, { platform: next.platform, selections: next.selections, openSavedId: next.openSavedId, community: next.community }), ahead, 'the draw after the open');
 });
+
+// ---- PR 2 fix/catalog-copy (owner decision Q1 A, 2026-12-13) ----
+
+/** Owner-approved wording (2026-12-13). The Sig builders list ZEV's stripped slides beside Sig's complete ones. */
+const SIG_SIGHTS_HINT = "Optional with Sig's slides, which come with standard-height sights. ZEV's stripped slides need a set. Suppressor height co-witnesses with a dot.";
+const SIG_HINTS: Record<string, Record<string, string>> = {
+  p320: { slide: "Sig's slides come with sights and slide parts installed. ZEV's come stripped.", sights: SIG_SIGHTS_HINT },
+  p365: { slide: '3.1" or 3.7". Sig\'s slides come with sights and slide parts; ZEV\'s come stripped.', sights: SIG_SIGHTS_HINT },
+};
+/** The hints they replace, which said every slide came with sights and slide parts. */
+const OLD_SIG_HINTS = ['Comes with sights and slide parts installed.', 'Comes with sights and slide parts. 3.1" or 3.7".', 'Optional. Slides come with standard-height sights; suppressor height co-witnesses with a dot.'];
+/** Owner-approved wording (2026-12-13). Home's How It Works, third step. */
+const HOME_BUY_STEP = "See each part's price at every retailer we list, save the build, and get an email when a part's price moves by $20 and 10% or more.";
+const OLD_HOME_BUY_STEP = "See each part's price at every retailer we list, save the build, and get an email if a part drops in price.";
+/** Text as React writes it into a page (' and " escaped). */
+const asReact = (text: string) => renderToStaticMarkup(createElement('b', null, text)).slice(3, -4);
+/** Text as the static pages write it (render.ts esc). */
+const asPage = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const sigPlatform = (id: string) => PLATFORMS.find((p) => p.id === id)!;
+/** Every file under src (srcFiles), as text with \n line ends. */
+const srcTexts = () => Object.entries(srcFiles()).map(([f, text]) => ({ f, text: text.replace(/\r\n/g, '\n') }));
+
+test('the P320 and P365 slide and Sights hints say Sig\'s slides come complete and ZEV\'s stripped ones need sights (owner-approved, 2026-12-13)', () => {
+  for (const [id, hints] of Object.entries(SIG_HINTS)) {
+    const p = sigPlatform(id);
+    for (const [slot, hint] of Object.entries(hints)) assert.equal(p.slots.find((s) => s.id === slot)!.hint, hint, `${id} ${slot}`);
+    // The claim holds against the catalog: the slot lists ZEV slides, every one of them stripped, and Sig slides, none stripped.
+    const slides = p.parts.filter((x) => x.slot === 'slide');
+    const zev = slides.filter((x) => x.brand === 'ZEV');
+    assert.ok(zev.length > 0 && zev.every((x) => x.attrs.stripped === true), `${id}: ZEV slides are stripped`);
+    const sig = slides.filter((x) => x.brand === 'Sig Sauer');
+    assert.ok(sig.length > 0 && sig.every((x) => !x.attrs.stripped), `${id}: Sig slides are complete`);
+    assert.equal(p.slots.find((s) => s.id === 'sights')!.required, false, `${id}: Sights stays optional`);
+  }
+  // The old claims are gone from every platform and from the source.
+  for (const p of PLATFORMS) for (const s of p.slots) assert.ok(!OLD_SIG_HINTS.includes(s.hint ?? ''), `${p.id} ${s.id}`);
+  for (const { f, text } of srcTexts()) for (const old of OLD_SIG_HINTS) assert.ok(!text.includes(old), `${f}: ${old}`);
+  // Each new hint is marked as approved wording, on the line before its slot.
+  const src = (id: string) => readFileSync(`src/data/${id}.ts`, 'utf8').replace(/\r\n/g, '\n');
+  const line = (slot: string) => `  /** Owner-approved wording (2026-12-13). */\n  { id: '${slot}', name: '`;
+  for (const [id, hints] of Object.entries(SIG_HINTS)) for (const [slot, hint] of Object.entries(hints)) {
+    const at = src(id).indexOf(line(slot));
+    assert.ok(at >= 0, `${id} ${slot}: comment`);
+    assert.ok(src(id).slice(at).split('\n')[1].includes(hint.includes("'") && !hint.includes('"') ? `hint: "${hint}"` : `hint: '${hint.replace(/'/g, "\\'")}'`), `${id} ${slot}: hint on that line`);
+  }
+});
+
+test('the P320 and P365 platform pages show each new slide and Sights hint once, in that slot\'s line, and none of the old ones', () => {
+  for (const [id, hints] of Object.entries(SIG_HINTS)) {
+    const view = PAGE_VIEWS.find((v) => v.pageId === id)!;
+    const html = platformPage(view);
+    for (const [slot, hint] of Object.entries(hints)) {
+      const s = view.slots.find((x) => x.id === slot)!;
+      assert.equal(html.split(asPage(hint)).length - 1, 1, `${id} ${slot}: once`);
+      // The slot's own heading, then its "N options, $X to $Y." line ending in the hint.
+      const head = html.indexOf(`">${asPage(titleCase(s.name))}</h3>`);
+      assert.ok(head >= 0, `${id} ${slot}: heading`);
+      const open = html.indexOf('<p class="muted">', head);
+      const close = html.indexOf('</p>', open);
+      assert.ok(html.slice(open, close).endsWith(`. ${asPage(hint)}`), `${id} ${slot}: ${html.slice(open, close)}`);
+    }
+    for (const old of OLD_SIG_HINTS) assert.ok(!html.includes(asPage(old)), `${id}: ${old}`);
+  }
+});
+
+test('the P320 and P365 pickers show the new slide and Sights hints under their headings', () => {
+  for (const [id, hints] of Object.entries(SIG_HINTS)) for (const [slot, hint] of Object.entries(hints)) {
+    const picker = pickerIn(treeAfter(Builder.BuilderPage, undoPage(id, baseSelection(sigPlatform(id))).page, [openRow(slot)]));
+    assert.ok(picker, `${id} ${slot}: the picker opened`);
+    const g = globalThis as { document?: unknown };
+    const had = Object.getOwnPropertyDescriptor(g, 'document');
+    g.document = { nodeType: 9, body: { nodeType: 1 }, activeElement: null, getElementById: () => null };
+    try {
+      // The drawer is a portal on the page's body; its contents are what it draws.
+      const tree = treeAfter((p: typeof picker.props) => (Picking.Picker(p) as unknown as { children: unknown }).children, picker.props);
+      const html = strip(renderToStaticMarkup(tree[0]));
+      assert.ok(html.includes(`<p class="drawer-hint">${asReact(hint)}</p>`), `${id} ${slot}: ${html.slice(0, 600)}`);
+      for (const old of OLD_SIG_HINTS) assert.ok(!html.includes(asReact(old)), `${id} ${slot}: ${old}`);
+    } finally {
+      if (had) Object.defineProperty(g, 'document', had); else delete g.document;
+    }
+  }
+});
+
+test('Home\'s How It Works says a part\'s price moving by $20 and 10% or more sends an email, as the Worker\'s rule does (owner-approved, 2026-12-13)', () => {
+  // ALERT_RULE_TEXT is tied to worker/src/alerts.js by the "$20 and 10%" drift test above.
+  assert.ok(HOME_BUY_STEP.includes(`when a part's price ${ALERT_RULE_TEXT}.`));
+  const html = homeHtml();
+  assert.equal(html.split(`<li class="card"><b>Buy at the Best Price</b><span>${asReact(HOME_BUY_STEP)}</span></li>`).length - 1, 1, html);
+  assert.ok(!html.includes(asReact(OLD_HOME_BUY_STEP)));
+  assert.doesNotMatch(html, /drops in price/);
+  for (const { f, text } of srcTexts()) assert.ok(!text.includes(OLD_HOME_BUY_STEP), f);
+  // The other two steps are unchanged.
+  assert.ok(html.includes('<li class="card"><b>Pick a Platform</b><span>Start blank, or from a budget, value or premium build that already fits together.</span></li>'));
+  assert.ok(html.includes(`<li class="card"><b>Choose Your Parts</b><span>${asReact("Every part is checked against the rest of the build. Anything that won't fit, or needs a second look, is flagged before you buy.")}</span></li>`));
+  // Marked as approved wording, on the line before the step.
+  const src = readFileSync('src/HomePage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes(`            {/** Owner-approved wording (2026-12-13). */}\n            <li className="card"><b>Buy at the Best Price</b><span>${HOME_BUY_STEP}</span></li>`));
+});
