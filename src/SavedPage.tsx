@@ -5,7 +5,7 @@ import { buildOf, estimatedOf, priceChanges, totalParts, unpricedOf, type SavedB
 import { totalSeries } from './data/history';
 import { PriceChart } from './PriceChart';
 import { ALERTS_BEHIND, type AlertSignup } from './alerts';
-import { BuildCard, nextFocus, shortDate, titleId, useFocusLater } from './ui';
+import { BuildCard, nextFocus, savedNowText, shortDate, titleId, useFocusLater } from './ui';
 import { useLinkLabel } from './sendLink';
 
 /** The id of the alerts panel's heading, which takes the focus when a sign-up or Turn Off swaps the panel. */
@@ -132,7 +132,7 @@ function PriceSinceSaved({ s }: { s: SavedBuild }) {
       <p className="since-total">{drop > 0 ? <>↓ {money(drop)} less than when you saved it</> : <>↑ {money(-drop)} more than when you saved it</>}</p>
       <ul>
         {changes.slice(0, 3).map((c) => (
-          <li key={c.part.id}><span>{c.part.brand} {c.part.name}</span><s>{money(c.was)}</s><b>{money(c.now)}</b></li>
+          <li key={c.part.id}><span>{c.part.brand} {c.part.name}</span><span className="sr">{savedNowText(c.was, c.now)}</span><s aria-hidden="true">{money(c.was)}</s><b aria-hidden="true">{money(c.now)}</b></li>
         ))}
         {changes.length > 3 && <li className="more">and {changes.length - 3} more</li>}
       </ul>

@@ -8,7 +8,7 @@ import { buildOf, estimatedOf, priceChanges, totalOf, unpricedOf, type SavedBuil
 import { biggestDrops } from './data/history';
 import { FAQ_ALL, FAQ_HEADING, FAQ_PICKS } from './guides/picks';
 import type { Part } from './types';
-import { FAMILIES, shortDate, titleId } from './ui';
+import { FAMILIES, shortDate, titleId, wasNowText } from './ui';
 import { plainClick } from './nav';
 
 /** How many saved builds the home page shows: the first ones My Builds lists, its newest. */
@@ -142,7 +142,7 @@ export function HomePage({ onPick, onStart, onBrowse, saved = [], onOpen = () =>
                       <span className="drop-name"><span className="brand-dim">{part.brand}</span> {part.name}</span>
                       <span className="drop-meta">{platform.name} · {retailerName(bestOffer(part)!.retailer)}</span>
                       <span className="drop-price">
-                        <s>{money(was)}</s> <b>{money(now)}</b>
+                        <span className="sr">{wasNowText(was, now)}</span><s aria-hidden="true">{money(was)}</s> <b aria-hidden="true">{money(now)}</b>
                         <span className="change-chip down">↓ {money(by)} ({Math.round((by / was) * 100)}%)</span>
                       </span>
                     </button>

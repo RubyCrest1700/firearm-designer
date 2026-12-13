@@ -16500,7 +16500,8 @@ test('a home price-drop card tells a screen reader "was $A, now $B", each price 
   const A = money(100_000), B = money(100), BY = money(99_900);
   assert.equal(price, `<span class="drop-price"><span class="sr">was ${A}, now ${B}</span><s aria-hidden="true">${A}</s> <b aria-hidden="true">${B}</b><span class="change-chip down">↓ ${BY} (100%)</span></span>`);
   // Heard: the words in order, then the chip; each price once in the whole card, not again from the struck and bold figures.
-  assert.equal(heardOf(price), `was ${A}, now ${B}↓ ${BY} (100%)`);
+  // (The space is the one that always sat between the two prices; it stays so nothing drawn changes.)
+  assert.equal(heardOf(price), `was ${A}, now ${B} ↓ ${BY} (100%)`);
   assert.equal(timesIn(heardOf(card), A), 1);
   assert.equal(timesIn(heardOf(card), B), 1);
   // Drawn: exactly the markup the card had before the hidden words, same classes and order.
