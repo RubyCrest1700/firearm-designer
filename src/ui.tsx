@@ -356,6 +356,18 @@ export function ChangeChip({ part, long }: { part: Part; long?: boolean }) {
 const SINCE_SAVED = ' since saved';
 /** Owner-approved wording (2026-12-13). */
 const WHEN_SAVED = ' when saved';
+/** Owner-approved wording (2026-12-13). */
+const WAS = 'was';
+/** Owner-approved wording (2026-12-13). */
+const NOW = 'now';
+
+/**
+ * What a screen reader hears for an old price drawn struck out beside the new one, which are hidden from it: most screen
+ * readers don't say a line goes through a price, so it would hear two prices in a row. Home's price drops this week.
+ */
+export const wasNowText = (was: number, now: number) => `${WAS} ${money(was)}, ${NOW} ${money(now)}`;
+/** The same, for My Builds' list of moves since a build was saved. */
+export const savedNowText = (was: number, now: number) => `${money(was)}${WHEN_SAVED}, ${money(now)} ${NOW}`;
 
 /**
  * A part's price move since its saved build was saved (store.ts savedRows), on a builder row while that build is open, in
