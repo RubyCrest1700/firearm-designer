@@ -426,8 +426,8 @@ export function PartsList({ platform, build, issues, states, hover, onHover, onO
               const own = owned.owned.has(slot.id);
               const other = owned.other.has(slot.id);
               const rowIssues = slotIssues(issues, slot.id);
-              // A part the open saved build was saved with: its change since saving, or no chip (never the 30-day one).
-              const fromSave = part && sinceSaved?.[slot.id]?.id === part.id ? sinceSaved[slot.id] : undefined;
+              // A part the open saved build was saved with, and moved enough since: its change since saving in place of the 30-day one.
+              const since = part && sinceSaved?.[slot.id]?.id === part.id ? sinceSaved[slot.id].change : undefined;
               return (
                 <li key={slot.id} className={'part-row ' + (other ? 'other' : states[slot.id]) + (own ? ' owned' : '') + (hover === slot.id ? ' hover' : '')}
                   onMouseEnter={() => onHover(slot.id)} onMouseLeave={() => onHover(null)}>
@@ -446,7 +446,7 @@ export function PartsList({ platform, build, issues, states, hover, onHover, onO
                   <span className="part-price">
                     {other ? <span className="src owned-note">You Own It</span>
                       : own && offer ? <><s className="amt dim">{money(offer.price)}</s><span className="src owned-note">You Own It</span></>
-                      : offer ? <><span className="amt">{money(offer.price)}</span><span className="src">{part && <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />}{label ? `\u00a0· ${label}` : ''}<OutOfStockTag offer={offer} /></span>{part && (fromSave ? fromSave.change && <SinceSavedChip was={fromSave.change.was} now={fromSave.change.now} /> : <ChangeChip part={part} />)}</> : <span className="amt dim">—</span>}
+                      : offer ? <><span className="amt">{money(offer.price)}</span><span className="src">{part && <StoreLink offer={offer} part={part} onBuyClick={onBuyClick} />}{label ? `\u00a0· ${label}` : ''}<OutOfStockTag offer={offer} /></span>{part && (since ? <SinceSavedChip was={since.was} now={since.now} /> : <ChangeChip part={part} />)}</> : <span className="amt dim">—</span>}
                     {part && (<>
                       <button className={'own-btn' + (own ? ' on' : '')} aria-pressed={own} aria-describedby={`${titleId('row', slot.id)} ${ownHintId(slot.id)}`} onClick={() => onToggleOwn(slot.id)}
                         title={ownHint(own)}>

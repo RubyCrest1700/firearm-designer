@@ -226,8 +226,8 @@ export interface SavedRow { id: string; change?: PriceChange }
 
 /**
  * What the builder's rows show while a saved build is open: each slot's part in the saved build, with priceChanges' own
- * figures for the ones that moved enough to show (the toast's rule, droppedBuilds). A row whose part is listed here
- * shows that move or no chip at all; any other row is a part added since, which keeps its 30-day chip.
+ * figures for the ones that moved enough to show (the toast's rule, droppedBuilds). A row whose part is listed here with a
+ * change shows it in place of the 30-day chip; every other row keeps its 30-day chip, as on any build.
  */
 export function savedRows(s: SavedBuild): Record<string, SavedRow> {
   const { build } = buildOf(s.platform, s.selection);
