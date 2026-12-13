@@ -15512,6 +15512,24 @@ test('the pistol light chart has a column for every pistol builder that lists a 
     assert.deepEqual(OWN_LIGHTS[m.label].filter((id) => claimPart(m.platform, id)), OWN_LIGHTS[m.label], `${m.label}: listed by its builder`);
     for (const id of OWN_LIGHTS[m.label]) assert.equal(verdicts(id)[m.label], 'ok', `${m.label}: ${id}`);
   }
+  // Each new column stands for every frame or pistol on its builder: each one gives every light the same verdict as the
+  // column's own part, so a frame with a different rail can't hide behind it. A builder with two columns (the Hellcat)
+  // sorts its pistols by size, the attr its rule picks the rail from.
+  const newCols = chart.models.slice(6);
+  for (const m of newCols) {
+    const slot = claimPart(m.platform, m.with![0])!.slot;
+    const cols = newCols.filter((x) => x.platform === m.platform);
+    const rep = claimPart(m.platform, m.with![0])!;
+    const members = claimPlatform(m.platform).parts.filter((p) => p.slot === slot && (cols.length === 1 || p.attrs.size === rep.attrs.size));
+    assert.ok(members.length > 0, m.label);
+    for (const member of members) {
+      const one = acrossChart({ ...chart, models: [{ label: m.label, platform: m.platform, with: [member.id] }] });
+      for (const r of one) assert.equal(r.groups[0].verdict, verdicts(r.part.id)[m.label], `${m.label}: ${member.id} with ${r.part.id}`);
+    }
+  }
+  // Every frame or pistol on a two-column builder belongs to one of its columns.
+  for (const p of claimPlatform('hellcat').parts.filter((x) => x.slot === 'pistol'))
+    assert.ok(newCols.some((m) => m.platform === 'hellcat' && claimPart('hellcat', m.with![0])!.attrs.size === p.attrs.size), p.id);
   // The page shows every column name and every row.
   const html = guidePage(g);
   for (const l of LIGHT_COLUMNS) assert.ok(html.includes(htmlEsc(l)), l);
@@ -15523,7 +15541,7 @@ test('the pistol light chart has a column for every pistol builder that lists a 
 const GUIDE_SENTENCES: { slug: string; old: string; now: string }[] = [
   { slug: 'sig-p320-red-dot-compatibility',
     old: '<b>RMR-footprint optics</b> like the Holosun 407C and 507C need an RMR adapter plate, about $40.',
-    now: '<b>RMR-footprint optics</b> like the Holosun 407C and 507C need an RMR adapter plate on Sig\'s optic-ready slides, about $40. ZEV\'s RMR-cut slides take them directly, and Romeo1Pro-footprint optics don\'t fit those.' },
+    now: '<b>RMR-footprint optics</b> like the Holosun 407C and 507C need an RMR adapter plate on Sig\'s optic-ready slides, about $40. ZEV\'s RMR-cut slides take them directly, and Romeo1Pro-footprint optics don\'t fit ZEV\'s slides.' },
   { slug: 'hellcat-red-dot-compatibility',
     old: 'The <b>Apex Hellcat slide</b> is cut for Holosun K optics directly, and takes Shield RMSc optics too.',
     now: 'The <b>True Precision Axiom slide</b> we list has the same RMSc cut, so the same dots fit it.' },
@@ -15542,6 +15560,16 @@ test('the P320 and Hellcat red dot guides lose the sentences the catalog contrad
   const intros = claimGuide('hellcat-red-dot-compatibility').charts.map((c) => c.intro);
   assert.ok(intros.includes('The same optics on the aftermarket Pro-length slide.'));
   assert.ok(!intros.includes('The same optics on the aftermarket Pro-length slides.'));
+  // The first approved wording (2026-12-13 morning) ended "don't fit those"; the owner's fix round names ZEV's slides.
+  assert.ok(!claimGuide('sig-p320-red-dot-compatibility').answers.some((a) => a.includes('don\'t fit those')));
+  // The Hellcat red dot guide no longer cites the Apex slide page; its other sources stay, in order.
+  assert.deepEqual(claimGuide('hellcat-red-dot-compatibility').sources.map((s) => s.label), [
+    'Springfield Armory: Hellcat series',
+    'C&H Precision: Hellcat RMSc to Holosun 407K/507K plate',
+  ]);
+  assert.ok(!guidePage(claimGuide('hellcat-red-dot-compatibility')).includes('apextactical.com'));
+  // The other Hellcat guide keeps its Apex source (Apex sells a Pro-length slide; that guide doesn't say we list it).
+  assert.ok(claimGuide('hellcat-pro-slide-on-hellcat').sources.some((s) => s.label === 'Apex Tactical: slide for Hellcat and Hellcat Pro'));
   // No guide answer still names the Apex Hellcat slide.
   for (const g of GUIDES) for (const a of g.answers) assert.doesNotMatch(a, /Apex Hellcat slide/, g.slug);
 });
