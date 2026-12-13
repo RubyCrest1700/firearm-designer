@@ -14934,11 +14934,68 @@ test('the FAQ index is unchanged by the platform and guide lists: its page body 
   assert.equal(createHash('sha256').update(main).digest('hex'), '2c9b0f2217d9a888ccf370023adcaee456aead66ac74fdd7ad09a5863ad5b177');
 });
 
-test('the structured data on the 17 platform pages and the 25 guides is unchanged, byte for byte', () => {
+test('the structured data on the 17 platform pages and the 25 guides is pinned, byte for byte', () => {
   const ld = (html: string) => [...html.matchAll(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g)].map((m) => m[0]).join('\n');
   const all = [...PAGE_VIEWS.map((v) => ld(platformPage(v))), ...GUIDES.map((g) => ld(guidePage(g)))].join('\n');
-  assert.equal(all.length, 37793);
-  assert.equal(createHash('sha256').update(all).digest('hex'), '2f910536048b9e583af2ad20e6d8f8f2506f35195240bdfb611cfe76287cd8aa');
+  // What moves this pin:
+  // - a catalog part added or removed: it changes the parts count in the platform WebPage descriptions, on every page
+  //   that lists the part (a Glock 9mm builder part is on up to 8 pages; a part shared by every pistol, such as a case, on 14);
+  // - a guide's title, description or `updated` date, through the Article's headline, description and dateModified;
+  // - an approved change to the JSON-LD fields themselves (2026-12-13: guides' Article author and platform WebPage
+  //   description; with those two removed it is the earlier 37793 / 2f910536...).
+  // Re-pin in the same PR only after confirming the change comes from one of these. Never re-pin because of prices:
+  // none is in it, and the price-change test below proves a price cannot move it.
+  assert.equal(all.length, 42025);
+  assert.equal(createHash('sha256').update(all).digest('hex'), '32eec2593afd09cc900b0c7bc15f2517428f3a252073a958cbd13d5560369995');
+});
+
+// ---- Structured data fields (seo/structured-data-fields; owner-approved 2026-12-13, no new words) ----
+const SITE_ORG = { '@type': 'Organization', name: 'Drop-In Builds', url: Render.SITE };
+
+test('every JSON-LD block on the platform pages and guides parses and keeps its @type', () => {
+  for (const v of PAGE_VIEWS) assert.deepEqual(ldBlocks(platformPage(v)).map((j) => j['@type']), ['WebPage', 'BreadcrumbList'], v.pageId);
+  for (const g of GUIDES) assert.deepEqual(ldBlocks(guidePage(g)).map((j) => j['@type']), ['Article', 'BreadcrumbList'], g.slug);
+});
+
+test("every guide's Article names the site's own Organization as its author, the same one as its publisher", () => {
+  assert.equal(GUIDES.length, 25);
+  for (const g of GUIDES) {
+    const article = ldBlocks(guidePage(g)).find((j) => j['@type'] === 'Article')!;
+    assert.deepEqual(article.author, SITE_ORG, g.slug);
+    assert.deepEqual(article.publisher, SITE_ORG, g.slug);
+  }
+});
+
+test("every platform page's WebPage carries its meta description without the starter price: no $, no price digits", () => {
+  assert.equal(PAGE_VIEWS.length, 17);
+  for (const v of PAGE_VIEWS) {
+    const html = platformPage(v);
+    const meta = html.match(/<meta name="description" content="([^"]*)"/)![1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    const parts = meta.match(/^(Plan an? .+ build part by part\. (\d+) parts checked for fit, prices compared across retailers), and starter builds from \$[\d,]+\.\d\d\.( Some prices are estimates\.)?$/);
+    assert.ok(parts, `${v.pageId}: ${meta}`);
+    assert.equal(Number(parts[2]), v.parts.length, v.pageId);
+    const page = ldBlocks(html).find((j) => j['@type'] === 'WebPage')!;
+    assert.equal(page.description, `${parts[1]}.`, v.pageId);
+    assert.doesNotMatch(String(page.description), /\$|starter|estimate/i, v.pageId);
+    // The only digits are the page's name and its parts count, neither of which a price moves.
+    assert.doesNotMatch(String(page.description).replace(v.name, '').replace(` ${v.parts.length} parts `, ' parts '), /\d/, v.pageId);
+  }
+});
+
+test('a price change cannot change the platform pages\' structured data, though it changes their meta description', () => {
+  const ld = (html: string) => [...html.matchAll(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g)].map((m) => m[0]).join('\n');
+  const meta = (html: string) => html.match(/<meta name="description" content="([^"]*)"/)![1];
+  for (const v of PAGE_VIEWS) {
+    const before = platformPage(v);
+    // Every price moves, then every price becomes an estimate (which adds "Some prices are estimates."), then none is left.
+    const moved = platformPage({ ...v, parts: v.parts.map((p) => ({ ...p, offers: p.offers.map((o) => ({ ...o, price: o.price * 3 + 7.5 })) })) });
+    const estimated = platformPage({ ...v, parts: v.parts.map((p) => ({ ...p, offers: [SAMPLE] })) });
+    const unpriced = platformPage({ ...v, parts: v.parts.map((p) => ({ ...p, offers: [] })) });
+    for (const [name, after] of [['moved', moved], ['estimated', estimated], ['unpriced', unpriced]] as const) {
+      assert.notEqual(meta(after), meta(before), `${v.pageId} ${name}: the meta description did move`);
+      assert.equal(ld(after), ld(before), `${v.pageId} ${name}`);
+    }
+  }
 });
 
 // ---- Alert panel words (copy/alert-panel-words; owner-approved wording, 2026-12-12) ----

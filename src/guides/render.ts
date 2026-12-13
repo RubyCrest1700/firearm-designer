@@ -388,7 +388,7 @@ export function guidePage(g: Guide) {
     body,
     image,
     jsonLd: [
-      { '@context': 'https://schema.org', '@type': 'Article', headline: g.title, description: g.description, image: SITE + image, dateModified: g.updated, mainEntityOfPage: SITE + path, publisher: { '@type': 'Organization', name: 'Drop-In Builds', url: SITE } },
+      { '@context': 'https://schema.org', '@type': 'Article', headline: g.title, description: g.description, image: SITE + image, dateModified: g.updated, mainEntityOfPage: SITE + path, author: { '@type': 'Organization', name: 'Drop-In Builds', url: SITE }, publisher: { '@type': 'Organization', name: 'Drop-In Builds', url: SITE } },
       { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [
         { '@type': 'ListItem', position: 1, name: 'Home', item: SITE + '/' },
         { '@type': 'ListItem', position: 2, name: 'FAQ', item: SITE + '/faq/' },
@@ -620,6 +620,8 @@ export function platformPage(platform: PageView) {
   const others = PAGE_VIEWS.filter((p) => p.pageId !== platform.pageId);
   const { total: budget, note: budgetNote, estimates: budgetEstimates } = presetTotal(platform, 'budget');
   const sections = slotSections(platform);
+  // The meta description up to its starter price: the structured data carries only this part, so a nightly price never moves it.
+  const about = `Plan ${nameWithArticle(platform.name)} build part by part. ${platform.parts.length} parts checked for fit, prices compared across retailers`;
   const body = `
   <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> › <a href="/build/">Platforms</a> › <span>${esc(platform.name)}</span></nav>
   <article>
@@ -645,14 +647,14 @@ export function platformPage(platform: PageView) {
   return layout({
     title: pageTitle(`${platform.name} Build Planner: Parts, Fit and Prices`, `${platform.name} Build Planner`),
     /** Owner-approved wording (2026-11-27). The name takes "a" or "an" by how it's said: "Plan an AR-15 build", "Plan a Glock 19 build". */
-    description: `Plan ${nameWithArticle(platform.name)} build part by part. ${platform.parts.length} parts checked for fit, prices compared across retailers, and starter builds from ${money(budget)}.${budgetEstimates ? ' Some prices are estimates.' : ''}`,
+    description: `${about}, and starter builds from ${money(budget)}.${budgetEstimates ? ' Some prices are estimates.' : ''}`,
     path,
     body,
     // A model's page (Glock 19) has its model's own card; the whole builder's page has the builder card.
     image: `/og/${platform.pageId}.png`,
     current: 'build',
     jsonLd: [
-      { '@context': 'https://schema.org', '@type': 'WebPage', name: `${platform.name} Build Planner`, url: SITE + path, publisher: { '@type': 'Organization', name: 'Drop-In Builds', url: SITE } },
+      { '@context': 'https://schema.org', '@type': 'WebPage', name: `${platform.name} Build Planner`, description: `${about}.`, url: SITE + path, publisher: { '@type': 'Organization', name: 'Drop-In Builds', url: SITE } },
       { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [
         { '@type': 'ListItem', position: 1, name: 'Home', item: SITE + '/' },
         { '@type': 'ListItem', position: 2, name: 'Platforms', item: SITE + '/build/' },
