@@ -1,7 +1,7 @@
 import { PLATFORMS, canonicalPlatform } from './data';
 import { baseSelection, toBuild, type Selection } from './engine';
-import { isRecord, isSelection, isText, storedSelection, type SavedBuild } from './store';
-import type { CommunityBuild } from './community';
+import { isRecord, isSelection, isText, linkNamesNoParts, selectionFromParts, storedSelection, type SavedBuild } from './store';
+import { getBuild, type CommunityBuild } from './community';
 
 /**
  * The builder's state for this tab: the platform on screen, each platform's build in progress, and the saved build
@@ -21,7 +21,9 @@ export const CLEARED_TEXT = 'Cleared the build.';
 /** Owner-approved wording (2026-11-27). The Undo toast after a link to a plain factory build replaced a build in progress. */
 export const openedFactoryText = (platformName: string) => `Opened the ${platformName} factory build. Your earlier build is one tap away.`;
 /** Owner-approved wording (2026-11-27): the pattern above, for a link to any other build. */
-export const openedLinkText = (platformName: string) => `Opened the ${platformName} build from the link. Your earlier build is one tap away.`;
+export const openedLinkText = (platformName: string) => `${openedFromLinkText(platformName)} Your earlier build is one tap away.`;
+/** Owner-approved wording (2026-12-13). The toast after a build link that replaced nothing (arrivalText): the first sentence of openedLinkText. */
+export const openedFromLinkText = (platformName: string) => `Opened the ${platformName} build from the link.`;
 /** Owner-approved wording (2026-11-27): the same pattern for Open in Builder, with the build's name. */
 export const openedText = (buildName: string) => `Opened ${buildName}.`;
 /** Owner-approved wording (2026-11-27): the same pattern for a model chip, with the model's short name. */
@@ -207,3 +209,53 @@ export function openDraft(
   const name = linkedName(shared.platform, shared.selection);
   return { draft: next, undo, said: isFactoryBuild(shared.platform, shared.selection) ? openedFactoryText(name) : openedLinkText(name) };
 }
+
+/**
+ * What a link that names parts says as the page opens when it replaced nothing (a first visit, or nothing in progress
+ * on its platform): which build it opened, named as the Undo toast names it. '' for no link, a builder button link
+ * (`bare`: it names no parts), or a link that replaced a build (`undo`): its Undo toast says it (openDraft).
+ */
+export function arrivalText(shared: { platform: string; selection: Selection } | null, bare: boolean, undo: unknown): string {
+  if (!shared || bare || undo) return '';
+  const name = linkedName(shared.platform, shared.selection);
+  return name ? openedFromLinkText(name) : '';
+}
+
+/**
+ * The Community build a link names beside its build (`?b=…&c=<id>`, from a `/c/` link), or null: only an id of the
+ * shape community builds have, and only beside a link that names parts. Only the id is read: the build's name and
+ * everything else come from the service (linkedCommunity), never from the address.
+ */
+export function linkedCommunityId(): string | null {
+  try {
+    const query = new URLSearchParams(location.search);
+    const id = query.get('c');
+    return query.get('b') && !linkNamesNoParts() && id && COMMUNITY_ID.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The Community build `id`, when the service has it and it is the build the link opened: the same platform and the
+ * same parts. Anything else is null, so the link stays a plain one: a build removed or for another build, a service
+ * that can't be reached or doesn't answer properly (getBuild, 10-second limit), or an answer that isn't that build.
+ */
+export async function linkedCommunity(id: string, opened: { platform: string; selection: Selection }, get = getBuild): Promise<CommunityBuild | null> {
+  let build: CommunityBuild | undefined;
+  try { build = await get(id); } catch { return null; }
+  if (!build || build.id !== id) return null;
+  const platform = canonicalPlatform(build.platform);
+  if (platform !== opened.platform || !PLATFORMS.some((p) => p.id === platform)) return null;
+  return sameSelection(selectionFromParts(platform, build.parts), opened.selection) ? { ...build, platform } : null;
+}
+
+/**
+ * Follows the builder's state draw by draw: a new count whenever anything about it changed (the platform on screen,
+ * any build, the open saved or community build), so an answer asked for at one count can tell the visitor has moved
+ * on since, even when they have come back to where they were (the same guard as Compare's Paste a Link).
+ */
+export const drawCount = (seen: { draft: Draft; n: number }, now: Draft) =>
+  seen.draft.platform === now.platform && seen.draft.selections === now.selections && seen.draft.openSavedId === now.openSavedId && seen.draft.community === now.community
+    ? seen
+    : { draft: now, n: seen.n + 1 };

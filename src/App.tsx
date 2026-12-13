@@ -3,7 +3,7 @@ import { PLATFORMS, PRICES_READ_AT } from './data';
 import { ownsAny, partIds, baseSelection, selectionTokens, withoutOwned, type Selection } from './engine';
 import { ComparePage, loadCompare, storeCompare, type CompareItem } from './Compare';
 import { droppedBuilds, linkNamesNoParts, linkedPart, loadSavedBuilds, priceChanges, newId, readSharedLink, savedPrices, selectionFromParts, shareUrl, unlistedNote, checkShareLinks, storeSavedBuilds, SAVED_KEY, type SavedBuild } from './store';
-import { TAB_DRAFT_KEY, draftEntry, keptDraft, keptOpen, openDraft, openedText, replaceDraft, slotPutBack, switchPlatform, undoAfter, unsavedEdits, type Draft, type KeptOpen } from './draft';
+import { TAB_DRAFT_KEY, arrivalText, draftEntry, drawCount, keptDraft, keptOpen, linkedCommunity, linkedCommunityId, openDraft, openedText, replaceDraft, slotPutBack, switchPlatform, undoAfter, unsavedEdits, type Draft, type KeptOpen } from './draft';
 import { recordBuyClick, shareBuild, type CommunityBuild } from './community';
 import { ALERTS_KEY, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, alertsStoppedText, checkAlertSignup, loadAlertSignup, loadAlertsUnsent, signUpForAlerts, stopAlerts, storeAlertSignup, syncAlertBuilds, type AlertSignup } from './alerts';
 import type { Part } from './types';
@@ -96,6 +96,10 @@ export default function App() {
    * or platform page's builder button) leaves a build in progress as it is.
    */
   const opening = useMemo(() => openDraft(persisted, loadKeptOpen(), shared, linkNamesNoParts(), saved), []);
+  /** The Community build a link names beside its build (a `/c/` link), read as the page opens, before the address is cleaned. */
+  const linkedId = useMemo(linkedCommunityId, []);
+  /** What the link says when it replaced nothing ('' for none; see arrivalText). Worked out before the address is cleaned too. */
+  const arrival = useMemo(() => arrivalText(shared, linkNamesNoParts(), opening.undo), []);
   const [platformId, setPlatformId] = useState(opening.draft.platform);
   const [selections, setSelections] = useState<Record<string, Selection>>(opening.draft.selections);
   /** A builder not opened before starts on its plain factory build. */
@@ -108,6 +112,9 @@ export default function App() {
   const draft: Draft = { platform: platformId, selections, openSavedId, community: communityOpen };
   const latest = useRef(draft);
   latest.current = draft;
+  /** Counts every change of the builder's state, so a slow answer can tell the visitor has moved on (drawCount). */
+  const moves = useRef({ draft, n: 0 });
+  moves.current = drawCount(moves.current, draft);
   /** The note about parts a link named that we no longer list, while it waits behind that link's Undo toast (below). */
   const noteOwed = useRef(false);
   // Replacing the whole build, or putting one back, takes a link's build off the screen, so its note is no longer owed.
@@ -139,6 +146,18 @@ export default function App() {
   // The link's address goes as the page opens. Before paint, so it comes before a picker the link opened makes its own
   // Back entry (the picker's effects run before this component's): Back from that picker then stays on the builder.
   useBeforePaint(() => { if (shared) history.replaceState(null, '', location.pathname + (location.hash || '#build')); }, [shared]);
+  // A Community link opens as that Community build once the service confirms it's the build the link opened (its name,
+  // buy clicks counted, its short link); until then, and otherwise, it's a plain link. An answer that comes after any
+  // change to the builder is for a build the visitor has left. An Undo on offer still goes back past it, as from any link.
+  useEffect(() => {
+    if (!linkedId || !shared) return;
+    const asked = moves.current.n;
+    void linkedCommunity(linkedId, shared).then((b) => {
+      if (!b || moves.current.n !== asked) return;
+      setCommunityOpen(b);
+      if (offered.current?.after === opening.draft) offered.current = { ...offered.current, after: { ...opening.draft, community: b } };
+    });
+  }, []);
   useEffect(() => {
     try { sessionStorage.setItem(STORE_KEY, JSON.stringify(draftEntry(draft))); } catch { /* not persisted */ }
   }, [platformId, selections, openSavedId, communityOpen]);
@@ -201,6 +220,9 @@ export default function App() {
     }, 1000);
     return () => clearTimeout(t);
   }, [saved]);
+  // A link that replaced nothing says which build it opened. Before the other opening toasts, so a price drop or the
+  // note about parts the link named that we no longer list shows instead.
+  useEffect(() => { if (arrival) setToast(arrival); }, []);
   // Tell a returning visitor once when a saved build gets cheaper; a new drop tells them again.
   useEffect(() => {
     // The note about the link just opened, or that link's Undo toast, shows instead; the drop isn't marked as told, so the next visit tells it.
