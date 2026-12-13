@@ -6299,6 +6299,63 @@ test('the PMAG 21 GL9 and the Aimpoint PRO are each one product, listed for the 
   assert.deepEqual(weights['g-opt-507k'], { oz: 1.0, basis: 'published', src: 'https://www.holosun.com/products/hs507k-x2' });
 });
 
+/**
+ * Spec chips a copy (sameAs) or its main copy may show alone, because they speak to how it fits or reads on one
+ * platform rather than to the product. Keep this list short: any other chip is a fact about the product and belongs
+ * on every listing of it.
+ */
+const ONE_PLATFORM_CHIPS: Record<string, string[]> = {
+  // The AR-15 listing's buffer-tube note, beside its `fits: ['carbine']` attr; the AR-10 copy has no `fits` attr.
+  // Owner decision (2026-12-13): stays on the AR-15 only.
+  'ar-stock-ubr': ['Mil-spec carbine tube'],
+  // Both listings carry `bore: .224`, but only on the AR-9, where it sits on a 9mm barrel, is the 5.56 bore worth a chip.
+  'a9-mz-a2': ['5.56 bore'],
+  // Which magazine family it is on a 9mm AR (`family` attr), and how far it stands out of a Glock (`size` attr).
+  'a9-mag-gl9': ['Glock pattern'],
+  'g-mag-pmag21': ['Extended'],
+};
+
+// Owner decision (2026-12-13): every listing of one product shows the same product facts.
+test('every listing of one product shows the same spec chips, apart from a few one-platform chips', () => {
+  const all = PLATFORMS.flatMap((p) => p.parts);
+  const byId = new Map(all.map((x) => [x.id, x]));
+  // The list names real parts in a group, and chips they really show, so it can't go stale.
+  for (const [id, chips] of Object.entries(ONE_PLATFORM_CHIPS)) {
+    const x = byId.get(id);
+    assert.ok(x, `${id} is a part`);
+    assert.ok(x.sameAs !== undefined || all.some((y) => y.sameAs === id), `${id} is in a sameAs group`);
+    for (const chip of chips) assert.ok(x.specs.includes(chip), `${id} shows ${chip}`);
+  }
+  const groups = new Map<string, typeof all>();
+  for (const x of all) groups.set(productKey(x), [...(groups.get(productKey(x)) ?? []), x]);
+  let checked = 0;
+  for (const [key, members] of groups) {
+    if (new Set(members.map((x) => x.id)).size < 2) continue;
+    checked++;
+    const shared = (x: Part) => x.specs.filter((s) => !(ONE_PLATFORM_CHIPS[x.id] ?? []).includes(s)).sort();
+    for (const x of members) assert.deepEqual(shared(x), shared(members[0]), `${x.id} and ${members[0].id} (${key})`);
+  }
+  assert.ok(checked >= 31, `checked ${checked} groups`);
+  // The facts that were missing on one side (2026-12-13).
+  const shows = (id: string, chip: string) => assert.ok(byId.get(id)?.specs.includes(chip), `${id} shows ${chip}`);
+  shows('p-opt-507c', 'Multi-reticle');
+  shows('p-opt-507c', 'Solar');
+  shows('p-opt-407c', 'Solar');
+  shows('gs-opt-rmr', 'Duty-grade');
+  shows('a10-grip-moe', 'Storage core');
+  shows('a10-gb-750', 'Set screw');
+  shows('a10-stock-moesl', 'Mil-spec diameter');
+  shows('a10-stock-ctr', 'Mil-spec diameter');
+  shows('a10-gb-sa750', 'Low profile');
+  // Owner decision (2026-12-13): Magpul describes the UBR Gen2's cheek as fixed, so no listing says it adjusts.
+  for (const x of all.filter((y) => /UBR/.test(y.name))) assert.ok(!x.specs.includes('Adjustable cheek'), `${x.id} shows no Adjustable cheek`);
+  assert.deepEqual(all.filter((y) => /UBR/.test(y.name)).map((y) => y.id).sort(), ['a10-stock-ubr', 'ar-stock-ubr']);
+  // The AR-10 copies keep no fit attrs they didn't have: the profile and tube attrs stay the AR-15's.
+  assert.deepEqual(byId.get('a10-gb-sa750')?.attrs, { journal: '.750' });
+  assert.deepEqual(byId.get('a10-stock-moesl')?.attrs, { qd: true });
+  assert.deepEqual(byId.get('a10-stock-ctr')?.attrs, { qd: true });
+});
+
 /* ------------------------------------------------------------ honest price dates */
 
 const HOUR_MS = 60 * 60 * 1000;
