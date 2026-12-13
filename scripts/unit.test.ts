@@ -15482,13 +15482,15 @@ test('the pistol light chart has a column for every pistol builder that lists a 
   const g = claimGuide('pistol-weapon-light-compatibility');
   const chart = g.charts.find((c): c is AcrossChart => 'slot' in c && c.slot === 'light')!;
   assert.deepEqual(chart.models.map((m) => m.label), LIGHT_COLUMNS);
-  // The four new columns, each on its own builder, checked with the part that carries the rail.
+  // The four new columns, each on its own builder, checked with the part that carries the rail, and shown only in the rows
+  // of lights that builder lists (owner decision 2026-12-13). The old six columns show in every row, as before.
   assert.deepEqual(chart.models.slice(6), [
-    { label: 'Hellcat 3"', platform: 'hellcat', with: ['hc-3'] },
-    { label: 'Hellcat Pro', platform: 'hellcat', with: ['hc-pro'] },
-    { label: 'S&W M&P 2.0', platform: 'mp2', with: ['mp-fs'] },
-    { label: 'Glock 20 / 21', platform: 'glock20', with: ['gl-frame-g4'] },
+    { label: 'Hellcat 3"', platform: 'hellcat', with: ['hc-3'], listedOnly: true },
+    { label: 'Hellcat Pro', platform: 'hellcat', with: ['hc-pro'], listedOnly: true },
+    { label: 'S&W M&P 2.0', platform: 'mp2', with: ['mp-fs'], listedOnly: true },
+    { label: 'Glock 20 / 21', platform: 'glock20', with: ['gl-frame-g4'], listedOnly: true },
   ]);
+  for (const m of chart.models.slice(0, 6)) assert.equal((m as { listedOnly?: boolean }).listedOnly, undefined, m.label);
   for (const m of chart.models) for (const id of m.with ?? []) assert.ok(claimPart(m.platform, id), `${m.label}: ${id}`);
   // Every pistol builder that lists a light has a column.
   const withLights = PLATFORMS.filter((p) => p.family === 'Pistol' && p.parts.some((x) => x.slot === 'light')).map((p) => p.id).sort();
@@ -15498,9 +15500,36 @@ test('the pistol light chart has a column for every pistol builder that lists a 
   const rows = acrossChart(chart);
   assert.deepEqual(rows.map((r) => r.part.id).sort(), [...lights].sort());
   const verdicts = (id: string) => Object.fromEntries(rows.find((r) => r.part.id === id)!.groups.flatMap((gr) => gr.labels.map((l) => [l, gr.verdict])));
-  // The Hellcat TLR-7 Sub fits the 3" Hellcat's own rail and nothing else; the 3" Hellcat takes no other light.
+  // The Hellcat TLR-7 Sub fits the 3" Hellcat's own rail and nothing else; the 3" Hellcat takes no other light it lists.
   assert.deepEqual(Object.entries(verdicts('p-light-tlr7sub-h')).filter(([, v]) => v === 'ok').map(([l]) => l), ['Hellcat 3"']);
-  for (const r of rows) if (r.part.id !== 'p-light-tlr7sub-h') assert.equal(verdicts(r.part.id)['Hellcat 3"'], 'error', r.part.id);
+  assert.equal(verdicts('p-light-tlr7sub-p')['Hellcat 3"'], 'error');
+  // A new column names only lights its builder lists, and every light its builder lists names it.
+  const newLabels = chart.models.slice(6).map((m) => m.label);
+  for (const m of chart.models.slice(6))
+    for (const r of rows) assert.equal(m.label in verdicts(r.part.id), !!claimPart(m.platform, r.part.id), `${m.label} in the ${r.part.id} row`);
+  // The names left out: the Hellcat Pro no longer shows under the TLR-7A or X300U-A, nor the M&P 2.0 under the 1913 Short.
+  for (const id of ['p-light-tlr7a', 'p-light-x300']) assert.ok(!('Hellcat Pro' in verdicts(id)), id);
+  assert.ok(!('S&W M&P 2.0' in verdicts('p-light-tlr7sub-p')));
+  const shown = Object.fromEntries(rows.map((r) => [r.part.id, newLabels.filter((l) => l in verdicts(r.part.id))]));
+  assert.deepEqual(shown, {
+    'p-light-tlr7a': ['S&W M&P 2.0', 'Glock 20 / 21'],
+    'p-light-x300': ['S&W M&P 2.0', 'Glock 20 / 21'],
+    'p-light-tlr7sub-g': [],
+    'p-light-tlr7sub-p': ['Hellcat 3"', 'Hellcat Pro'],
+    'p-light-tlr7sub-s': [],
+    'p-light-tlr7sub-h': ['Hellcat 3"', 'Hellcat Pro'],
+  });
+  // No row is left with an empty group: a group exists only for a name it shows.
+  for (const r of rows) for (const gr of r.groups) assert.ok(gr.labels.length > 0, r.part.id);
+  // The old six columns are exactly what they were, byte for byte, in every row.
+  const oldSix = acrossChart({ ...chart, models: chart.models.slice(0, 6) });
+  const oldJson = JSON.stringify(oldSix.map((r) => ({ id: r.part.id, groups: r.groups })));
+  assert.equal(oldJson.length, 3605);
+  assert.equal(createHash('sha256').update(oldJson).digest('hex'), 'b4f703499a2a115e4d4f655255f2c5e8331f2212acc19d196f34d3e96e33d13a');
+  for (const r of rows) {
+    const keep = r.groups.map((gr) => ({ ...gr, labels: gr.labels.filter((l) => !newLabels.includes(l)) })).filter((gr) => gr.labels.length);
+    assert.deepEqual(keep, oldSix.find((o) => o.part.id === r.part.id)!.groups, r.part.id);
+  }
   // Each new column agrees with its own builder: the lights that builder lists for that pistol fit there.
   const OWN_LIGHTS: Record<string, string[]> = {
     'Hellcat 3"': ['p-light-tlr7sub-h'],
@@ -15524,7 +15553,8 @@ test('the pistol light chart has a column for every pistol builder that lists a 
     assert.ok(members.length > 0, m.label);
     for (const member of members) {
       const one = acrossChart({ ...chart, models: [{ label: m.label, platform: m.platform, with: [member.id] }] });
-      for (const r of one) assert.equal(r.groups[0].verdict, verdicts(r.part.id)[m.label], `${m.label}: ${member.id} with ${r.part.id}`);
+      // Only the lights the builder lists show in this column; those must agree for every member.
+      for (const r of one) if (claimPart(m.platform, r.part.id)) assert.equal(r.groups[0].verdict, verdicts(r.part.id)[m.label], `${m.label}: ${member.id} with ${r.part.id}`);
     }
   }
   // Every frame or pistol on a two-column builder belongs to one of its columns.
@@ -15535,6 +15565,15 @@ test('the pistol light chart has a column for every pistol builder that lists a 
   for (const l of LIGHT_COLUMNS) assert.ok(html.includes(htmlEsc(l)), l);
   for (const r of rows) assert.ok(html.includes(`<h3>${htmlEsc(r.part.name.startsWith(r.part.brand) ? r.part.name : `${r.part.brand} ${r.part.name}`)}</h3>`), r.part.id);
   assert.ok(html.includes('<h3>Streamlight TLR-7 Sub, Springfield Hellcat</h3>'));
+  // On the page too: a light's row shows a new column's name only if that column's builder lists the light.
+  const rowHtml = (name: string) => { const at = html.indexOf(`<h3>${name}</h3>`); return html.slice(at, html.indexOf('</div>', at)); };
+  for (const name of ['Streamlight TLR-7A', 'SureFire X300U-A']) {
+    assert.ok(!rowHtml(name).includes('Hellcat Pro'), name);
+    assert.ok(!rowHtml(name).includes('Hellcat 3&quot;') && !rowHtml(name).includes('Hellcat 3"'), name);
+    assert.ok(rowHtml(name).includes('Glock 20 / 21') && rowHtml(name).includes('S&amp;W M&amp;P 2.0'), name);
+  }
+  assert.ok(!rowHtml('Streamlight TLR-7 Sub, 1913 Short').includes('M&amp;P'));
+  assert.ok(rowHtml('Streamlight TLR-7 Sub, 1913 Short').includes('Hellcat Pro'));
 });
 
 /** Each replaced guide sentence, word for word, and what replaced it (owner-approved 2026-12-13, Q3 A). */
