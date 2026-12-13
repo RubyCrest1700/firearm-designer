@@ -1,5 +1,5 @@
 import { retailerName } from './data/retailers';
-import { ESTIMATE_LABEL, OUT_OF_STOCK_LABEL, TOTAL_EXCLUDES, bestOffer, isEstimate, isLiveOutOfStock, money, noPriceNote, type Owned } from './engine';
+import { OUT_OF_STOCK_LABEL, TOTAL_EXCLUDES, bestOffer, isLiveOutOfStock, money, noPriceNote, type Owned } from './engine';
 import { totalOf } from './store';
 import { datedPriceLabel } from './ui';
 import type { Build, Issue, Offer, Part, Platform, Slot } from './types';
@@ -44,11 +44,12 @@ export function notListedLine(platform: Platform, missing: Part[]): string {
 }
 
 /**
- * The bracketed label after a part's price in the copied list, as the builder labels it (owner decision 2026-12-13):
- * ESTIMATE_LABEL for an estimate; a hand-checked price's label and day (datedPriceLabel); OUT_OF_STOCK_LABEL for a
- * live price the store marked sold out (isLiveOutOfStock); nothing for a live price in stock.
+ * The bracketed label after a part's price in the copied list, the words the builder's parts-list row shows (owner
+ * decisions 2026-12-13): its price label (datedPriceLabel: estimates, list prices and factory parts, with the day when
+ * checked by hand), else OUT_OF_STOCK_LABEL for a live price the store marked sold out (isLiveOutOfStock); nothing for
+ * a live price in stock. The two never apply together: a live price has no price label.
  */
-const copiedLabel = (o: Offer) => (isEstimate(o) ? ESTIMATE_LABEL : o.asOf ? datedPriceLabel(o) : isLiveOutOfStock(o) ? OUT_OF_STOCK_LABEL : '');
+const copiedLabel = (o: Offer) => datedPriceLabel(o) || (isLiveOutOfStock(o) ? OUT_OF_STOCK_LABEL : '');
 
 /**
  * The build as plain text for Copy Parts List: the total as the summary shows it; then, when the build raises a
