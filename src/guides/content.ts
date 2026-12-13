@@ -336,7 +336,7 @@ export const GUIDES: Guide[] = [
     lede: 'Sig\'s optic-ready P320 slides are cut for the Romeo1Pro footprint, which is also the DeltaPoint Pro pattern. Optics with that footprint bolt straight on; RMR-pattern optics need a plate.',
     answers: [
       'An <b>optic-ready P320 slide takes Romeo1Pro-footprint optics directly</b>, such as the Romeo1Pro and RomeoX Pro.',
-      '<b>RMR-footprint optics</b> like the Holosun 407C and 507C need an RMR adapter plate on Sig\'s optic-ready slides, about $40. ZEV\'s RMR-cut slides take them directly, and Romeo1Pro-footprint optics don\'t fit those.',
+      '<b>RMR-footprint optics</b> like the Holosun 407C and 507C need an RMR adapter plate on Sig\'s optic-ready slides, about $40. ZEV\'s RMR-cut slides take them directly, and Romeo1Pro-footprint optics don\'t fit ZEV\'s slides.',
       'A <b>slide with no optic cut</b> can\'t take a red dot unless it is milled.',
       'The optic only cares about the slide. <b>The grip module doesn\'t change which red dots fit.</b>',
     ],
@@ -584,7 +584,6 @@ export const GUIDES: Guide[] = [
     picks: ['optic', 'sights'],
     sources: [
       { label: 'Springfield Armory: Hellcat series', url: 'https://www.springfield-armory.com/hellcat-series-handguns/' },
-      { label: 'Apex Tactical: slide for Hellcat and Hellcat Pro', url: 'https://www.apextactical.com/apex-slide-for-hellcat-and-hellcat-pro' },
       { label: 'C&H Precision: Hellcat RMSc to Holosun 407K/507K plate', url: 'https://chpws.com/product/springfield-hellcat-to-holosun-407k-507k-adapter-plate/' },
     ],
   },
