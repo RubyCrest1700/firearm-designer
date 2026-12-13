@@ -56,6 +56,7 @@ import { buyUrl, knownRetailer, offerUrl, retailerName, tagged } from '../src/da
 import * as Retailers from '../src/data/retailers';
 import * as BuyList from '../src/partsList';
 import * as Engine from '../src/engine';
+import * as CompareModule from '../src/Compare';
 import { LegalNotice } from '../src/ui';
 import * as Builder from '../src/BuilderPage';
 import * as Picking from '../src/Picker';
@@ -11935,6 +11936,46 @@ test('Compare: a Glock against an M&P or a Hellcat shares one trigger row; an M&
   }
 });
 
+test("Compare: a rifle's trigger group never shares a row with a pistol's trigger; two pistols' triggers still do", () => {
+  for (const rifle of ['ar15', 'ar10', 'ar9']) for (const pistol of ['mp2', 'hellcat']) {
+    const r = factsOf({ kind: 'Saved', name: 'Rifle', platform: rifle, selection: baseSelection(platform(rifle)) });
+    const p = factsOf({ kind: 'Saved', name: 'Pistol', platform: pistol, selection: baseSelection(platform(pistol)) });
+    for (const [fa, fb, rifleCol] of [[r, p, 1], [p, r, 2]] as const) {
+      const rows = partTable(fa, fb);
+      const what = `${fa.platform.id} vs ${fb.platform.id}`;
+      const group = rows.filter((x) => x[0] === 'Trigger group');
+      const trigger = rows.filter((x) => x[0] === 'Trigger');
+      assert.equal(group.length, 1, what);
+      assert.equal(trigger.length, 1, what);
+      assert.equal(group[0][3 - rifleCol], `Not on ${nameWithArticle(p.platform.name)}`, what);
+      assert.equal(trigger[0][rifleCol], `Not on ${nameWithArticle(r.platform.name)}`, what);
+    }
+  }
+  // Pistol to pistol: an M&P and a Hellcat share "Trigger"; a Glock's trigger and frame parts pair with either.
+  const mp = factsOf({ kind: 'Saved', name: 'M', platform: 'mp2', selection: baseSelection(platform('mp2')) });
+  const hc = factsOf({ kind: 'Saved', name: 'H', platform: 'hellcat', selection: baseSelection(hellcat) });
+  const g = factsOf({ kind: 'Saved', name: 'G', platform: 'glock9', selection: baseSelection(glock) });
+  const shared = partTable(mp, hc).filter((x) => x[0] === 'Trigger');
+  assert.equal(shared.length, 1);
+  assert.ok(!NOT_ON.test(shared[0][1]) && !NOT_ON.test(shared[0][2]), shared[0].join(' | '));
+  for (const o of [mp, hc]) {
+    assert.equal(partTable(g, o).filter((x) => x[0] === 'Trigger & frame parts / Trigger').length, 1, o.platform.id);
+    assert.equal(partTable(o, g).filter((x) => x[0] === 'Trigger / Trigger & frame parts').length, 1, o.platform.id);
+  }
+});
+
+test('Compare: every pistol with a frame, grip module, recoil spring or trigger slot is in the same-job table', () => {
+  const table = (CompareModule as unknown as { SAME_JOB?: { platforms: string[]; slot: string }[][] }).SAME_JOB;
+  assert.ok(table, 'SAME_JOB is exported');
+  // The Sig fire control unit is left out on purpose: it is the serialized chassis, not a trigger alone.
+  const jobs = new Set(['frame', 'grip', 'rsa', 'spring', 'fcg', 'trigger']);
+  for (const p of PLATFORMS.filter((x) => x.family === 'Pistol')) for (const s of p.slots.filter((x) => jobs.has(x.id))) {
+    assert.ok(table.some((group) => group.some((g) => g.slot === s.id && g.platforms.includes(p.id))), `${p.id} ${s.id}`);
+  }
+  // And the table names only slots that exist.
+  for (const group of table) for (const g of group) for (const id of g.platforms) assert.ok(platform(id).slots.some((s) => s.id === g.slot), `${id} ${g.slot}`);
+});
+
 test("Compare: a rifle's pistol grip never shares a row with a pistol's grip module", () => {
   for (const rifle of ['ar15', 'ar10', 'ar9']) for (const pistol of ['p320', 'p365']) {
     const r = factsOf({ kind: 'Saved', name: 'Rifle', platform: rifle, selection: baseSelection(platform(rifle)) });
@@ -11990,6 +12031,8 @@ test('Compare: two builds on one platform draw Part by Part exactly as before, o
       ['Base', base],
       // An own part not in our list and an owned part, so those cells and the "same" test are covered too.
       ['Own', { ...base, [first.id]: '', [`+${first.id}`]: 'other', [`+${second.id}`]: 'own' }],
+      // The same slot left empty with no mark: against "Own" only the own-part mark tells the two apart.
+      ['Empty', { ...base, [first.id]: '' }],
       ...FEATURED.filter((f) => f.platform.id === p.id).map((f): [string, Selection] => [f.name, f.selection]),
     ];
     const facts = sels.map(([name, selection]) => factsOf({ kind: 'Saved', name, platform: p.id, selection }));
