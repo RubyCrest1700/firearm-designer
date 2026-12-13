@@ -2916,6 +2916,154 @@ test('a builder button link keeps the build in progress; a link with parts repla
   assert.ok(render.includes('const baseUrl = (platform: PageView) => builderUrl(platform.pageId, []);'));
 });
 
+/* ------------------------------------------------------------ arriving by a link: Community links and the newcomer toast */
+
+// Read through the module object, so these tests bundle before the names exist (tests first).
+const Arrival = Drafts as unknown as {
+  openedFromLinkText: (platformName: string) => string;
+  arrivalText: (shared: { platform: string; selection: Selection } | null, bare: boolean, undo: unknown) => string;
+  linkedCommunityId: () => string | null;
+  linkedCommunity: (id: string, opened: { platform: string; selection: Selection }, get: (id: string) => Promise<CommunityBuild | undefined>) => Promise<CommunityBuild | null>;
+  drawCount: (seen: { draft: Draft; n: number }, now: Draft) => { draft: Draft; n: number };
+};
+
+test('a Community link names its build beside the parts (c): only a 10-letter id, only beside a link that names parts', () => {
+  const parts = selectionTokens(presetSelection(ar15, 'budget'));
+  const b = encodeURIComponent(`ar15~${parts.join('.')}`);
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const at = (search: string) => Object.defineProperty(globalThis, 'location', { value: { search, origin: 'https://example.test', pathname: '/' }, configurable: true });
+  try {
+    at(`?b=${b}&c=abc123def0`);
+    assert.equal(Arrival.linkedCommunityId(), 'abc123def0');
+    at(`?c=abc123def0&b=${b}`);
+    assert.equal(Arrival.linkedCommunityId(), 'abc123def0', 'in either order');
+    // A junk value, or none: a plain link. So is `c` with no build beside it, or beside a builder button link (no parts).
+    for (const search of [`?b=${b}`, `?b=${b}&c=`, `?b=${b}&c=ABC123DEF0`, `?b=${b}&c=abc123def`, `?b=${b}&c=abc123def01`, `?b=${b}&c=abc-23def0`,
+      `?b=${b}&c=..%2Fabc123de`, `?b=${b}&c=abc123def0%20`, `?b=${b}&c=abc123d%C3%A9f`, '?c=abc123def0', '?b=&c=abc123def0', '?b=ar15~&c=abc123def0', '?b=ar15&c=abc123def0', '?b=ar15~.&c=abc123def0']) {
+      at(search);
+      assert.equal(Arrival.linkedCommunityId(), null, search);
+    }
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'location', had);
+    else delete (globalThis as { location?: unknown }).location;
+  }
+  assert.equal(Arrival.linkedCommunityId(), null, 'no page');
+});
+
+test('a Community link opens as that Community build only when the service answers with that same build', async () => {
+  const budget = presetSelection(ar15, 'budget');
+  const parts = selectionTokens(budget);
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { value: { search: `?b=${encodeURIComponent(`ar15~${parts.join('.')}`)}&c=abc123def0`, origin: 'https://example.test', pathname: '/' }, configurable: true });
+  let opened: ReturnType<typeof readSharedLink> = null;
+  try {
+    opened = readSharedLink();
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'location', had);
+    else delete (globalThis as { location?: unknown }).location;
+  }
+  assert.ok(opened);
+  const link = { platform: opened.platform, selection: opened.selection };
+  // Made up: a Community build of the AR-15 Budget parts.
+  const build: CommunityBuild = { id: 'abc123def0', platform: 'ar15', name: 'Range Day', note: 'A note', parts, createdAt: '', votes: 3, clicks: 1 };
+  const asked: string[] = [];
+  const serve = (answer: CommunityBuild | undefined) => async (id: string) => { asked.push(id); return answer; };
+
+  // The same platform and parts: that build, name and all from the service (never from the address).
+  assert.deepEqual(await Arrival.linkedCommunity('abc123def0', link, serve(build)), build);
+  assert.deepEqual(asked, ['abc123def0'], 'asked once, by the id');
+  assert.deepEqual(await Arrival.linkedCommunity('abc123def0', link, serve({ ...build, parts: [...parts].reverse() })), { ...build, parts: [...parts].reverse() }, 'the same parts in another order');
+
+  // Anything else: no build, so the link stays a plain one.
+  const otherBarrel = ar15.parts.find((p) => p.slot === 'barrel' && p.id !== budget.barrel)!.id;
+  const extra = ar15.parts.find((p) => !(p.slot in budget))!.id;
+  const misses: [string, CommunityBuild | undefined][] = [
+    ['removed', undefined],
+    ['another platform', { ...build, platform: 'ar10' }],
+    ['a platform the site does not have', { ...build, platform: 'unicorn' }],
+    ['a part fewer', { ...build, parts: parts.slice(1) }],
+    ['another part in a slot', { ...build, parts: parts.map((id) => (id === budget.barrel ? otherBarrel : id)) }],
+    ['a part more', { ...build, parts: [...parts, extra] }],
+    ['no parts', { ...build, parts: [] }],
+    ['another build', { ...build, id: 'zzz123def0' }],
+  ];
+  for (const [why, answer] of misses) assert.equal(await Arrival.linkedCommunity('abc123def0', link, serve(answer)), null, why);
+  // The service can't be reached, times out, or doesn't answer properly (getBuild throws): no build.
+  assert.equal(await Arrival.linkedCommunity('abc123def0', link, async () => { throw new Error('unreachable'); }), null);
+  // Without a stand-in it asks the service with the existing call (its 10-second limit included).
+  assert.match(readFileSync('src/draft.ts', 'utf8'), /export async function linkedCommunity\(id: string, opened: \{ platform: string; selection: Selection \}, get = getBuild\)/);
+});
+
+test('a late Community answer is dropped once the builder has changed, even when it has changed back', () => {
+  const start: Draft = { platform: 'ar15', selections: { ar15: presetSelection(ar15, 'budget') }, openSavedId: null, community: null };
+  const seen = { draft: start, n: 0 };
+  assert.equal(Arrival.drawCount(seen, { ...start }), seen, 'a redraw with nothing changed');
+  // An edit, another platform shown, a build saved or opened from My Builds, another Community build: each counts.
+  for (const now of [{ ...start, selections: { ...start.selections } }, { ...start, platform: 'glock9' }, { ...start, openSavedId: 'saved-1' }, { ...start, community: COMMUNITY_OPEN }] as Draft[])
+    assert.equal(Arrival.drawCount(seen, now).n, 1, JSON.stringify(now).slice(0, 60));
+  // Switched to another platform and back: the count doesn't come back with it.
+  const back = Arrival.drawCount(Arrival.drawCount(seen, { ...start, platform: 'glock9' }), { ...start });
+  assert.equal(back.n, 2);
+
+  // The app: the id is read as the page opens, before the address is cleaned; the answer counts only at the count it was asked at.
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  const read = app.indexOf(`  const linkedId = useMemo(linkedCommunityId, []);\n`);
+  assert.ok(read > 0 && read < app.indexOf(`  useBeforePaint(() => { if (shared) history.replaceState(`), 'read before the address goes');
+  assert.ok(app.includes(`  const moves = useRef({ draft, n: 0 });\n  moves.current = drawCount(moves.current, draft);\n`));
+  assert.ok(app.includes([
+    '  useEffect(() => {',
+    '    if (!linkedId || !shared) return;',
+    '    const asked = moves.current.n;',
+    '    void linkedCommunity(linkedId, shared).then((b) => {',
+    '      if (!b || moves.current.n !== asked) return;',
+    '      setCommunityOpen(b);',
+    '      if (offered.current?.after === opening.draft) offered.current = { ...offered.current, after: { ...opening.draft, community: b } };',
+    '    });',
+    '  }, []);',
+  ].join('\n')));
+  assert.equal(app.match(/linkedCommunity\(/g)?.length, 1, 'asked once, as the page opens');
+  assert.equal(app.match(/linkedCommunityId\b/g)?.length, 2, 'the import and the one read');
+  assert.equal(app.match(/setCommunityOpen\(b\)/g)?.length, 2, 'sharing a build, and a confirmed Community link');
+  // The address is still cleaned on open, `c` with it: the whole query goes.
+  assert.ok(app.includes("  useBeforePaint(() => { if (shared) history.replaceState(null, '', location.pathname + (location.hash || '#build')); }, [shared]);"));
+});
+
+test('a link that replaced nothing says which build it opened; builder button links say nothing, and a replace keeps its Undo sentence', () => {
+  assert.equal(Arrival.openedFromLinkText('AR-15'), 'Opened the AR-15 build from the link.');
+  assert.equal(openedLinkText('AR-15'), `${Arrival.openedFromLinkText('AR-15')} Your earlier build is one tap away.`, 'the first sentence of the 2026-11-27 wording');
+  assert.match(readFileSync('src/draft.ts', 'utf8'), /\/\*\* Owner-approved wording \(2026-12-13\)\.[^\n]*\*\/\r?\nexport const openedFromLinkText = /);
+
+  const budget = presetSelection(ar15, 'budget');
+  const g26 = PAGE_VIEWS.find((v) => v.pageId === 'glock26')!;
+  // A first visit (nothing kept), or nothing in progress on that platform: the link's build, named as the Undo toast names it.
+  for (const kept of [null, { platform: 'ar15', selections: {} }, { platform: 'ar15', selections: { ar15: {} } }, { platform: 'glock9', selections: { glock9: { slide: 'g19-slide-g5' } } }] as ({ platform: string; selections: Record<string, Selection> } | null)[]) {
+    const shared = { platform: 'ar15', selection: budget };
+    const opening = openDraft(kept, NOTHING_OPEN, shared, false, []);
+    assert.equal(opening.undo, null);
+    assert.equal(Arrival.arrivalText(shared, false, opening.undo), 'Opened the AR-15 build from the link.', JSON.stringify(kept));
+  }
+  assert.equal(Arrival.arrivalText({ platform: 'ar15', selection: baseSelection(ar15) }, false, null), 'Opened the AR-15 build from the link.', 'a factory build with its parts named');
+  assert.equal(Arrival.arrivalText({ platform: 'glock9', selection: baseSelection(g26) }, false, null), 'Opened the Glock 26 build from the link.');
+  assert.equal(Arrival.arrivalText({ platform: 'glock9', selection: { slide: 'g19-slide-g5' } }, false, null), 'Opened the Glock build from the link.');
+  // A guide or platform page's builder button (no parts), or no link at all: nothing.
+  assert.equal(Arrival.arrivalText({ platform: 'ar15', selection: baseSelection(ar15) }, true, null), '');
+  assert.equal(Arrival.arrivalText(null, false, null), '');
+  // A link that replaced a build in progress: its Undo toast says today's full sentence, and this says nothing.
+  const replaced = openDraft({ platform: 'ar15', selections: { ar15: AR_DRAFT } }, NOTHING_OPEN, { platform: 'ar15', selection: budget }, false, []);
+  assert.equal(replaced.said, openedLinkText('AR-15'));
+  assert.equal(Arrival.arrivalText({ platform: 'ar15', selection: budget }, false, replaced.undo), '');
+
+  // The app: worked out as the page opens (before the address goes), shown as plain words before the other opening toasts,
+  // so a price drop or the unlisted-parts note shows instead and a drop is never marked as told unseen.
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(app.includes(`  const arrival = useMemo(() => arrivalText(shared, linkNamesNoParts(), opening.undo), []);\n`));
+  const hello = app.indexOf(`  useEffect(() => { if (arrival) setToast(arrival); }, []);\n`);
+  assert.ok(hello > 0 && hello < app.indexOf(`    if (linkNote || opening.undo) return;\n`) && hello < app.indexOf(`  useEffect(() => { if (linkNote) setToast(linkNote); }, []);\n`), 'before the drop toast and the link note');
+  assert.equal(app.match(/setToast\(arrival\)/g)?.length, 1);
+  // Plain words survive the opening clear (toastAfterChange) and hide on their own timer.
+  assert.equal(Ui.toastAfterChange('Opened the AR-15 build from the link.'), 'Opened the AR-15 build from the link.');
+});
+
 test('the published price index carries each retired id as a copy of its stand-in, and no other extra part', () => {
   const plain = priceIndex(PLATFORMS);
   const published = publishedIndex(PLATFORMS);
