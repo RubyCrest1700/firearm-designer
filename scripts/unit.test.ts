@@ -5047,6 +5047,16 @@ test('the copied parts list says the prices are parts only, on the line just bef
   }
 });
 
+/** The words after the store link in a builder parts-list row's price (its price label, then its stock tag), each "· " piece as plain text. */
+function builderRowLabels(row: string): string[] {
+  const src = row.slice(row.indexOf('<span class="src">'));
+  assert.ok(src.includes('</a>'), row);
+  const after = src.slice(src.indexOf('</a>') + '</a>'.length).replace(/<span class="oos">(.*?)<\/span>/g, '$1');
+  const inside = after.slice(0, after.indexOf('</span>'));
+  assert.doesNotMatch(inside, /</, row);
+  return inside.split(/[\s ]·\s/).map((s) => s.trim()).filter(Boolean);
+}
+
 test('the copied parts list labels a hand-checked price with its day and a live sold-out price as Out of Stock; nothing else changes', () => {
   const grip = (o: Offer, tail: string) => `Pistol grip: Acme Test grip, ${money(o.price)} at Faxon Firearms${tail}`;
   const out = (o: Offer): Offer => ({ ...o, inStock: false });
@@ -5059,11 +5069,13 @@ test('the copied parts list labels a hand-checked price with its day and a live 
     // A live price the store marked sold out, the builder's rule (isLiveOutOfStock).
     ['live, out of stock', out(LIVE), ' (Out of Stock)'],
     ["a holster's live base price, out of stock", out(FROM_LIVE), ' (Out of Stock)'],
-    // Estimates keep "(Estimate)" alone, sold out or not; an undated Factory Part is an estimate, as before.
+    // Estimates keep "(Estimate)" alone, sold out or not. An undated Factory Part reads as the builder row does,
+    // "Factory Part, Estimate" (owner, 2026-12-13, review W1; it was "(Estimate)" in the first round).
     ['estimate', { ...SAMPLE, retailer: 'FAX' }, ' (Estimate)'],
     ['estimate, out of stock', out({ ...SAMPLE, retailer: 'FAX' }), ' (Estimate)'],
-    ['undated factory part', FACTORY_UNDATED, ' (Estimate)'],
-    ['undated factory part, out of stock', out(FACTORY_UNDATED), ' (Estimate)'],
+    ["a holster's estimated base price, out of stock", out({ ...SAMPLE, retailer: 'FAX', basis: 'from' as const }), ' (Estimate)'],
+    ['undated factory part', FACTORY_UNDATED, ' (Factory Part, Estimate)'],
+    ['undated factory part, out of stock', out(FACTORY_UNDATED), ' (Factory Part, Estimate)'],
     // A live price in stock: nothing extra.
     ['live, in stock', LIVE, ''],
     ["a holster's live base price, in stock", FROM_LIVE, ''],
@@ -5084,7 +5096,17 @@ test('the copied parts list labels a hand-checked price with its day and a live 
     assert.equal(text.match(/\(/g)?.length, (tail ? 1 : 0) + 1, `${name}: the barrel's "(Estimate)" and this one only`);
     // The link line is unchanged and still last.
     assert.equal(BuyList.partsListText(platform, build, owned, statesFor(platform, build).issues, link), `${text}\nOpen this build: ${link}`, name);
+    // The same words as the builder's parts-list row for the same offer (its label, then its stock tag), so a
+    // change to the builder's labels can't leave the copied list behind (review S1).
+    const words = builderRowLabels(stockSurfaces(o).row);
+    assert.ok(words.length <= 1, `${name}: ${words}`);
+    assert.equal(tail, words.length ? ` (${words[0]})` : '', name);
   }
+  // The row reader itself finds each kind of label, so the check above can't pass empty.
+  assert.deepEqual(builderRowLabels(stockSurfaces(out(LIVE)).row), ['Out of Stock']);
+  assert.deepEqual(builderRowLabels(stockSurfaces(FACTORY_UNDATED).row), ['Factory Part, Estimate']);
+  assert.deepEqual(builderRowLabels(stockSurfaces(LIST).row), ['List Price Oct 1']);
+  assert.deepEqual(builderRowLabels(stockSurfaces(LIVE).row), []);
 
   // The hand-checked prices on file (data/list-prices.json, which the nightly job never writes): each copies with the
   // builder's own label and the day on file, read from the file so a new check day moves the test with it.
