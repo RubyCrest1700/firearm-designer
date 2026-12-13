@@ -6299,6 +6299,57 @@ test('the PMAG 21 GL9 and the Aimpoint PRO are each one product, listed for the 
   assert.deepEqual(weights['g-opt-507k'], { oz: 1.0, basis: 'published', src: 'https://www.holosun.com/products/hs507k-x2' });
 });
 
+/**
+ * Spec chips a copy (sameAs) or its main copy may show alone, because they speak to one platform's fit rather than
+ * to the product. Each is also, or stands beside, a fit attr on that part only. Keep this list short: any other chip
+ * is a fact about the product and belongs on every listing of it.
+ */
+const ONE_PLATFORM_CHIPS: Record<string, string[]> = {
+  // AR-15 buffer-tube fit (beside its `fits` attr); the AR-10 builder doesn't check tube diameter.
+  'ar-stock-moesl': ['Mil-spec diameter'],
+  'ar-stock-ctr': ['Mil-spec diameter'],
+  'ar-stock-ubr': ['Mil-spec carbine tube'],
+  // Shown beside the AR-15's `profile: 'low'` fit attr, which the AR-10 copy doesn't carry.
+  'ar-gb-sa750': ['Low profile'],
+  // The 5.56 bore matters on a 9mm barrel (its `bore` attr); the AR-10 lists it among its own .224 devices.
+  'a9-mz-a2': ['5.56 bore'],
+  // Which magazine family it is on a 9mm AR (`family` attr), and how far it stands out of a Glock (`size` attr).
+  'a9-mag-gl9': ['Glock pattern'],
+  'g-mag-pmag21': ['Extended'],
+};
+
+// Owner decision (2026-12-13): every listing of one product shows the same product facts.
+test('every listing of one product shows the same spec chips, apart from a few one-platform chips', () => {
+  const all = PLATFORMS.flatMap((p) => p.parts);
+  const byId = new Map(all.map((x) => [x.id, x]));
+  // The list names real parts in a group, and chips they really show, so it can't go stale.
+  for (const [id, chips] of Object.entries(ONE_PLATFORM_CHIPS)) {
+    const x = byId.get(id);
+    assert.ok(x, `${id} is a part`);
+    assert.ok(x.sameAs !== undefined || all.some((y) => y.sameAs === id), `${id} is in a sameAs group`);
+    for (const chip of chips) assert.ok(x.specs.includes(chip), `${id} shows ${chip}`);
+  }
+  const groups = new Map<string, typeof all>();
+  for (const x of all) groups.set(productKey(x), [...(groups.get(productKey(x)) ?? []), x]);
+  let checked = 0;
+  for (const [key, members] of groups) {
+    if (new Set(members.map((x) => x.id)).size < 2) continue;
+    checked++;
+    const shared = (x: Part) => x.specs.filter((s) => !(ONE_PLATFORM_CHIPS[x.id] ?? []).includes(s)).sort();
+    for (const x of members) assert.deepEqual(shared(x), shared(members[0]), `${x.id} and ${members[0].id} (${key})`);
+  }
+  assert.ok(checked >= 56, `checked ${checked} groups`);
+  // The facts that were missing on one side (2026-12-13).
+  const shows = (id: string, chip: string) => assert.ok(byId.get(id)?.specs.includes(chip), `${id} shows ${chip}`);
+  shows('p-opt-507c', 'Multi-reticle');
+  shows('p-opt-507c', 'Solar');
+  shows('p-opt-407c', 'Solar');
+  shows('gs-opt-rmr', 'Duty-grade');
+  shows('a10-grip-moe', 'Storage core');
+  shows('a10-gb-750', 'Set screw');
+  shows('ar-stock-ubr', 'Adjustable cheek');
+});
+
 /* ------------------------------------------------------------ honest price dates */
 
 const HOUR_MS = 60 * 60 * 1000;
