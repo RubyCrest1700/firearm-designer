@@ -11138,6 +11138,101 @@ test('in print the guide and platform pages leave the Open in Builder links off'
   }
 });
 
+/** The static pages' own stylesheet (the font tags come first with a style of their own). */
+const staticCss = (html: string) => [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).find((c) => c.includes('.site-header{'))!;
+/** The body of the `@media` block that starts with `head` (braces balanced), or null. */
+const mediaBlock = (css: string, head: string) => {
+  const at = css.indexOf(head);
+  if (at < 0) return null;
+  let depth = 0;
+  for (let i = at + head.length - 1; i < css.length; i++) {
+    if (css[i] === '{') depth++;
+    else if (css[i] === '}' && --depth === 0) return css.slice(at + head.length, i);
+  }
+  return null;
+};
+/** Each rule of a flat block: its selectors and its declarations. */
+const cssRules = (body: string) => [...body.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].split(',').map((s) => s.trim()), decl: m[2].split(';').map((d) => d.trim()).filter(Boolean) }));
+const PHONE_PARTS = '@media screen and (max-width:719px){';
+
+test('on phones each platform-page part row stacks: name and specs, then the price line, then Open in Builder, all full width', () => {
+  for (const html of [platformPage(PAGE_VIEWS[0]), platformPage(PAGE_VIEWS[PAGE_VIEWS.length - 1])]) {
+    const css = staticCss(html);
+    assert.equal(css.split(PHONE_PARTS).length - 1, 1, 'one phone block for the parts tables');
+    const rules = cssRules(mediaBlock(css, PHONE_PARTS)!);
+    const declared = (sel: string, decl: string) => rules.some((r) => r.sel.includes(sel) && r.decl.includes(decl));
+    // The table keeps its elements (no roles or markup change); the boxes become blocks, so each cell takes a full line.
+    for (const sel of ['table.parts', 'table.parts tbody', 'table.parts tr', 'table.parts th', 'table.parts td']) assert.ok(declared(sel, 'display:block'), `${sel} is a block`);
+    for (const sel of ['table.parts th', 'table.parts td']) {
+      assert.ok(declared(sel, 'width:auto'), `${sel} is full width`);
+      assert.ok(declared(sel, 'white-space:normal'), `${sel} wraps normally`);
+    }
+    // One line between rows, none between a part's name and its price.
+    assert.ok(declared('table.parts th', 'border-bottom:0'), 'no line under the name');
+    // Nothing is hidden, and every rule in the block is about the parts tables.
+    assert.ok(rules.every((r) => r.decl.every((d) => d !== 'display:none')), 'nothing hidden');
+    // Scoped to the table: the guide pages' fit-chart rows use `<span class="parts">` too, and must not stack.
+    assert.ok(rules.every((r) => r.sel.every((s) => /^table\.parts( |$)/.test(s))), 'only the parts tables');
+    // It comes after the narrow-phone rule it overrides (same selectors, so later wins), and before the print block,
+    // which it never reaches: `screen` keeps print as it was.
+    assert.ok(css.indexOf(PHONE_PARTS) > css.indexOf('@media (max-width:560px){.parts td{'), 'after the 560px rule');
+    assert.ok(css.indexOf(PHONE_PARTS) < css.indexOf('@media print{'), 'before the print block');
+    assert.doesNotMatch(css.slice(css.indexOf('@media print{')), /719px/);
+  }
+});
+
+test('on phones the guide pages\' fit-chart rows keep "parts" inline: the phone block names only table elements', () => {
+  const withSpan = GUIDES.map((g) => guidePage(g)).filter((html) => html.includes('<span class="parts">'));
+  assert.ok(withSpan.length > 0, 'some guide has a fit-chart row with <span class="parts">');
+  for (const html of withSpan) {
+    const rules = cssRules(mediaBlock(staticCss(html), PHONE_PARTS)!);
+    assert.ok(rules.length > 0, 'the guide pages share the stylesheet');
+    for (const s of rules.flatMap((r) => r.sel)) {
+      // The subject of each selector (its last part) is a table element under table.parts, or the table itself.
+      assert.match(s, /^table\.parts( (tbody|tr|th|td))?$/, s);
+      assert.ok(!/(^|[\s>+~])(\.parts|span)\b/.test(s.replace(/^table\.parts/, '')), `${s} could match the span`);
+    }
+  }
+});
+
+test('outside phones the platform-page parts tables keep their two columns, with the price cell unwrapped', () => {
+  const css = staticCss(platformPage(PAGE_VIEWS[0]));
+  for (const line of [
+    '.parts{border-collapse:collapse;width:100%;font-size:15px}',
+    '.parts th,.parts td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}',
+    '.parts tr:last-child th,.parts tr:last-child td{border-bottom:0}',
+    '.parts th{font-weight:600}',
+    '.parts th .specs{display:block;font-weight:400;margin-top:2px}',
+    '.parts th .tier{display:inline-block;margin-left:6px}',
+    '.parts td{white-space:nowrap;width:1%}',
+    '.parts td .price{margin:0}',
+    '.to-builder{display:inline-block;margin-top:4px;font-size:14px;font-weight:700;color:var(--blue)}',
+    '@media (max-width:560px){.parts td{white-space:normal;width:38%}.parts td .muted{display:block}}',
+  ]) assert.ok(css.includes(`\n${line}\n`), line);
+  // The nowrap rule sits at the top level, not inside any @media block.
+  const at = css.indexOf('\n.parts td{white-space:nowrap;width:1%}\n');
+  const before = css.slice(0, at);
+  assert.equal((before.match(/\{/g) ?? []).length, (before.match(/\}/g) ?? []).length, 'top level');
+});
+
+test('the platform-page parts table markup is unchanged: a table of rows, each a row-header name and one price cell', () => {
+  const src = readFileSync('src/guides/render.ts', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes(`        <div class="grid-wrap"><table class="parts">
+          <tbody>\${parts.map((p) => \`
+            <tr><th scope="row"><span id="\${nameId(p)}">\${esc(label(p))}</span>\${p.pick ? \` <span class="tier tier-\${p.pick.tier}">\${TIER_LABEL[p.pick.tier]}</span>\` : ''}<span class="specs">\${p.specs.map(esc).join(' · ')}</span></th>
+              <td>\${priceHtml(p)}\${openPartHtml(platform, p)}</td></tr>\`).join('')}
+          </tbody>
+        </table></div>`), 'the row template');
+  for (const page of PAGE_VIEWS) {
+    const tables = platformPage(page).match(/<table class="parts">[\s\S]*?<\/table>/g) ?? [];
+    assert.ok(tables.length > 0, page.pageId);
+    for (const t of tables) {
+      assert.match(t, /^<table class="parts">\n {10}<tbody>(\n {12}<tr><th scope="row"><span id="pn-[^"]+">[^<]*<\/span>[^\n]*<\/th>\n {14}<td>[^\n]*<\/td><\/tr>)+\n {10}<\/tbody>\n {8}<\/table>$/, page.pageId);
+      assert.doesNotMatch(t, /<thead|\srole=/, page.pageId);
+    }
+  }
+});
+
 test('the builder reads the part an Open in Builder link names, only from that builder\'s catalog, and ignores anything else', () => {
   const had = Object.getOwnPropertyDescriptor(globalThis, 'location');
   const at = (search: string) => Object.defineProperty(globalThis, 'location', { value: { search, origin: 'https://example.test', pathname: '/' }, configurable: true });
