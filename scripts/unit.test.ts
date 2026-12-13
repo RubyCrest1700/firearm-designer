@@ -14934,11 +14934,17 @@ test('the FAQ index is unchanged by the platform and guide lists: its page body 
   assert.equal(createHash('sha256').update(main).digest('hex'), '2c9b0f2217d9a888ccf370023adcaee456aead66ac74fdd7ad09a5863ad5b177');
 });
 
-test('the structured data on the 17 platform pages and the 25 guides is unchanged, byte for byte', () => {
+test('the structured data on the 17 platform pages and the 25 guides is pinned, byte for byte', () => {
   const ld = (html: string) => [...html.matchAll(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g)].map((m) => m[0]).join('\n');
   const all = [...PAGE_VIEWS.map((v) => ld(platformPage(v))), ...GUIDES.map((g) => ld(guidePage(g)))].join('\n');
-  // Moves on purpose only with an approved change to these fields (2026-12-13: guides' Article author, platform WebPage
-  // description; with those two removed it is the earlier 37793 / 2f910536...). No price is in it, so a nightly never moves it.
+  // What moves this pin:
+  // - a catalog part added or removed: it changes the parts count in the platform WebPage descriptions, on every page
+  //   that lists the part (a Glock 9mm builder part is on up to 8 pages; a part shared by every pistol, such as a case, on 14);
+  // - a guide's title, description or `updated` date, through the Article's headline, description and dateModified;
+  // - an approved change to the JSON-LD fields themselves (2026-12-13: guides' Article author and platform WebPage
+  //   description; with those two removed it is the earlier 37793 / 2f910536...).
+  // Re-pin in the same PR only after confirming the change comes from one of these. Never re-pin because of prices:
+  // none is in it, and the price-change test below proves a price cannot move it.
   assert.equal(all.length, 42025);
   assert.equal(createHash('sha256').update(all).digest('hex'), '32eec2593afd09cc900b0c7bc15f2517428f3a252073a958cbd13d5560369995');
 });
