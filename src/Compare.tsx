@@ -261,23 +261,67 @@ function IssueList({ issues }: { issues: Issue[] }) {
   return <ul className="cmp-issues">{shown.map((i, n) => <li key={n} className={issueClass('row-issue', i)}>{i.message}</li>)}</ul>;
 }
 
+/** Owner-approved wording (2026-12-13). */
+export const SAME_JOB_JOIN = ' / ';
+
+const GLOCKS = ['glock9', 'glock43x', 'glock20'];
+const SIGS = ['p320', 'p365'];
+/** The pistols bought whole, with upgrade parts on top. */
+const BASE_PISTOLS = ['mp2', 'hellcat'];
+
+/**
+ * Slots that do the same job on different pistols under different ids, so Part by Part puts them on one row. Each
+ * group lists, per set of platforms, the slot id that does that job there. Only slots that clearly do one job.
+ */
+const SAME_JOB: { platforms: string[]; slot: string }[][] = [
+  // The part you hold that the rest is built on: a Glock's frame, a Sig's grip module.
+  [{ platforms: GLOCKS, slot: 'frame' }, { platforms: SIGS, slot: 'grip' }],
+  // The recoil spring (a Glock's comes as an assembly).
+  [{ platforms: [...GLOCKS, ...BASE_PISTOLS], slot: 'rsa' }, { platforms: SIGS, slot: 'spring' }],
+  // The trigger: a Glock's comes with its frame parts.
+  [{ platforms: GLOCKS, slot: 'fcg' }, { platforms: BASE_PISTOLS, slot: 'trigger' }],
+];
+const jobOf = (platform: string, slot: string) => SAME_JOB.findIndex((g) => g.some((x) => x.slot === slot && x.platforms.includes(platform)));
+
+/** Slot ids that a rifle and a pistol use for different parts: an AR's pistol grip is not a pistol's grip module. */
+const NOT_ACROSS_FAMILIES = new Set(['grip']);
+
+/** The slot on B's platform that does the job of A's slot, if any: the same id, or a same-job pair. */
+function matchingSlot(pa: Facts['platform'], slot: Slot, pb: Facts['platform']): Slot | undefined {
+  const same = pb.slots.find((s) => s.id === slot.id);
+  if (same) return pa.family !== pb.family && NOT_ACROSS_FAMILIES.has(slot.id) ? undefined : same;
+  const job = jobOf(pa.id, slot.id);
+  return job < 0 ? undefined : pb.slots.find((s) => jobOf(pb.id, s.id) === job);
+}
+
 export function PartRows({ fa, fb, onlyDiff }: { fa: Facts; fb: Facts; onlyDiff: boolean }) {
-  // Slots line up by id, so an AR-15 and an AR-10, or two Glocks, compare part for part.
-  const slots: Slot[] = [...fa.platform.slots, ...fb.platform.slots.filter((s) => !fa.platform.slots.some((x) => x.id === s.id))];
-  const rows = slots.map((slot) => {
-    const pa = fa.build[slot.id];
-    const pb = fb.build[slot.id];
-    const same = (pa?.id ?? '') === (pb?.id ?? '') && fa.owned.other.has(slot.id) === fb.owned.other.has(slot.id) && fa.owned.owned.has(slot.id) === fb.owned.owned.has(slot.id);
-    return { slot, same };
+  // Slots line up by id, so an AR-15 and an AR-10, or two Glocks, compare part for part; a pistol's same-job slots
+  // under other ids share a row too.
+  const used = new Set<string>();
+  const paired: { a?: Slot; b?: Slot }[] = fa.platform.slots.map((a) => {
+    const b = matchingSlot(fa.platform, a, fb.platform);
+    if (!b || used.has(b.id)) return { a };
+    used.add(b.id);
+    return { a, b };
+  });
+  const pairs = [...paired, ...fb.platform.slots.filter((s) => !used.has(s.id)).map((b): { a?: Slot; b?: Slot } => ({ b }))];
+  const rows = pairs.map(({ a, b }) => {
+    const pa = a && fa.build[a.id];
+    const pb = b && fb.build[b.id];
+    // A side without the slot holds nothing: no part, no own part, nothing owned.
+    const has = (f: Facts, s: Slot | undefined, mark: 'other' | 'owned') => !!s && f.owned[mark].has(s.id);
+    const same = (pa?.id ?? '') === (pb?.id ?? '') && has(fa, a, 'other') === has(fb, b, 'other') && has(fa, a, 'owned') === has(fb, b, 'owned');
+    const label = a && b && a.name !== b.name && a.id !== b.id ? `${a.name}${SAME_JOB_JOIN}${b.name}` : (a ?? b)!.name;
+    return { key: a ? a.id : `b-${b!.id}`, a, b, label, same };
   }).filter((r) => !onlyDiff || !r.same);
   if (!rows.length) return <p className="dim cmp-none">These two builds use the same parts.</p>;
   return (
     <CmpTable title={PARTS_TITLE} fa={fa} fb={fb}>
-      {rows.map(({ slot, same }) => (
-        <div key={slot.id} className={'cmp-grid cmp-row' + (same ? ' same' : ' differs')} role="row">
-          <span className="cmp-label" role="rowheader">{slot.name}</span>
-          <PartCell f={fa} slot={slot} />
-          <PartCell f={fb} slot={slot} />
+      {rows.map(({ key, a, b, label, same }) => (
+        <div key={key} className={'cmp-grid cmp-row' + (same ? ' same' : ' differs')} role="row">
+          <span className="cmp-label" role="rowheader">{label}</span>
+          <PartCell f={fa} slot={a} />
+          <PartCell f={fb} slot={b} />
         </div>
       ))}
     </CmpTable>
@@ -286,9 +330,10 @@ export function PartRows({ fa, fb, onlyDiff }: { fa: Facts; fb: Facts; onlyDiff:
 
 const FIT_TEXT: Partial<Record<RegionState, string>> = { warn: 'Check', error: 'Conflict' };
 
-function PartCell({ f, slot }: { f: Facts; slot: Slot }) {
+/** One build's cell in a Part by Part row: no slot means the row's job has no slot on that build's platform. */
+function PartCell({ f, slot }: { f: Facts; slot: Slot | undefined }) {
+  if (!slot) return <span className="cmp-cell dim" role="cell">Not on {nameWithArticle(f.platform.name)}</span>;
   const part: Part | undefined = f.build[slot.id];
-  if (!f.platform.slots.some((s) => s.id === slot.id)) return <span className="cmp-cell dim" role="cell">Not on {nameWithArticle(f.platform.name)}</span>;
   if (f.owned.other.has(slot.id)) return <span className="cmp-cell" role="cell"><span className="dim">Your own part, not in our list</span><span className="cmp-price owned-note">You Own It</span></span>;
   if (!part) return <span className="cmp-cell dim" role="cell">{slot.required ? 'Not chosen yet' : 'None'}</span>;
   const best = bestOffer(part);
