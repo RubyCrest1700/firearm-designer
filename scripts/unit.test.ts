@@ -14941,6 +14941,55 @@ test('the structured data on the 17 platform pages and the 25 guides is unchange
   assert.equal(createHash('sha256').update(all).digest('hex'), '2f910536048b9e583af2ad20e6d8f8f2506f35195240bdfb611cfe76287cd8aa');
 });
 
+// ---- Structured data fields (seo/structured-data-fields; owner-approved 2026-12-13, no new words) ----
+const SITE_ORG = { '@type': 'Organization', name: 'Drop-In Builds', url: Render.SITE };
+
+test('every JSON-LD block on the platform pages and guides parses and keeps its @type', () => {
+  for (const v of PAGE_VIEWS) assert.deepEqual(ldBlocks(platformPage(v)).map((j) => j['@type']), ['WebPage', 'BreadcrumbList'], v.pageId);
+  for (const g of GUIDES) assert.deepEqual(ldBlocks(guidePage(g)).map((j) => j['@type']), ['Article', 'BreadcrumbList'], g.slug);
+});
+
+test("every guide's Article names the site's own Organization as its author, the same one as its publisher", () => {
+  assert.equal(GUIDES.length, 25);
+  for (const g of GUIDES) {
+    const article = ldBlocks(guidePage(g)).find((j) => j['@type'] === 'Article')!;
+    assert.deepEqual(article.author, SITE_ORG, g.slug);
+    assert.deepEqual(article.publisher, SITE_ORG, g.slug);
+  }
+});
+
+test("every platform page's WebPage carries its meta description without the starter price: no $, no price digits", () => {
+  assert.equal(PAGE_VIEWS.length, 17);
+  for (const v of PAGE_VIEWS) {
+    const html = platformPage(v);
+    const meta = html.match(/<meta name="description" content="([^"]*)"/)![1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    const parts = meta.match(/^(Plan an? .+ build part by part\. (\d+) parts checked for fit, prices compared across retailers), and starter builds from \$[\d,]+\.\d\d\.( Some prices are estimates\.)?$/);
+    assert.ok(parts, `${v.pageId}: ${meta}`);
+    assert.equal(Number(parts[2]), v.parts.length, v.pageId);
+    const page = ldBlocks(html).find((j) => j['@type'] === 'WebPage')!;
+    assert.equal(page.description, `${parts[1]}.`, v.pageId);
+    assert.doesNotMatch(String(page.description), /\$|starter|estimate/i, v.pageId);
+    // The only digits are the page's name and its parts count, neither of which a price moves.
+    assert.doesNotMatch(String(page.description).replace(v.name, '').replace(` ${v.parts.length} parts `, ' parts '), /\d/, v.pageId);
+  }
+});
+
+test('a price change cannot change the platform pages\' structured data, though it changes their meta description', () => {
+  const ld = (html: string) => [...html.matchAll(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g)].map((m) => m[0]).join('\n');
+  const meta = (html: string) => html.match(/<meta name="description" content="([^"]*)"/)![1];
+  for (const v of PAGE_VIEWS) {
+    const before = platformPage(v);
+    // Every price moves, then every price becomes an estimate (which adds "Some prices are estimates."), then none is left.
+    const moved = platformPage({ ...v, parts: v.parts.map((p) => ({ ...p, offers: p.offers.map((o) => ({ ...o, price: o.price * 3 + 7.5 })) })) });
+    const estimated = platformPage({ ...v, parts: v.parts.map((p) => ({ ...p, offers: [SAMPLE] })) });
+    const unpriced = platformPage({ ...v, parts: v.parts.map((p) => ({ ...p, offers: [] })) });
+    for (const [name, after] of [['moved', moved], ['estimated', estimated], ['unpriced', unpriced]] as const) {
+      assert.notEqual(meta(after), meta(before), `${v.pageId} ${name}: the meta description did move`);
+      assert.equal(ld(after), ld(before), `${v.pageId} ${name}`);
+    }
+  }
+});
+
 // ---- Alert panel words (copy/alert-panel-words; owner-approved wording, 2026-12-12) ----
 import * as AlertWords from '../src/alerts';
 
