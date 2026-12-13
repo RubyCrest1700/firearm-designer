@@ -3638,6 +3638,14 @@ const strip = (html: string) => html.replace(/<!-- -->/g, '');
 const EST_NOTE = /\d+ prices? (?:is an estimate|are estimates)/;
 const noop = () => {};
 const candidate = (p: Part) => renderToStaticMarkup(createElement(Candidate, { part: p, open: true, issues: [], sev: 'ok', selected: false, owned: false, onChoose: noop, onBuyClick: noop }));
+/**
+ * A part's offers in its store table's order (owner decision 2026-12-13): the stores with stock first, then the sold-out
+ * ones, each cheapest first, with equal prices left in the order the part lists them. "With stock" is bestOffer's own test.
+ */
+const stockFirst = (offers: Offer[]) => [true, false].flatMap((stocked) => offers.filter((o) => !!o.inStock === stocked).sort((a, b) => a.price - b.price));
+/** Each store row of a drawn picker card's price table: its class, store, price and stock cell. */
+const storeRows = (html: string) =>
+  [...[...html.matchAll(/<tbody>(.*?)<\/tbody>/g)][0][1].matchAll(/<tr class="([^"]*)"><td>([^<]*)<\/td><td class="num">([^<]*)<\/td><td>(.*?)<\/td>/g)].map((m) => ({ cls: m[1], store: m[2], price: m[3], stock: m[4] }));
 
 test('isEstimate and priceLabel for each kind of offer', () => {
   assert.equal(isEstimate(SAMPLE), true, 'sample');
@@ -3711,9 +3719,93 @@ test('the offers table never says In Stock for an offer without a live check, an
   for (const x of everyPart()) {
     if (!x.offers.length) continue;
     const got = stock(candidate(x));
-    const want = [...x.offers].sort((a, b) => a.price - b.price).map((o) => (!o.checkedAt ? 'Check store' : o.inStock ? 'In Stock' : '<span class="oos">Out</span>'));
+    const want = stockFirst(x.offers).map((o) => (!o.checkedAt ? 'Check store' : o.inStock ? 'In Stock' : '<span class="oos">Out</span>'));
     assert.deepEqual(got, want, x.id);
   }
+});
+
+test('the store table puts a cheaper sold-out store below the in-stock Best one (owner decision 2026-12-13)', () => {
+  const at = '2026-12-01T08:00:00Z';
+  const made: Part = { ...part(ar15, 'ar-mz-vg6'), id: 'no-such-order-part', offers: [
+    { retailer: 'KYG', price: 90, inStock: false, checkedAt: at },
+    { retailer: 'AERO', price: 110, inStock: true, checkedAt: at },
+    { retailer: 'BRD', price: 100, inStock: true, checkedAt: at },
+    { retailer: 'WING', price: 95, inStock: false, checkedAt: at },
+  ] };
+  const html = strip(candidate(made));
+  assert.equal(bestOffer(made)?.retailer, 'BRD');
+  assert.deepEqual(storeRows(html), [
+    { cls: 'best', store: 'Black Rifle Depot', price: '$100.00', stock: 'In Stock' },
+    { cls: '', store: 'Aero Precision', price: '$110.00', stock: 'In Stock' },
+    { cls: '', store: 'KYGunCo', price: '$90.00', stock: '<span class="oos">Out</span>' },
+    { cls: '', store: 'Wing Tactical', price: '$95.00', stock: '<span class="oos">Out</span>' },
+  ]);
+  // The card's own price is the Best row's, as before.
+  assert.ok(html.includes('<span class="amt">$100.00</span>'));
+});
+
+test('the store table keeps equal prices in the order the part lists them, in stock and sold out alike', () => {
+  const at = '2026-12-01T08:00:00Z';
+  const offers: Offer[] = [
+    { retailer: 'AERO', price: 100, inStock: true, checkedAt: at },
+    { retailer: 'KYG', price: 95, inStock: false, checkedAt: at },
+    { retailer: 'BRD', price: 100, inStock: true, checkedAt: at },
+    { retailer: 'WING', price: 95, inStock: false, checkedAt: at },
+  ];
+  const base = { ...part(ar15, 'ar-mz-vg6'), id: 'no-such-tie-part' };
+  const listed = (o: Offer[]) => storeRows(strip(candidate({ ...base, offers: o }))).map((r) => [r.cls, r.store]);
+  assert.deepEqual(listed(offers), [['best', 'Aero Precision'], ['', 'Black Rifle Depot'], ['', 'KYGunCo'], ['', 'Wing Tactical']]);
+  assert.deepEqual(listed([...offers].reverse()), [['best', 'Black Rifle Depot'], ['', 'Aero Precision'], ['', 'Wing Tactical'], ['', 'KYGunCo']]);
+});
+
+test('a store table with no store in stock still lists the cheapest first, and it is the Best row', () => {
+  const at = '2026-12-01T08:00:00Z';
+  const made: Part = { ...part(ar15, 'ar-mz-vg6'), id: 'no-such-sold-out-part', offers: [
+    { retailer: 'KYG', price: 120, inStock: false, checkedAt: at },
+    { retailer: 'BRD', price: 100, inStock: false, checkedAt: at },
+    { retailer: 'AERO', price: 110, inStock: false, checkedAt: at },
+    { retailer: 'WING', price: 100, inStock: false, checkedAt: at },
+  ] };
+  assert.deepEqual(storeRows(strip(candidate(made))).map((r) => [r.cls, r.store, r.price]), [
+    ['best', 'Black Rifle Depot', '$100.00'],
+    ['', 'Wing Tactical', '$100.00'],
+    ['', 'Aero Precision', '$110.00'],
+    ['', 'KYGunCo', '$120.00'],
+  ]);
+});
+
+test("every catalog part's store table, at made-up prices, has bestOffer as its top row and lists in stock before sold out", () => {
+  // Made-up offers, from a fixed seed: live, estimate, list and dated factory prices, in and out of stock, with ties.
+  let seed = 20261213;
+  const rand = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const stores = ['BRD', 'AERO', 'KYG', 'BRN', 'MAGPUL', 'WING', 'RTB', 'CP', 'FAX', 'GS'];
+  const fake = (allOut: boolean): Offer[] => {
+    const pool = [...stores];
+    return Array.from({ length: 1 + rand(6) }, () => {
+      const retailer = pool.splice(rand(pool.length), 1)[0];
+      const price = [50, 60, 60, 75, 90][rand(5)];
+      const inStock = allOut ? false : rand(3) > 0;
+      const kind = rand(4);
+      return kind === 0 ? { retailer, price, inStock, checkedAt: '2026-12-01T08:00:00Z' }
+        : kind === 1 ? { retailer, price, inStock }
+        : kind === 2 ? { retailer, price, inStock, basis: 'list' as const, asOf: '2026-10-01' }
+        : { retailer, price, inStock, basis: 'factory' as const, asOf: '2026-10-01' };
+    });
+  };
+  let checked = 0;
+  for (const x of everyPart()) {
+    for (const allOut of [false, true]) {
+      const made: Part = { ...x, offers: fake(allOut) };
+      const rows = storeRows(strip(candidate(made)));
+      const best = bestOffer(made)!;
+      assert.equal(rows[0].cls.split(' ')[0], 'best', x.id);
+      assert.equal(rows[0].store, retailerName(best.retailer), x.id);
+      assert.equal(rows.filter((r) => r.cls.startsWith('best')).length, 1, x.id);
+      assert.deepEqual(rows.map((r) => r.store), stockFirst(made.offers).map((o) => retailerName(o.retailer)), x.id);
+      checked++;
+    }
+  }
+  assert.ok(checked > 500, `${checked}`);
 });
 
 test('the picker marks estimates: the row label, the Lowest (estimate) badge, and no Save Up to on estimates', () => {
@@ -6503,19 +6595,20 @@ test("the picker's price table says Live for a fresh price and Checked for a sta
     mock.timers.reset();
   }
   const rows = whenRows(html);
+  // Since 2026-12-13 the stores with stock come first (owner decision), so the two sold-out reads follow the rest.
   assert.deepEqual(rows.map((r) => r.when), [
     `Checked ${shortDate(ago(49))}`,
     `Live ${shortDate(ago(47))}`,
-    `Live ${shortDate(ago(48))}`,
-    `Checked ${shortDate(ago(24 * 30))}`,
     'Estimate',
     `List Price ${shortDate('2026-10-09')}`,
+    `Live ${shortDate(ago(48))}`,
+    `Checked ${shortDate(ago(24 * 30))}`,
   ]);
   for (const r of rows) assert.ok(!(r.when.includes('Live') && r.when.includes('Checked')), r.when);
   // Only the words before the date change: the stale price is still the best price, at its own figure, In Stock or Out as read.
   assert.equal(bestOffer(made)?.retailer, 'BRD');
   assert.match(rows[0].row, /^<tr class="best"><td>Black Rifle Depot<\/td><td class="num">\$101\.00<\/td><td>In Stock<\/td>/);
-  assert.match(rows[3].row, /^<tr class=""><td>[^<]+<\/td><td class="num">\$104\.00<\/td><td><span class="oos">Out<\/span><\/td>/);
+  assert.match(rows[5].row, /^<tr class=""><td>[^<]+<\/td><td class="num">\$104\.00<\/td><td><span class="oos">Out<\/span><\/td>/);
   assert.ok(html.includes('<span class="amt">$101.00</span>'));
   // The words themselves, and where the table gets them.
   assert.equal(STALE_OFFER_LABEL, 'Checked');
@@ -9096,7 +9189,7 @@ test('with no live prices at all the catalog still builds and every page still r
     if (!x.offers.length) continue;
     const html = strip(candidate(x));
     neverPrints(html, x.id);
-    const want = [...x.offers].sort((a, b) => a.price - b.price).map((o) => (o.asOf ? `${priceLabel(o)} ${shortDate(o.asOf)}` : priceLabel(o)));
+    const want = stockFirst(x.offers).map((o) => (o.asOf ? `${priceLabel(o)} ${shortDate(o.asOf)}` : priceLabel(o)));
     assert.deepEqual(whenRows(html).map((r) => r.when), want, x.id);
   }
 
