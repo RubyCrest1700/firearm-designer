@@ -4141,11 +4141,14 @@ test('the builder rows, Compare cells and the owned finder label an estimate; sa
   assert.ok(est && live);
   assert.deepEqual([est.id, live.id], [first.id, second.id]);
   const estHtml = savedHtml(est.id);
-  assert.doesNotMatch(estHtml, /<s>\$[\d,.]+<\/s>/, est.id);
+  // Since 2026-12-13 the struck price carries aria-hidden, so any attributes are allowed here; and no hidden words either.
+  assert.doesNotMatch(estHtml, /<s\b[^>]*>\$[\d,.]+<\/s>/, est.id);
+  assert.doesNotMatch(estHtml, / when saved, /, est.id);
   assert.doesNotMatch(estHtml, /<small class="to-buy"> Estimate<\/small>/, est.id);
   check(live.id);
   const liveNow = bestOffer(live)!.price;
-  assert.ok(savedHtml(live.id).includes(`<s>${money(liveNow + 50)}</s><b>${money(liveNow)}</b>`), live.id);
+  // Since 2026-12-13 a screen reader hears the two prices once, in words, and not the struck and bold figures.
+  assert.ok(savedHtml(live.id).includes(`<span class="sr">${money(liveNow + 50)} when saved, ${money(liveNow)} now</span><s aria-hidden="true">${money(liveNow + 50)}</s><b aria-hidden="true">${money(liveNow)}</b>`), live.id);
 });
 
 /* ------------------------------------------------------------------ the Build Total chart */
@@ -12208,7 +12211,8 @@ test('contrast: conflicting picker options and the old price in My Builds are no
   setPrice(t, liveOffer(70), LONG_HISTORY, x.id);
   const s: SavedBuild = { id: 's', name: 'N', platform: 'ar15', selection: { [x.slot]: x.id }, prices: { [x.id]: 120 }, savedAt: '2099-01-01T00:00:00Z' };
   const html = renderToStaticMarkup(createElement(SavedPage, { saved: [s], alerts: null, onOpen: noop, onRename: noop, onDuplicate: noop, onDelete: noop, onCopyLink: noop, onCompare: noop, onCompareAll: noop, onStart: noop, onBrowse: noop }));
-  assert.ok(html.includes(`<s>${money(120)}</s><b>${money(70)}</b>`), html.slice(html.indexOf('since-saved'), html.indexOf('since-saved') + 400));
+  // Since 2026-12-13 both are hidden from screen readers, which hear them in words instead (the struck-out prices tests).
+  assert.ok(html.includes(`<s aria-hidden="true">${money(120)}</s><b aria-hidden="true">${money(70)}</b>`), html.slice(html.indexOf('since-saved'), html.indexOf('since-saved') + 400));
 });
 
 /* ------------------------------------------------------------------ card drawings wait until the card comes near the screen */
@@ -16473,4 +16477,64 @@ test('Home\'s How It Works says a part\'s price moving by $20 and 10% or more se
   // Marked as approved wording, on the line before the step.
   const src = readFileSync('src/HomePage.tsx', 'utf8').replace(/\r\n/g, '\n');
   assert.ok(src.includes(`            {/** Owner-approved wording (2026-12-13). */}\n            <li className="card"><b>Buy at the Best Price</b><span>${HOME_BUY_STEP}</span></li>`));
+});
+
+/* ------------------------------------------------------------------ struck-out prices say which is which to a screen reader */
+
+/**
+ * What a screen reader reads from rendered markup: elements marked aria-hidden (none of them nested, in this markup) and
+ * every tag taken out. The .sr words stay, since they are hidden only from sight.
+ */
+const heardOf = (html: string) => html.replace(/<(\w+)[^>]*\baria-hidden="true"[^>]*>[^<]*<\/\1>/g, '').replace(/<[^>]+>/g, '');
+/** What is drawn: the same markup without the screen-reader-only words and the aria-hidden marks, which draw nothing. */
+const drawnOf = (html: string) => html.replace(/<span class="sr">[^<]*<\/span>/g, '').replace(/ aria-hidden="true"/g, '');
+const timesIn = (text: string, bit: string) => text.split(bit).length - 1;
+
+test('a home price-drop card tells a screen reader "was $A, now $B", each price once, and draws what it always has', (t) => {
+  // Made-up prices: a drop no real part can outdo this week, so it is the first card whatever tonight's prices are.
+  setPrice(t, liveOffer(100), [[daysAgo(30), 100_000], [daysAgo(2), 100]]);
+  const html = homeHtml();
+  const card = html.split('class="drop-card card"')[1].split('</button>')[0];
+  assert.ok(card.includes(`</span> ${asReact(part(ar15, MOVER).name)}</span>`), 'the made-up drop is the first card');
+  const price = card.slice(card.indexOf('<span class="drop-price">'));
+  const A = money(100_000), B = money(100), BY = money(99_900);
+  assert.equal(price, `<span class="drop-price"><span class="sr">was ${A}, now ${B}</span><s aria-hidden="true">${A}</s> <b aria-hidden="true">${B}</b><span class="change-chip down">↓ ${BY} (100%)</span></span>`);
+  // Heard: the words in order, then the chip; each price once in the whole card, not again from the struck and bold figures.
+  assert.equal(heardOf(price), `was ${A}, now ${B}↓ ${BY} (100%)`);
+  assert.equal(timesIn(heardOf(card), A), 1);
+  assert.equal(timesIn(heardOf(card), B), 1);
+  // Drawn: exactly the markup the card had before the hidden words, same classes and order.
+  assert.equal(drawnOf(price), `<span class="drop-price"><s>${A}</s> <b>${B}</b><span class="change-chip down">↓ ${BY} (100%)</span></span>`);
+  assert.equal(drawnOf(card), card.replace(`<span class="sr">was ${A}, now ${B}</span>`, '').replace(/ aria-hidden="true"/g, ''));
+});
+
+test('My Builds\' since-saved list tells a screen reader "$A when saved, $B now", each price once, and draws what it always has', (t) => {
+  // Made-up prices on two real parts: one fell since saving, one rose.
+  setPrice(t, liveOffer(70), undefined, MOVER);
+  setPrice(t, liveOffer(45), undefined, OTHER);
+  const down = part(ar15, MOVER), up = part(ar15, OTHER);
+  const s: SavedBuild = { ...tabBuild('s', 'N'), selection: { [down.slot]: down.id, [up.slot]: up.id }, prices: { [down.id]: 120, [up.id]: 30 } };
+  const html = strip(renderToStaticMarkup(createElement(SavedPage, savedProps([s]))));
+  const rows = html.split('<li>').slice(1).map((r) => r.split('</li>')[0]).filter((r) => /<s[ >]/.test(r));
+  assert.equal(rows.length, 2, html);
+  for (const [x, was, now] of [[down, 120, 70], [up, 30, 45]] as const) {
+    const name = asReact(`${x.brand} ${x.name}`);
+    const row = rows.find((r) => r.startsWith(`<span>${name}</span>`));
+    assert.ok(row, x.id);
+    const A = money(was), B = money(now);
+    assert.equal(row, `<span>${name}</span><span class="sr">${A} when saved, ${B} now</span><s aria-hidden="true">${A}</s><b aria-hidden="true">${B}</b>`, x.id);
+    assert.equal(heardOf(row), `${name}${A} when saved, ${B} now`, x.id);
+    assert.equal(timesIn(heardOf(row), A), 1, x.id);
+    assert.equal(timesIn(heardOf(row), B), 1, x.id);
+    assert.equal(drawnOf(row), `<span>${name}</span><s>${A}</s><b>${B}</b>`, x.id);
+  }
+});
+
+test('"was" and "now" for struck-out prices are owner-approved, and "when saved" is the approved constant, not a second copy', () => {
+  const ui = readFileSync('src/ui.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(ui.includes("/** Owner-approved wording (2026-12-13). */\nconst WAS = 'was';"));
+  assert.ok(ui.includes("/** Owner-approved wording (2026-12-13). */\nconst NOW = 'now';"));
+  // The rows' hidden words come from ui.tsx, which writes " when saved" once (the test above that pins WHEN_SAVED counts it).
+  assert.match(readFileSync('src/SavedPage.tsx', 'utf8'), /<span className="sr">\{savedNowText\(c\.was, c\.now\)\}<\/span>/);
+  assert.match(readFileSync('src/HomePage.tsx', 'utf8'), /<span className="sr">\{wasNowText\(was, now\)\}<\/span>/);
 });
