@@ -15408,3 +15408,56 @@ test('plate with no optic: the wording appears in src exactly once, marked owner
   const at = lines.findIndex((l) => l.includes(PLATE_NOTE_TEXT));
   assert.equal(lines[at - 1].trim(), '/** Owner-approved wording (2026-12-13). */');
 });
+
+/**
+ * The plate picker's options as the real builder page opens them for a selection: the page is drawn, the plate row
+ * pressed, and the picker drawer's contents read (it is a portal on the page's body). Each option's issues.
+ */
+function plateOptionIssues(sel: Selection): Issue[][] {
+  const { page } = undoPage('glock9', sel);
+  const picker = pickerIn(treeAfter(Builder.BuilderPage, page, [openRow('plate')]))!;
+  assert.ok(picker, 'the plate picker opened');
+  const g = globalThis as { document?: unknown };
+  const had = Object.getOwnPropertyDescriptor(g, 'document');
+  g.document = { nodeType: 9, body: { nodeType: 1 }, activeElement: null, getElementById: () => null };
+  try {
+    const tree = treeAfter((p: typeof picker.props) => (Picking.Picker(p) as unknown as { children: unknown }).children, picker.props);
+    const options = tree.filter((e) => e.type === Picking.Candidate);
+    assert.equal(options.length, listedParts(glock, 'plate').length);
+    return options.map((e) => e.props.issues as Issue[]);
+  } finally {
+    if (had) Object.defineProperty(g, 'document', had); else delete g.document;
+  }
+}
+
+test('plate with no optic: no note when the optic is the builder\'s own unlisted dot (Use My Own), and still one when it is simply removed', () => {
+  const premium = PLATE_STARTERS.find((s) => s.name === 'G19 premium')!.sel;
+  // The real Use My Own press in the optic picker: it marks the slot `other` and drops the listed optic, keeping the plate.
+  const { page, writes } = undoPage('glock9', premium);
+  treeAfter(Builder.BuilderPage, page, [openRow('optic'), (tree) => pickerIn(tree)!.props.onOwnOther()]);
+  assert.equal(writes.length, 1);
+  const own = writes[0];
+  assert.equal(own['+optic'], 'other');
+  assert.equal(own.optic, undefined);
+  assert.equal(own.plate, 'g-plate-rmr');
+  assert.ok(ownedOf(own).other.has('optic'));
+  const removed = { ...premium };
+  delete removed.optic;
+  const count = (html: string) => html.split(PLATE_NOTE_TEXT).length - 1;
+
+  // The builder page as first drawn: the summary and the parts list (each lists the note once when it shows).
+  assert.equal(count(builderOn('glock9', own)), 0, 'own dot');
+  assert.equal(count(builderOn('glock9', removed)), 2, 'optic removed: summary and plate row');
+  const tree = treeAfter(Builder.BuilderPage, undoPage('glock9', own).page);
+  const summary = tree.find((e) => e.type === Summary)!;
+  assert.deepEqual(summary.props.issues.filter((i: Issue) => i.message === PLATE_NOTE_TEXT), []);
+  assert.deepEqual(partsListIn(tree).props.issues.filter((i: Issue) => i.message === PLATE_NOTE_TEXT), []);
+
+  // The plate picker: no option carries the note with the own dot; each carries it once with the optic removed.
+  for (const iss of plateOptionIssues(own)) assert.deepEqual(iss.filter((i) => i.message === PLATE_NOTE_TEXT), []);
+  for (const iss of plateOptionIssues(removed)) assert.equal(iss.filter((i) => i.message === PLATE_NOTE_TEXT).length, 1);
+
+  // Compare and build cards draw the same build's fit from the same marks (notes never show there either way).
+  assert.deepEqual(factsOf({ kind: 'Saved', name: 'A', platform: 'glock9', selection: own }).issues.filter((i) => i.message === PLATE_NOTE_TEXT), []);
+  assert.equal(factsOf({ kind: 'Saved', name: 'A', platform: 'glock9', selection: removed }).issues.filter((i) => i.message === PLATE_NOTE_TEXT).length, 1);
+});
