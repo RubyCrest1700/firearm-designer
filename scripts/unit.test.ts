@@ -5076,9 +5076,11 @@ test('the copied parts list labels a hand-checked price with its day and a live 
     const { text, grip: g, platform, build, owned } = stockSurfaces(o);
     assert.equal(bestOffer(g), o, name);
     const lines = text.split('\n');
-    // That one line, exactly; every other line as for the same build in stock.
+    // That one line, exactly; the first line is the summary's total (the fixture prices differ); every other line as
+    // for the same build with the live price in stock.
     assert.equal(lines[at], grip(o, tail), name);
-    assert.deepEqual([...lines.slice(0, at), ...lines.slice(at + 1)], [...plain.slice(0, at), ...plain.slice(at + 1)], name);
+    assert.equal(lines[0], `My AR-15 build: ${money(totalOf(platform, build, owned.owned))} at the best prices we found`, name);
+    assert.deepEqual([...lines.slice(1, at), ...lines.slice(at + 1)], [...plain.slice(1, at), ...plain.slice(at + 1)], name);
     assert.equal(text.match(/\(/g)?.length, (tail ? 1 : 0) + 1, `${name}: the barrel's "(Estimate)" and this one only`);
     // The link line is unchanged and still last.
     assert.equal(BuyList.partsListText(platform, build, owned, statesFor(platform, build).issues, link), `${text}\nOpen this build: ${link}`, name);

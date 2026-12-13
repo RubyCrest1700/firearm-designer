@@ -1,6 +1,7 @@
 import { retailerName } from './data/retailers';
-import { ESTIMATE_LABEL, bestOffer, isEstimate, money, noPriceNote, type Owned } from './engine';
+import { ESTIMATE_LABEL, OUT_OF_STOCK_LABEL, TOTAL_EXCLUDES, bestOffer, isEstimate, isLiveOutOfStock, money, noPriceNote, type Owned } from './engine';
 import { totalOf } from './store';
+import { datedPriceLabel } from './ui';
 import type { Build, Issue, Offer, Part, Platform, Slot } from './types';
 
 /** Owner-approved wording (2026-11-27). */
@@ -43,10 +44,18 @@ export function notListedLine(platform: Platform, missing: Part[]): string {
 }
 
 /**
+ * The bracketed label after a part's price in the copied list, as the builder labels it (owner decision 2026-12-13):
+ * ESTIMATE_LABEL for an estimate; a hand-checked price's label and day (datedPriceLabel); OUT_OF_STOCK_LABEL for a
+ * live price the store marked sold out (isLiveOutOfStock); nothing for a live price in stock.
+ */
+const copiedLabel = (o: Offer) => (isEstimate(o) ? ESTIMATE_LABEL : o.asOf ? datedPriceLabel(o) : isLiveOutOfStock(o) ? OUT_OF_STOCK_LABEL : '');
+
+/**
  * The build as plain text for Copy Parts List: the total as the summary shows it; then, when the build raises a
  * Legal notice, each of its messages whole and unchanged (the owner-approved wording in helpers.ts), one per line in
- * the summary's order, with no label (owner decision 2026-11-28); one line for each part still to buy; the no-price
- * note when it applies; the line about confirming prices; and last, given the build's share link (the one Copy Link
+ * the summary's order, with no label (owner decision 2026-11-28); one line for each part still to buy, its price
+ * labelled as the builder labels it (copiedLabel); the no-price note when it applies; the builder's parts-only line
+ * (TOTAL_EXCLUDES); the line about confirming prices; and last, given the build's share link (the one Copy Link
  * gives), "Open this build: <link>". An empty build gets no link line.
  */
 export function partsListText(platform: Platform, build: Build, owned: Owned, issues: Issue[], link?: string): string {
@@ -59,8 +68,9 @@ export function partsListText(platform: Platform, build: Build, owned: Owned, is
     firstLine(name, money(totalOf(platform, build, owned.owned))),
     ...legal,
     ...rows.map(({ slot, part, offer }) =>
-      `${slot.name}: ${part.brand} ${part.name}` + (offer ? `, ${money(offer.price)} at ${retailerName(offer.retailer)}${isEstimate(offer) ? ` (${ESTIMATE_LABEL})` : ''}` : '')),
+      `${slot.name}: ${part.brand} ${part.name}` + (offer ? `, ${money(offer.price)} at ${retailerName(offer.retailer)}${copiedLabel(offer) ? ` (${copiedLabel(offer)})` : ''}` : '')),
     ...(noPrice ? [noPrice] : []),
+    TOTAL_EXCLUDES,
     CONFIRM_PRICE_NOTE,
     ...(link && platform.slots.some((s) => build[s.id]) ? [`${OPEN_BUILD_LABEL} ${link}`] : []),
   ].join('\n');
