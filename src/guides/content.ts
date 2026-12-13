@@ -30,7 +30,8 @@ export interface PairChart {
 /** Every part in one slot, checked against several platforms (each with any parts it needs, such as a frame). */
 export interface AcrossChart {
   slot: string;
-  models: { label: string; platform: string; with?: string[] }[];
+  /** `listedOnly`: show this model only in the rows of parts its own builder lists. */
+  models: { label: string; platform: string; with?: string[]; listedOnly?: boolean }[];
   heading: string;
   intro: string;
 }
@@ -314,10 +315,10 @@ export const GUIDES: Guide[] = [
           { label: 'Glock 43X / 48 Standard Frame', platform: 'glock43x', with: ['gs-frame-43x'] },
           { label: 'Sig P320', platform: 'p320', with: ['p-grip-carry'] },
           { label: 'Sig P365 and P365XL', platform: 'p365', with: ['p365-grip-std'] },
-          { label: 'Hellcat 3"', platform: 'hellcat', with: ['hc-3'] },
-          { label: 'Hellcat Pro', platform: 'hellcat', with: ['hc-pro'] },
-          { label: 'S&W M&P 2.0', platform: 'mp2', with: ['mp-fs'] },
-          { label: 'Glock 20 / 21', platform: 'glock20', with: ['gl-frame-g4'] },
+          { label: 'Hellcat 3"', platform: 'hellcat', with: ['hc-3'], listedOnly: true },
+          { label: 'Hellcat Pro', platform: 'hellcat', with: ['hc-pro'], listedOnly: true },
+          { label: 'S&W M&P 2.0', platform: 'mp2', with: ['mp-fs'], listedOnly: true },
+          { label: 'Glock 20 / 21', platform: 'glock20', with: ['gl-frame-g4'], listedOnly: true },
         ] },
       { a: 'holster', b: 'light', heading: 'Holster and light', intro: 'Glock 19 holsters we list, checked against each light. Other pistols work the same way.' },
     ],

@@ -135,6 +135,8 @@ export function acrossChart(c: AcrossChart) {
     const groups = new Map<string, Group>();
     for (const m of c.models) {
       const platform = platformOf(m.platform);
+      // A model marked listedOnly is left out of the rows of parts its builder doesn't list (no cell, no words).
+      if (m.listedOnly && !platform.parts.some((p) => p.id === part.id)) continue;
       addTo(groups, judge(platform, { ...extras(platform, m.with ?? []), [c.slot]: part }, [c.slot]), m.label);
     }
     return { part, groups: [...groups.values()].sort(byVerdict) };

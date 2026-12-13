@@ -3057,7 +3057,7 @@ const GUIDE_TEXT: Record<string, [updated: string, hash: string]> = {
   'sig-p365-slide-grip-compatibility': ['2026-10-07', 'efe6864c7a3e'],
   'glock-magazine-compatibility': ['2026-10-08', '2cbe601777c5'],
   'glock-trigger-upgrade-compatibility': ['2026-10-07', 'df7a98bd5680'],
-  'pistol-weapon-light-compatibility': ['2026-12-13', 'a909dbbced14'],
+  'pistol-weapon-light-compatibility': ['2026-12-13', '2d47c631c4f1'],
   'sig-p320-red-dot-compatibility': ['2026-12-13', 'f276b2995860'],
   'ar-15-barrel-compatibility': ['2026-10-10', 'a544fdc0a8e6'],
   'ar-15-handguard-length-chart': ['2026-10-24', '0e673784a66b'],
@@ -15526,9 +15526,13 @@ test('the pistol light chart has a column for every pistol builder that lists a 
   const oldJson = JSON.stringify(oldSix.map((r) => ({ id: r.part.id, groups: r.groups })));
   assert.equal(oldJson.length, 3605);
   assert.equal(createHash('sha256').update(oldJson).digest('hex'), 'b4f703499a2a115e4d4f655255f2c5e8331f2212acc19d196f34d3e96e33d13a');
+  // The Hellcat TLR-7 Sub row is the only new row (no old column's builder lists it); every other row's old cells match.
+  assert.deepEqual(rows.filter((r) => !oldSix.some((o) => o.part.id === r.part.id)).map((r) => r.part.id), ['p-light-tlr7sub-h']);
   for (const r of rows) {
+    const old = oldSix.find((o) => o.part.id === r.part.id);
+    if (!old) continue;
     const keep = r.groups.map((gr) => ({ ...gr, labels: gr.labels.filter((l) => !newLabels.includes(l)) })).filter((gr) => gr.labels.length);
-    assert.deepEqual(keep, oldSix.find((o) => o.part.id === r.part.id)!.groups, r.part.id);
+    assert.deepEqual(keep, old.groups, r.part.id);
   }
   // Each new column agrees with its own builder: the lights that builder lists for that pistol fit there.
   const OWN_LIGHTS: Record<string, string[]> = {
