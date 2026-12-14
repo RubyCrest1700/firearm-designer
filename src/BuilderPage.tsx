@@ -20,7 +20,7 @@ import { OwnedFinder } from './OwnedFinder';
 import { Picker } from './Picker';
 import { useLinkLabel } from './sendLink';
 import { scrollBehavior } from './nav';
-import { ChangeChip, FitTag, SinceSavedChip, datedPriceLabel, fitWord, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, focusById, issueClass, issueLabel, legalOnly, titleId, useMedia } from './ui';
+import { ChangeChip, FitTag, SinceSavedChip, datedPriceLabel, fitWord, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, focusById, issueClass, issueLabel, legalOnly, titleId, useFocusLater, useMedia } from './ui';
 
 export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, savedNames, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts, shareLink, onSlotUndo }: {
   platformId: string; startPart: Part | null; setPlatformId: (id: string) => void; selection: Selection; setSelection: (s: Selection) => void;
@@ -497,6 +497,36 @@ function WeightLine({ platform, build, missing }: { platform: Platform; build: B
 /** The id of the line under a disabled Share to Community button (in the summary) that says why it can't be used. */
 const SHARE_REASON_ID = 'share-reason';
 
+/** The summary's Save, Copy Parts List and Share to Community buttons: focus goes back to them when their form or box closes. */
+export const SAVE_BUTTON_ID = 'summary-save';
+export const COPY_PARTS_ID = 'summary-copy-parts';
+export const SHARE_BUTTON_ID = 'summary-share';
+/** The Share form's Build Name field, where focus goes when sharing fails. */
+export const SHARE_NAME_ID = 'share-name';
+
+/**
+ * Whether Share's answer may still move the focus: it is on nothing (the page's body), or still in the Share form
+ * (found by its Build Name field). Anywhere else, the visitor has moved on while it was sending.
+ */
+export function shareFocusFree(doc: Pick<Document, 'activeElement' | 'body' | 'getElementById'>) {
+  const at = doc.activeElement;
+  if (!at || at === doc.body) return true;
+  const form = doc.getElementById(SHARE_NAME_ID)?.closest('form');
+  return !!form && form.contains(at);
+}
+
+/**
+ * Runs Share and says what the summary does next: `ok` closes the form, otherwise `error` is the message it shows.
+ * `focus` is the id that takes the focus once that is drawn (Share to Community, or the Build Name field after a
+ * failure), or null when the visitor moved the focus elsewhere while it was sending.
+ */
+export async function shareAnswer(run: () => Promise<void>, doc: Pick<Document, 'activeElement' | 'body' | 'getElementById'>): Promise<{ ok: boolean; error: string; focus: string | null }> {
+  let ok = true;
+  let error = '';
+  try { await run(); } catch (e) { ok = false; error = (e as Error).message; }
+  return { ok, error, focus: shareFocusFree(doc) ? (ok ? SHARE_BUTTON_ID : SHARE_NAME_ID) : null };
+}
+
 /** Side and rail position for a light, laser or grip. Dragging it on the drawing does the same. */
 function MountControl({ slot, m, onMount }: { slot: Slot; m: Resolved; onMount: (side: Side, at: number) => void }) {
   const sides = MOVABLE[slot.id].sides;
@@ -563,19 +593,28 @@ export function Summary({ platform, build, issues, aware, states, status, total,
   const [partsShown, setPartsShown] = useState(false);
   const partsText = () => partsListText(platform, build, owned, issues, shareLink?.());
   const copyParts = async () => setPartsShown(!(await onCopyParts?.(partsText())));
+  // Closing a form or the copy box removes what held the focus, so it goes back to the button that opened it.
+  const focusLater = useFocusLater();
+  const closeParts = () => { setPartsShown(false); focusLater([COPY_PARTS_ID]); };
   const [dollars, cents] = money(total).split('.');
 
   // Name new builds after the model when the builder covers several ("My Glock 19 build").
   const defaultName = `My ${platform.modelOf?.(build)?.name ?? platform.name} build`;
   // A new save skips names already in My Builds, so their cards can be told apart; Share keeps the plain name.
   const startSave = () => { setName(openSaved?.name ?? freeBuildName(defaultName, savedNames)); setSaving(true); };
-  const submit = (asNew: boolean) => { if (name.trim()) { onSave(name.trim(), asNew); setSaving(false); } };
+  const submit = (asNew: boolean) => { if (name.trim()) { onSave(name.trim(), asNew); setSaving(false); focusLater([SAVE_BUTTON_ID]); } };
+  const cancelSave = () => { setSaving(false); focusLater([SAVE_BUTTON_ID]); };
   const startShare = () => { setName(openSaved?.name ?? defaultName); setNote(''); setShareError(null); setSharing(true); setSaving(false); };
   const submitShare = async () => {
     if (name.trim().length < 3) { setShareError('Give the build a name of at least 3 characters.'); return; }
     setBusy(true);
-    try { await onShare(name.trim(), note.trim()); setSharing(false); } catch (e) { setShareError((e as Error).message); } finally { setBusy(false); }
+    try {
+      const answer = await shareAnswer(() => onShare(name.trim(), note.trim()), document);
+      if (answer.ok) setSharing(false); else setShareError(answer.error);
+      if (answer.focus) focusLater([answer.focus]);
+    } finally { setBusy(false); }
   };
+  const cancelShare = () => { setSharing(false); focusLater([SHARE_BUTTON_ID]); };
 
   return (
     <aside className="summary" id="summary" aria-label="Build summary">
@@ -608,14 +647,14 @@ export function Summary({ platform, build, issues, aware, states, status, total,
         {sharing ? (
           <form className="save-form" onSubmit={(e) => { e.preventDefault(); void submitShare(); }}>
             <label htmlFor="share-name">Build Name</label>
-            <input id="share-name" value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={60} />
+            <input id={SHARE_NAME_ID} value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={60} />
             <label htmlFor="share-note">What's It For? <span className="dim">(Optional)</span></label>
             <textarea id="share-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={280} rows={3} placeholder="Daily carry, competition, home defense…" />
             <p className="form-note">Shared builds are public on the Community page. Just the name, note and parts list are shared.</p>
             {shareError && <p className="form-error" role="alert">{shareError}</p>}
             <div className="save-actions">
               <button type="submit" className="btn primary" disabled={busy}>{busy ? 'Sharing…' : 'Share Build'}</button>
-              <button type="button" className="btn ghost" onClick={() => setSharing(false)}>Cancel</button>
+              <button type="button" className="btn ghost" onClick={cancelShare}>Cancel</button>
             </div>
           </form>
         ) : saving ? (
@@ -629,15 +668,15 @@ export function Summary({ platform, build, issues, aware, states, status, total,
                   <button type="button" className="btn" onClick={() => submit(true)}>Save as New</button>
                 </>
               ) : <button type="submit" className="btn primary">Save Build</button>}
-              <button type="button" className="btn ghost" onClick={() => setSaving(false)}>Cancel</button>
+              <button type="button" className="btn ghost" onClick={cancelSave}>Cancel</button>
             </div>
           </form>
         ) : (
           <div className="total-actions">
-            <button className="btn primary" onClick={startSave}>{openSaved ? 'Save Changes' : 'Save Build'}</button>
-            <button className="btn" onClick={() => void copyParts()} disabled={chosen.length === 0}>{COPY_PARTS_LABEL}</button>
+            <button id={SAVE_BUTTON_ID} className="btn primary" onClick={startSave}>{openSaved ? 'Save Changes' : 'Save Build'}</button>
+            <button id={COPY_PARTS_ID} className="btn" onClick={() => void copyParts()} disabled={chosen.length === 0}>{COPY_PARTS_LABEL}</button>
             <button className="btn" onClick={onCopyLink}>{linkText}</button>
-            <button className="btn wide-row" onClick={startShare} disabled={!canShare} title={canShare ? 'Post this build to the Community page' : shareReason} aria-describedby={canShare ? undefined : SHARE_REASON_ID}>
+            <button id={SHARE_BUTTON_ID} className="btn wide-row" onClick={startShare} disabled={!canShare} title={canShare ? 'Post this build to the Community page' : shareReason} aria-describedby={canShare ? undefined : SHARE_REASON_ID}>
               Share to Community
             </button>
             {/* The reason as words on the page: a tooltip on a disabled button can't be read on a phone or by keyboard. */}
@@ -646,7 +685,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
             <button className="btn ghost" onClick={onFindOwned}>Parts I Own</button>
           </div>
         )}
-        {partsShown && chosen.length > 0 && <PartsTextBox text={partsText()} onClose={() => setPartsShown(false)} />}
+        {partsShown && chosen.length > 0 && <PartsTextBox text={partsText()} onClose={closeParts} />}
       </section>
 
       {issues.length > 0 && (
