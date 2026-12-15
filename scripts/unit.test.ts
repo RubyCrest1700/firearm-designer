@@ -640,7 +640,8 @@ test("the site's share-link limit is the share page's MAX_PARTS, counted the sam
   const declared = [...worker.matchAll(/^const MAX_PARTS = (\d+);\r?$/gm)];
   assert.equal(declared.length, 1, 'MAX_PARTS is declared once in worker/src/share.js');
   assert.equal(Store.SHARE_PAGE_MAX_PARTS, Number(declared[0][1]));
-  // It counts the link's non-empty `.`-separated tokens after the `~`, as written (repeats included).
+  // It counts the link's non-empty `.`-separated tokens after the `~`, as written (repeats included), not the platform id.
+  assert.ok(worker.includes("  const [platform, ids = ''] = code.split('~');"));
   assert.ok(worker.includes("  const parts = ids.split('.').filter(Boolean);"));
   assert.ok(worker.includes('parts.length > MAX_PARTS'));
 });
