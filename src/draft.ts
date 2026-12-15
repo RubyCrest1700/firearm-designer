@@ -1,5 +1,6 @@
 import { PLATFORMS, canonicalPlatform } from './data';
-import { baseSelection, ownedOf, toBuild, type Selection } from './engine';
+import { baseSelection, ownedOf, presetSelection, toBuild, type Selection } from './engine';
+import type { Tier } from './types';
 import { isRecord, isSelection, isText, linkNamesNoParts, selectionFromParts, storedSelection, type SavedBuild } from './store';
 import { getBuild, type CommunityBuild } from './community';
 
@@ -230,6 +231,14 @@ export function arrivalText(shared: { platform: string; selection: Selection } |
   return name ? openedFromLinkText(name) : '';
 }
 
+/** Whether a selection is exactly one of a platform's starters: any tier's or the factory build, the platform's or one of its models'. */
+function isStarter(pid: string, sel: Selection) {
+  const platform = PLATFORMS.find((p) => p.id === pid);
+  if (!platform) return false;
+  return [platform, ...(platform.models ?? []).map((m) => ({ ...platform, presets: m.presets, base: m.base }))]
+    .some((p) => [baseSelection(p), ...(Object.keys(p.presets) as Tier[]).map((t) => presetSelection(p, t))].some((s) => sameSelection(s, sel)));
+}
+
 /** A selection without its rail positions (@slot). */
 const withoutPlacements = (sel: Selection): Selection => Object.fromEntries(Object.entries(sel).filter(([k]) => !k.startsWith('@')));
 
@@ -244,7 +253,8 @@ function toBuyOf(sel: Selection): Selection {
  * not a Community link, `community`; none we no longer list) is a saved build on its platform when it holds that
  * build's parts and owned marks, rail positions aside (the build's own Copy Link), or, with no owned marks of its own,
  * exactly that build's parts still to buy (the price alert email's Open This Build, which names only those). Only
- * when exactly one saved build is: Duplicate twins, or none at all (another device), leave it a plain link.
+ * when exactly one saved build is: Duplicate twins, or none at all (another device), leave it a plain link. A link
+ * that is exactly a starter (isStarter) is never a saved build.
  */
 export function linkedSaved<T extends { platform: string; selection: Selection }>(
   shared: { platform: string; selection: Selection; unlisted?: number } | null,
@@ -256,6 +266,9 @@ export function linkedSaved<T extends { platform: string; selection: Selection }
   const link = withoutPlacements(shared.selection);
   // A link of rail positions alone names no build to find.
   if (!Object.keys(link).length) return null;
+  // A starter's link (a platform page's Budget, Best Value or Premium, or a factory build) is never a saved build:
+  // owner decision (2026-12-14). It opens as the starter, as before.
+  if (isStarter(shared.platform, link)) return null;
   const linkOwns = Object.keys(link).some((k) => k.startsWith('+'));
   const found = saved.filter((s) => s.platform === shared.platform
     && (sameSelection(withoutPlacements(s.selection), link) || (!linkOwns && sameSelection(toBuyOf(s.selection), link))));
