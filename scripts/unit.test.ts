@@ -2060,14 +2060,16 @@ test('the builder summary notes parts with no price, and counts only retailers t
 test('Copy Parts List copies plain text: the total, each part to buy with its store, the notes, and the confirm line', async () => {
   const { platform, sel, build, owned } = whereToBuyFixture();
   const legal: Issue = { severity: 'warn', slots: ['barrel', 'stock'], message: SBR_MESSAGE, legal: true };
-  // The pinned sample: a live price, an unknown store, an estimate, a part with no price, the owned stock left out,
-  // the no-price note, and (owner decision 2026-11-28) the build's own full Legal notice message right under the
-  // first line, exactly as helpers.ts has it, with no label. Since 2026-12-13 (owner, Q2 A) the builder's parts-only
-  // line sits just before the confirm line.
+  // The pinned sample: a live price, an unknown store, an estimate, a part with no price, the owned stock, the no-price
+  // note, and (owner decision 2026-11-28) the build's own full Legal notice message right under the first line,
+  // exactly as helpers.ts has it, with no label. Since 2026-12-13 (owner, Q2 A) the builder's parts-only line sits
+  // just before the confirm line. Since 2026-12-14 (owner, Q2 A) a build with owned parts says its total is "to buy",
+  // and the owned stock has its own line, in slot order, ending "(You Own It)" with no price.
   assert.equal(BuyList.partsListText(platform, build, owned, [legal]), [
-    'My AR-15 build: $210.00 at the best prices we found',
+    'My AR-15 build: $210.00 to buy at the best prices we found',
     'A barrel under 16" with a stock may be regulated under the National Firearms Act and can require ATF approval before assembly. Some states ban it. Not legal advice: check federal, state and local law before you build.',
     'Trigger group: Acme Test trigger, $100.00 at Faxon Firearms',
+    'Stock: Acme Test stock (You Own It)',
     'Pistol grip: Acme Test grip, $20.00 at NOPE',
     'Barrel: Acme Test barrel, $90.00 at Brownells (Estimate)',
     'Handguard: Acme Test handguard',
@@ -2117,10 +2119,13 @@ test('Copy Parts List copies plain text: the total, each part to buy with its st
   const app = readFileSync('src/App.tsx', 'utf8');
   assert.match(app, /onCopyParts=\{async \(text\) => \{ const ok = await copyText\(text\); if \(ok\) setToast\(PARTS_COPIED\); return ok; \}\}/);
 
-  // The button sits with Copy Link, and is off when there is nothing to buy.
+  // The button sits with Copy Link, and is off only when nothing is chosen or owned. Since 2026-12-14 (owner, Q2 A) a
+  // build whose every part is owned copies too, since its list names them.
   const html = strip(summaryHtml(platform, sel));
   assert.ok(html.includes('<button id="summary-copy-parts" class="btn">Copy Parts List</button><button class="btn">Copy Link</button>'), html);
-  assert.ok(strip(summaryHtml(platform, { stock: sel.stock, '+stock': 'own' })).includes('<button id="summary-copy-parts" class="btn" disabled="">Copy Parts List</button>'));
+  assert.ok(strip(summaryHtml(platform, { stock: sel.stock, '+stock': 'own' })).includes('<button id="summary-copy-parts" class="btn">Copy Parts List</button>'));
+  assert.ok(strip(summaryHtml(platform, { '+stock': 'other' })).includes('<button id="summary-copy-parts" class="btn">Copy Parts List</button>'));
+  assert.ok(strip(summaryHtml(platform, {})).includes('<button id="summary-copy-parts" class="btn" disabled="">Copy Parts List</button>'));
   // When the browser won't copy, the list shows in a field to copy by hand.
   const box = renderToStaticMarkup(createElement(Builder.PartsTextBox, { text: 'one\ntwo', onClose: noop }));
   assert.match(box, /<label for="parts-text">Copy this list:<\/label><textarea id="parts-text" readonly="" rows="2">one\ntwo<\/textarea><button type="button" class="btn">Close<\/button>/);
@@ -2132,8 +2137,9 @@ test('Copy Parts List copies plain text: the total, each part to buy with its st
   assert.equal(src.match(/partsListText\(/g)?.length, 1);
   assert.ok(src.includes('  const [partsShown, setPartsShown] = useState(false);'));
   assert.ok(src.includes('  const copyParts = async () => setPartsShown(!(await onCopyParts?.(partsText())));'));
-  assert.ok(src.includes('<button id={COPY_PARTS_ID} className="btn" onClick={() => void copyParts()} disabled={chosen.length === 0}>{COPY_PARTS_LABEL}</button>'));
-  assert.ok(src.includes('{partsShown && chosen.length > 0 && <PartsTextBox text={partsText()} onClose={closeParts} />}'));
+  assert.ok(src.includes('  const canCopy = chosen.length > 0 || ownedCount > 0;'));
+  assert.ok(src.includes('<button id={COPY_PARTS_ID} className="btn" onClick={() => void copyParts()} disabled={!canCopy}>{COPY_PARTS_LABEL}</button>'));
+  assert.ok(src.includes('{partsShown && canCopy && <PartsTextBox text={partsText()} onClose={closeParts} />}'));
   assert.ok(src.includes('  const closeParts = () => { setPartsShown(false); focusLater([COPY_PARTS_ID]); };'));
   assert.equal(src.match(/<PartsTextBox /g)?.length, 1);
   assert.equal(src.match(/setPartsShown\(/g)?.length, 2, 'set by the copy answer and by Close, nowhere else');
@@ -2158,7 +2164,7 @@ test("the copied parts list carries the build's own Legal notice messages, whole
   const grip: Issue = { severity: 'warn', slots: ['foregrip'], message: VERTICAL_GRIP_MESSAGE, legal: true };
   const fit: Issue = { severity: 'warn', slots: ['barrel', 'handguard'], message: 'A made-up fit warning about legal-length handguards.' };
   const text = (issues: Issue[]) => BuyList.partsListText(platform, build, owned, issues).split('\n');
-  const first = 'My AR-15 build: $210.00 at the best prices we found';
+  const first = 'My AR-15 build: $210.00 to buy at the best prices we found';
   const rest = text([]).slice(1);
   assert.equal(rest[0], 'Trigger group: Acme Test trigger, $100.00 at Faxon Firearms');
   // What the summary's Legal notice shows for the same issues, in its order.
@@ -5092,9 +5098,10 @@ test('the copied parts list labels a hand-checked price with its day and a live 
     // That one line, exactly; the first line is the summary's total (the fixture prices differ); every other line as
     // for the same build with the live price in stock.
     assert.equal(lines[at], grip(o, tail), name);
-    assert.equal(lines[0], `My AR-15 build: ${money(totalOf(platform, build, owned.owned))} at the best prices we found`, name);
+    // The fixture owns its stock, so the total is "to buy" (owner, 2026-12-14, Q2 A).
+    assert.equal(lines[0], `My AR-15 build: ${money(totalOf(platform, build, owned.owned))} to buy at the best prices we found`, name);
     assert.deepEqual([...lines.slice(1, at), ...lines.slice(at + 1)], [...plain.slice(1, at), ...plain.slice(at + 1)], name);
-    assert.equal(text.match(/\(/g)?.length, (tail ? 1 : 0) + 1, `${name}: the barrel's "(Estimate)" and this one only`);
+    assert.equal(text.match(/\(/g)?.length, (tail ? 1 : 0) + 2, `${name}: the barrel's "(Estimate)", the owned stock's "(You Own It)" and this one only`);
     // The link line is unchanged and still last.
     assert.equal(BuyList.partsListText(platform, build, owned, statesFor(platform, build).issues, link), `${text}\nOpen this build: ${link}`, name);
     // The same words as the builder's parts-list row for the same offer (its label, then its stock tag), so a
@@ -5126,6 +5133,102 @@ test('the copied parts list labels a hand-checked price with its day and a live 
   const src = readFileSync('src/partsList.ts', 'utf8');
   for (const name of ['TOTAL_EXCLUDES', 'OUT_OF_STOCK_LABEL', 'isLiveOutOfStock', 'datedPriceLabel']) assert.match(src, new RegExp(`\\b${name}\\b`), name);
   for (const words of ['Parts only', 'List Price', 'Factory Part', 'Out of Stock']) assert.ok(!src.includes(words), words);
+});
+
+/* ------------------------------------------------------------------ copied parts list names the owned parts (owner, 2026-12-14, Q2 A) */
+
+test('a build with owned parts copies its total as "to buy" and one line per owned part, in slot order; nothing owned copies as before', () => {
+  const PARTS_ONLY = 'Parts only. Shipping, tax and any FFL transfer fee are extra.';
+  const CONFIRM = 'Always confirm the price at the retailer.';
+  const link = 'https://example.test/?b=ar15~made-up';
+  const { platform, sel } = whereToBuyFixture();
+  const text = (s: Selection, l?: string) => BuyList.partsListText(platform, toBuild(platform, s), ownedOf(s), [], l);
+
+  // The approved words, exactly, and marked as approved.
+  assert.equal(BuyList.TO_BUY, 'to buy');
+  assert.equal(BuyList.YOU_OWN_IT, 'You Own It');
+  assert.equal(BuyList.yourOwn(platform.slots.find((s) => s.id === 'stock')!), 'Your own stock');
+  const listSrc = readFileSync('src/partsList.ts', 'utf8');
+  assert.match(listSrc, /\/\*\* Owner-approved wording \(2026-12-14\)\.[^\n]*\*\/\r?\nexport const TO_BUY = 'to buy';/);
+  assert.match(listSrc, /\/\*\* Owner-approved wording \(2026-12-14\)\.[^\n]*\*\/\r?\nexport const YOU_OWN_IT = 'You Own It';/);
+  assert.match(listSrc, /\/\*\* Owner-approved wording \(2026-12-14\)\.[^\n]*\*\/\r?\nexport const yourOwn = \(slot: Slot\) => `Your own \$\{slot\.name\.toLowerCase\(\)\}`;/);
+  assert.equal(listSrc.split("'You Own It'").length - 1, 1, 'written once');
+
+  // An owned listed part (the stock) and a slot holding the builder's own unlisted part (Use My Own, the lower), each
+  // on its own line in slot order among the parts to buy, with no price; the total is still the summary's.
+  const both: Selection = { ...sel, '+lower': 'other' };
+  assert.equal(text(both), [
+    'My AR-15 build: $210.00 to buy at the best prices we found',
+    'Stripped lower receiver: Your own stripped lower receiver (You Own It)',
+    'Trigger group: Acme Test trigger, $100.00 at Faxon Firearms',
+    'Stock: Acme Test stock (You Own It)',
+    'Pistol grip: Acme Test grip, $20.00 at NOPE',
+    'Barrel: Acme Test barrel, $90.00 at Brownells (Estimate)',
+    'Handguard: Acme Test handguard',
+    '1 part has no price',
+    PARTS_ONLY,
+    CONFIRM,
+  ].join('\n'));
+  assert.equal(text(both, link), `${text(both)}\nOpen this build: ${link}`, 'the link line stays last');
+  // Every part owned: nothing to buy, and the list still names them.
+  assert.equal(text({ stock: sel.stock, '+stock': 'own' }, link), [
+    'My AR-15 build: $0.00 to buy at the best prices we found',
+    'Stock: Acme Test stock (You Own It)',
+    PARTS_ONLY,
+    CONFIRM,
+    `Open this build: ${link}`,
+  ].join('\n'));
+  // Only the builder's own unlisted part: its line, and (as before) no link line for a build with no listed part.
+  assert.equal(text({ '+stock': 'other' }, link), [
+    'My AR-15 build: $0.00 to buy at the best prices we found',
+    'Stock: Your own stock (You Own It)',
+    PARTS_ONLY,
+    CONFIRM,
+  ].join('\n'));
+
+  // The builder's own words for the same rows: the parts list says "You Own It" for both, and "Your own stripped
+  // lower receiver" for the unlisted one.
+  const build = toBuild(platform, both);
+  const { issues, states } = statesFor(platform, build);
+  const list = strip(renderToStaticMarkup(createElement(PartsList, { platform, build, issues, states, hover: null, onHover: noop, onOpen: noop, onRemove: noop, mounts: {}, onMount: noop, owned: ownedOf(both), onToggleOwn: noop, onBuyClick: noop })));
+  const row = (slot: string) => list.match(new RegExp(`<li class="part-row[^"]*"[^>]*><span class="part-no">\\d+</span><button class="part-main" id="row-open-${slot}">.*?</li>`))![0];
+  assert.ok(row('lower').includes(`<span class="part-name">${BuyList.yourOwn(platform.slots[0])} <span`), row('lower'));
+  for (const slot of ['lower', 'stock']) assert.ok(row(slot).includes(`<span class="src owned-note">${BuyList.YOU_OWN_IT}</span>`), row(slot));
+  assert.equal(platform.slots[0].id, 'lower');
+
+  // Every platform's starters (the base build and the three tiers), with nothing owned: no "to buy" and no owned
+  // lines, the first line as it always was. Marking any priced part owned changes exactly two lines: the first gains
+  // "to buy" with the summary's new total, and that part's line becomes its owned line.
+  let starters = 0;
+  let marked = 0;
+  for (const p of PLATFORMS) {
+    for (const s of [baseSelection(p), ...(['budget', 'value', 'premium'] as const).map((t) => presetSelection(p, t))]) {
+      starters++;
+      const b = toBuild(p, s);
+      const issues = issuesFor(p, b);
+      const name = p.modelOf?.(b)?.name ?? p.name;
+      const plain = BuyList.partsListText(p, b, ownedOf(s), issues, link).split('\n');
+      assert.equal(plain[0], `My ${name} build: ${money(totalOf(p, b))} at the best prices we found`, p.id);
+      assert.ok(!plain.some((l: string) => l.includes('You Own It') || l.includes(' to buy ')), p.id);
+      assert.equal(plain.length, 1 + new Set(issues.filter((i) => i.legal).map((i) => i.message)).size + BuyList.buyRows(p, b, ownedOf(s)).length + (noPriceNote(unpricedOf(p, b)) ? 1 : 0) + 3, p.id);
+      for (const slot of p.slots) {
+        const x = b[slot.id];
+        if (!x || !bestOffer(x)) continue;
+        marked++;
+        const s2: Selection = { ...s, [`+${slot.id}`]: 'own' };
+        const owned2 = ownedOf(s2);
+        const lines = BuyList.partsListText(p, b, owned2, issues, link).split('\n');
+        const at = plain.findIndex((l: string) => l.startsWith(`${slot.name}: ${x.brand} ${x.name}, `));
+        assert.ok(at > 0, `${p.id} ${slot.id}`);
+        const expected = [...plain];
+        expected[0] = `My ${name} build: ${money(totalOf(p, b, owned2.owned))} to buy at the best prices we found`;
+        expected[at] = `${slot.name}: ${x.brand} ${x.name} (You Own It)`;
+        assert.deepEqual(lines, expected, `${p.id} ${slot.id}`);
+      }
+    }
+  }
+  assert.equal(starters, PLATFORMS.length * 4);
+  assert.ok(marked > starters, `${marked}`);
 });
 
 /** The builder page as first drawn, for a build on the AR-15. */
@@ -11302,7 +11405,7 @@ test("the copied list's link is the build's share link, the same one Copy Link a
   assert.ok(src.includes('  const partsText = () => partsListText(platform, build, owned, issues, shareLink?.());'));
   assert.equal(src.match(/partsListText\(/g)?.length, 1);
   assert.ok(src.includes('  const copyParts = async () => setPartsShown(!(await onCopyParts?.(partsText())));'));
-  assert.ok(src.includes('{partsShown && chosen.length > 0 && <PartsTextBox text={partsText()} onClose={closeParts} />}'));
+  assert.ok(src.includes('{partsShown && canCopy && <PartsTextBox text={partsText()} onClose={closeParts} />}'));
   assert.ok(builderSummaryTag(src).includes(' shareLink={shareLink} '));
   assert.equal(src.match(/shareLink=\{/g)?.length, 1);
   assert.ok(src.includes('  shareLink?: () => string;'), 'BuilderPage takes it');
@@ -16784,7 +16887,7 @@ test('Close on the copy-by-hand box sends focus back to Copy Parts List', () => 
   const src = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
   assert.ok(src.includes('  const closeParts = () => { setPartsShown(false); focusLater([COPY_PARTS_ID]); };\n'));
   assert.ok(src.includes('<PartsTextBox text={partsText()} onClose={closeParts} />'));
-  // The box shows only while there are parts to buy, so the button it goes back to is never off then.
-  assert.ok(src.includes('{partsShown && chosen.length > 0 && <PartsTextBox '));
-  assert.ok(src.includes('<button id={COPY_PARTS_ID} className="btn" onClick={() => void copyParts()} disabled={chosen.length === 0}>'));
+  // The box shows only while the list can be copied, so the button it goes back to is never off then.
+  assert.ok(src.includes('{partsShown && canCopy && <PartsTextBox '));
+  assert.ok(src.includes('<button id={COPY_PARTS_ID} className="btn" onClick={() => void copyParts()} disabled={!canCopy}>'));
 });
