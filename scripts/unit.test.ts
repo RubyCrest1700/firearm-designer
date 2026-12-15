@@ -2903,7 +2903,7 @@ test('after a reload the builder still knows which saved build and which communi
 
   // The app: the open builds start from what was kept, the entry is stored again when either changes, and Save updates the open build.
   const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
-  assert.ok(app.includes(`  const opening = useMemo(() => openDraft(persisted, loadKeptOpen(), shared, linkNamesNoParts(), saved), []);\n`));
+  assert.ok(app.includes(`  const opening = useMemo(() => openDraft(persisted, loadKeptOpen(), shared, linkNamesNoParts(), saved, linkSaved), []);\n`));
   assert.ok(app.includes(`useState(opening.draft.platform);`));
   assert.ok(app.includes(`useState<Record<string, Selection>>(opening.draft.selections);`));
   assert.ok(app.includes(`  const [openSavedId, setOpenSavedId] = useState<string | null>(opening.draft.openSavedId);\n`));
@@ -3122,12 +3122,139 @@ test('a link that replaced nothing says which build it opened; builder button li
   // The app: worked out as the page opens (before the address goes), shown as plain words before the other opening toasts,
   // so a price drop or the unlisted-parts note shows instead and a drop is never marked as told unseen.
   const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
-  assert.ok(app.includes(`  const arrival = useMemo(() => arrivalText(shared, linkNamesNoParts(), opening.undo), []);\n`));
+  assert.ok(app.includes(`  const arrival = useMemo(() => arrivalText(shared, linkNamesNoParts(), opening.undo, linkSaved?.name), []);\n`));
   const hello = app.indexOf(`  useEffect(() => { if (arrival) setToast(arrival); }, []);\n`);
   assert.ok(hello > 0 && hello < app.indexOf(`    if (linkNote || opening.undo) return;\n`) && hello < app.indexOf(`  useEffect(() => { if (linkNote) setToast(linkNote); }, []);\n`), 'before the drop toast and the link note');
   assert.equal(app.match(/setToast\(arrival\)/g)?.length, 1);
   // Plain words survive the opening clear (toastAfterChange) and hide on their own timer.
   assert.equal(Ui.toastAfterChange('Opened the AR-15 build from the link.'), 'Opened the AR-15 build from the link.');
+});
+
+/* ------------------------------------------- a link that is one of My Builds (the price alert email's Open This Build) */
+
+type SavedLike = { id: string; name: string; platform: string; selection: Selection };
+// Read through the module object, so these tests bundle before the names exist (tests first).
+const LinkSaved = Drafts as unknown as {
+  linkedSaved: <T extends SavedLike>(shared: { platform: string; selection: Selection; unlisted?: number } | null, bare: boolean, community: boolean, saved: T[]) => T | null;
+  openDraft: (
+    kept: { platform: string; selections: Record<string, Selection> } | null, open: { openSavedId: string | null; community: CommunityBuild | null },
+    shared: { platform: string; selection: Selection } | null, bare: boolean, saved: { id: string; platform: string }[], match?: SavedLike | null,
+  ) => { draft: Draft; undo: ((now: Draft) => Draft) | null; said: string };
+  arrivalText: (shared: { platform: string; selection: Selection } | null, bare: boolean, undo: unknown, name?: string) => string;
+};
+
+/** Opens `search` as the page would: the link's build (readSharedLink) and whether it names no parts. */
+function readLinkAt(search: string) {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { value: { search, origin: 'https://example.test', pathname: '/' }, configurable: true });
+  try {
+    return { shared: readSharedLink(), bare: linkNamesNoParts() };
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'location', had);
+    else delete (globalThis as { location?: unknown }).location;
+  }
+}
+
+// Made up: a saved AR-15 Budget build with its lower and stock marked as owned, and a light on the rail.
+const OWNED_BUDGET: Selection = { ...presetSelection(ar15, 'budget'), light: 'r-light-hlx', '@light': 'r45', '+lower': 'own', '+stock': 'own' };
+const RANGE_RIFLE = { id: 'saved-1', name: 'Range Rifle', platform: 'ar15', selection: OWNED_BUDGET, savedAt: '2026-12-01T00:00:00.000Z' };
+/** The alert email's Open This Build for a saved build: the parts still to buy, each once, nothing else (worker/src/alerts.js buildLink). */
+const emailSearch = (platform: string, sel: Selection) => `?b=${encodeURIComponent(`${platform}~${[...new Set(toBuyIds(sel))].join('.')}`)}`;
+
+test("the price alert email's Open This Build opens the one saved build it was made from, owned parts and all", () => {
+  assert.ok(OWNED_BUDGET.lower && OWNED_BUDGET.stock, 'the owned parts are in the build');
+  const glockSaved = { id: 'saved-9', name: 'Carry Gun', platform: 'glock9', selection: { slide: 'g19-slide-g5' }, savedAt: '' };
+  const mine = [glockSaved, RANGE_RIFLE];
+  const email = readLinkAt(emailSearch('ar15', OWNED_BUDGET));
+  assert.ok(email.shared && !email.bare);
+  assert.equal(email.shared.selection.lower, undefined, 'the email names only the parts still to buy');
+  assert.equal(LinkSaved.linkedSaved(email.shared, email.bare, false, mine), RANGE_RIFLE);
+  // The same parts in another order: compared as a set.
+  const reversed = readLinkAt(`?b=${encodeURIComponent(`ar15~${[...toBuyIds(OWNED_BUDGET)].reverse().join('.')}`)}`);
+  assert.equal(LinkSaved.linkedSaved(reversed.shared, reversed.bare, false, mine), RANGE_RIFLE);
+  // The saved build's own Copy Link (parts, owned marks and rail position), and the same without the rail position.
+  const own = readLinkAt(`?b=${encodeURIComponent(`ar15~${selectionTokens(OWNED_BUDGET).join('.')}`)}`);
+  assert.deepEqual(own.shared?.selection, OWNED_BUDGET);
+  assert.equal(LinkSaved.linkedSaved(own.shared, own.bare, false, mine), RANGE_RIFLE);
+  const noRail = readLinkAt(`?b=${encodeURIComponent(`ar15~${selectionTokens(OWNED_BUDGET).filter((t) => !t.startsWith('at-')).join('.')}`)}`);
+  assert.equal(LinkSaved.linkedSaved(noRail.shared, noRail.bare, false, mine), RANGE_RIFLE, 'rail positions aside');
+  // A saved build with nothing owned: its plain link is that build (counted once, though both readings match).
+  const plain = { id: 'saved-2', name: 'Plinker', platform: 'ar15', selection: presetSelection(ar15, 'budget'), savedAt: '' };
+  const plainLink = readLinkAt(emailSearch('ar15', plain.selection));
+  assert.equal(LinkSaved.linkedSaved(plainLink.shared, plainLink.bare, false, [plain]), plain);
+});
+
+test('a link opens as a saved build only when exactly one saved build in this browser is that build', () => {
+  const email = readLinkAt(emailSearch('ar15', OWNED_BUDGET));
+  // Duplicate twins (My Builds' Duplicate): two matches, so a plain link as today.
+  const twin = { ...RANGE_RIFLE, id: 'saved-3', name: 'Range Rifle (copy)' };
+  assert.equal(LinkSaved.linkedSaved(email.shared, email.bare, false, [RANGE_RIFLE, twin]), null, 'two matches');
+  // No saved builds (another device), or none on that platform.
+  assert.equal(LinkSaved.linkedSaved(email.shared, email.bare, false, []), null, 'another device');
+  assert.equal(LinkSaved.linkedSaved(email.shared, email.bare, false, [{ ...RANGE_RIFLE, platform: 'ar9' }]), null, 'another platform');
+  // Someone else's link to the whole build (every part, nothing marked as owned) is not the saved build with owned parts.
+  const whole = readLinkAt(`?b=${encodeURIComponent(`ar15~${selectionTokens(withoutOwnedMarks(OWNED_BUDGET)).join('.')}`)}`);
+  assert.equal(LinkSaved.linkedSaved(whole.shared, whole.bare, false, [RANGE_RIFLE]), null, 'the whole build, nothing owned');
+  // A part more, a part fewer, another part in a slot.
+  const toBuy = toBuyIds(OWNED_BUDGET);
+  const otherBarrel = ar15.parts.find((p) => p.slot === 'barrel' && p.id !== OWNED_BUDGET.barrel)!.id;
+  const extra = ar15.parts.find((p) => !(p.slot in OWNED_BUDGET))!.id;
+  for (const [why, ids] of [['a part fewer', toBuy.slice(1)], ['a part more', [...toBuy, extra]], ['another barrel', toBuy.map((id) => (id === OWNED_BUDGET.barrel ? otherBarrel : id))]] as [string, string[]][]) {
+    const l = readLinkAt(`?b=${encodeURIComponent(`ar15~${ids.join('.')}`)}`);
+    assert.equal(LinkSaved.linkedSaved(l.shared, l.bare, false, [RANGE_RIFLE]), null, why);
+  }
+  // A link with owned marks must carry the saved build's own marks: owning the lower only is another build.
+  const lowerOnly = readLinkAt(`?b=${encodeURIComponent(`ar15~${selectionTokens(OWNED_BUDGET).filter((t) => t !== 'own-stock').join('.')}`)}`);
+  assert.equal(LinkSaved.linkedSaved(lowerOnly.shared, lowerOnly.bare, false, [RANGE_RIFLE]), null, 'other owned marks');
+  // A builder button link (no parts), a Community link (`&c=`), a link with parts we no longer list, or no link: never.
+  const factory = { ...RANGE_RIFLE, selection: baseSelection(ar15) };
+  const bare = readLinkAt('?b=ar15~');
+  assert.equal(LinkSaved.linkedSaved(bare.shared, bare.bare, false, [factory]), null, 'a builder button');
+  assert.equal(LinkSaved.linkedSaved(email.shared, email.bare, true, [RANGE_RIFLE]), null, 'a Community link');
+  const gone = readLinkAt(`${emailSearch('ar15', OWNED_BUDGET)}.made-up-part`);
+  assert.equal(gone.shared?.unlisted, 1);
+  assert.equal(LinkSaved.linkedSaved(gone.shared, gone.bare, false, [RANGE_RIFLE]), null, 'a part we no longer list');
+  assert.equal(LinkSaved.linkedSaved(null, false, false, [RANGE_RIFLE]), null, 'no link');
+});
+
+/** The selection without owned marks (the test's own copy, so it doesn't lean on the code under test). */
+function withoutOwnedMarks(sel: Selection): Selection {
+  return Object.fromEntries(Object.entries(sel).filter(([k]) => !k.startsWith('+')));
+}
+
+test("a link that is one saved build opens as My Builds' Open does: that build, its name, Save updates it, Undo after a replace", () => {
+  const email = readLinkAt(emailSearch('ar15', OWNED_BUDGET)).shared!;
+  const shared = { platform: email.platform, selection: email.selection };
+  const kept = { platform: 'ar15', selections: { ar15: AR_DRAFT, glock9: { slide: 'g19-slide-g5' } } };
+  const open = { openSavedId: null, community: COMMUNITY_OPEN };
+  const before: Draft = { platform: 'ar15', selections: kept.selections, openSavedId: null, community: COMMUNITY_OPEN };
+  const mine = [{ id: 'saved-1', platform: 'ar15' }];
+  // Over a build in progress: the saved build's own selection (owned marks, rail position), open as that saved build, with Undo.
+  const replaced = LinkSaved.openDraft(kept, open, shared, false, mine, RANGE_RIFLE);
+  assert.deepEqual(replaced.draft, { platform: 'ar15', selections: { ...kept.selections, ar15: OWNED_BUDGET }, openSavedId: 'saved-1', community: null });
+  assert.equal(replaced.said, 'Opened Range Rifle.');
+  assert.equal(replaced.said, openedText('Range Rifle'), "My Builds' Open in Builder words");
+  assert.deepEqual(replaced.undo!(replaced.draft), before, 'Undo puts the earlier build back');
+  assert.equal(LinkSaved.arrivalText(shared, false, replaced.undo, 'Range Rifle'), '', 'the Undo toast says it');
+  // Over nothing in progress: no Undo, and the arrival says the saved build's name.
+  const fresh = LinkSaved.openDraft(null, NOTHING_OPEN, shared, false, mine, RANGE_RIFLE);
+  assert.deepEqual(fresh, { draft: { platform: 'ar15', selections: { ar15: OWNED_BUDGET }, openSavedId: 'saved-1', community: null }, undo: null, said: '' });
+  assert.equal(LinkSaved.arrivalText(shared, false, fresh.undo, 'Range Rifle'), 'Opened Range Rifle.');
+  // No match: exactly today's link.
+  assert.deepEqual(LinkSaved.openDraft(kept, open, shared, false, mine, null).draft, openDraft(kept, open, shared, false, mine).draft);
+  assert.equal(LinkSaved.openDraft(kept, open, shared, false, mine, null).said, openedLinkText('AR-15'));
+  assert.equal(LinkSaved.arrivalText(shared, false, null), 'Opened the AR-15 build from the link.');
+  assert.equal(LinkSaved.arrivalText(shared, true, null, 'Range Rifle'), '', 'a builder button says nothing');
+  assert.equal(LinkSaved.arrivalText(null, false, null, 'Range Rifle'), '');
+
+  // The app: worked out as the page opens, from the link before its address goes, the Community id and My Builds as loaded.
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  const idAt = app.indexOf(`  const linkedId = useMemo(linkedCommunityId, []);\n`);
+  const savedAt = app.indexOf(`  const linkSaved = useMemo(() => linkedSaved(shared, linkNamesNoParts(), !!linkedId, saved), []);\n`);
+  const openAt = app.indexOf(`  const opening = useMemo(() => openDraft(persisted, loadKeptOpen(), shared, linkNamesNoParts(), saved, linkSaved), []);\n`);
+  assert.ok(idAt > 0 && idAt < savedAt && savedAt < openAt, 'the Community id, then the saved build, then the opening');
+  assert.ok(app.includes(`  const arrival = useMemo(() => arrivalText(shared, linkNamesNoParts(), opening.undo, linkSaved?.name), []);\n`));
+  assert.equal(app.match(/linkedSaved\(/g)?.length, 1, 'once, as the page opens');
 });
 
 test('the published price index carries each retired id as a copy of its stand-in, and no other extra part', () => {
