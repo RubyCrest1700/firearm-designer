@@ -109,6 +109,7 @@ import { nameWithArticle } from '../src/text';
 import { PLATFORM_NAMES as WORKER_PLATFORM_NAMES, nameWithArticle as workerNameWithArticle } from '../worker/src/share.js';
 import { TIER_LABEL } from '../src/store';
 import * as Store from '../src/store';
+import { SHARE_BASE } from '../src/config';
 import * as Ui from '../src/ui';
 import { ALERTS_BEHIND, ALERTS_UNREACHABLE, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, loadAlertsUnsent, signUpForAlerts, storeAlertsUnsent } from '../src/alerts';
 import { COMMUNITY_LOAD_FAILED, CommunityChoices } from '../src/Compare';
@@ -631,6 +632,60 @@ test('share link tokens round-trip, placements and owned marks included', () => 
 test('a share link skips part ids the catalog no longer has, and marks with nothing to mark', () => {
   const sel = selectionFromParts('glock9', ['g19-slide-g5', 'g19-slide-gone', 'g19-bbl-oem5', 'own-optic', 'has-slide', 'at-nope-r45']);
   assert.deepEqual(sel, { slide: 'g19-slide-g5', barrel: 'g19-bbl-oem5' });
+});
+
+test("the site's share-link limit is the share page's MAX_PARTS, counted the same way", () => {
+  // worker/src/share.js answers a /b/ link with more tokens than MAX_PARTS with its 404 page, which forwards to Home.
+  const worker = readFileSync('worker/src/share.js', 'utf8');
+  const declared = [...worker.matchAll(/^const MAX_PARTS = (\d+);\r?$/gm)];
+  assert.equal(declared.length, 1, 'MAX_PARTS is declared once in worker/src/share.js');
+  assert.equal(Store.SHARE_PAGE_MAX_PARTS, Number(declared[0][1]));
+  // It counts the link's non-empty `.`-separated tokens after the `~`, as written (repeats included).
+  assert.ok(worker.includes("  const parts = ids.split('.').filter(Boolean);"));
+  assert.ok(worker.includes('parts.length > MAX_PARTS'));
+});
+
+test("a build link with more tokens than the share page takes is a plain ?b= link that opens the same build", async () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const at = (search: string) => Object.defineProperty(globalThis, 'location', { value: { search, origin: 'https://example.test', pathname: '/' }, configurable: true });
+  const realFetch = globalThis.fetch;
+  const serviceUp = async (ok: boolean) => {
+    globalThis.fetch = (async () => ({ ok })) as unknown as typeof fetch;
+    try {
+      await Store.checkShareLinks();
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  };
+  at('');
+  try {
+    await serviceUp(true);
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `part-${i}`);
+    const made = (n: number): Selection => Object.fromEntries(ids(n).map((id, i) => [`slot${i}`, id]));
+    const code = (n: number) => encodeURIComponent(`ar15~${ids(n).join('.')}`);
+    // Up to the limit: the share service's /b/ link, as before. One over: this page's own ?b= link, same code.
+    assert.equal(Store.shareUrl('ar15', made(40)), `${SHARE_BASE}/b/${code(40)}`);
+    assert.equal(Store.shareUrl('ar15', made(41)), `https://example.test/?b=${code(41)}`);
+    // A community build keeps its short /c/ link either way.
+    assert.equal(Store.shareUrl('ar15', made(40), 'abcdefghij'), `${SHARE_BASE}/c/abcdefghij`);
+    assert.equal(Store.shareUrl('ar15', made(41), 'abcdefghij'), `${SHARE_BASE}/c/abcdefghij`);
+    // A real big build: the AR-10's premium starter with every part marked owned.
+    const premium = presetSelection(ar10, 'premium');
+    const big: Selection = { ...premium, ...Object.fromEntries(Object.keys(premium).map((k) => [`+${k}`, 'own'])) };
+    assert.ok(selectionTokens(big).length > 40, `${selectionTokens(big).length} tokens`);
+    const url = Store.shareUrl('ar10', big);
+    assert.ok(url.startsWith('https://example.test/?b='), url);
+    at(url.slice(url.indexOf('?')));
+    assert.deepEqual(readSharedBuild(), { platform: 'ar10', selection: big });
+    // The same build without its owned marks fits, so it keeps the picture-card link.
+    assert.ok(Store.shareUrl('ar10', premium).startsWith(`${SHARE_BASE}/b/ar10~`));
+    // With the share service down, every build gets the plain link, as before.
+    await serviceUp(false);
+    assert.equal(Store.shareUrl('ar15', made(40)), `https://example.test/?b=${code(40)}`);
+  } finally {
+    await serviceUp(false);
+    if (had) Object.defineProperty(globalThis, 'location', had); else delete (globalThis as { location?: unknown }).location;
+  }
 });
 
 test('an old Glock 19 link opens in the Glock builder; an unknown platform opens nothing', () => {
