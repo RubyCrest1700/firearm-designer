@@ -578,6 +578,8 @@ export function Summary({ platform, build, issues, aware, states, status, total,
   const ownedParts = all.filter((p) => owned.owned.has(p.slot));
   const ownedCount = ownedParts.length + owned.other.size;
   const ownedWorth = ownedParts.reduce((sum, p) => sum + (bestOffer(p)?.price ?? 0), 0);
+  // The copied list names owned parts too (owner, 2026-12-14), so it can be copied once anything is chosen or owned.
+  const canCopy = chosen.length > 0 || ownedCount > 0;
   // The saving the total line shows against each part's highest price, from live prices only: a part with an estimate
   // among its prices is left out, as the picker's Save Up to leaves it out (owner's rule, 2026-12-08).
   const below = chosen.filter((p) => !p.offers.some(isEstimate)).reduce((sum, p) => sum + stockedRange(p)[1] - stockedRange(p)[0], 0);
@@ -674,7 +676,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
         ) : (
           <div className="total-actions">
             <button id={SAVE_BUTTON_ID} className="btn primary" onClick={startSave}>{openSaved ? 'Save Changes' : 'Save Build'}</button>
-            <button id={COPY_PARTS_ID} className="btn" onClick={() => void copyParts()} disabled={chosen.length === 0}>{COPY_PARTS_LABEL}</button>
+            <button id={COPY_PARTS_ID} className="btn" onClick={() => void copyParts()} disabled={!canCopy}>{COPY_PARTS_LABEL}</button>
             <button className="btn" onClick={onCopyLink}>{linkText}</button>
             <button id={SHARE_BUTTON_ID} className="btn wide-row" onClick={startShare} disabled={!canShare} title={canShare ? 'Post this build to the Community page' : shareReason} aria-describedby={canShare ? undefined : SHARE_REASON_ID}>
               Share to Community
@@ -685,7 +687,7 @@ export function Summary({ platform, build, issues, aware, states, status, total,
             <button className="btn ghost" onClick={onFindOwned}>Parts I Own</button>
           </div>
         )}
-        {partsShown && chosen.length > 0 && <PartsTextBox text={partsText()} onClose={closeParts} />}
+        {partsShown && canCopy && <PartsTextBox text={partsText()} onClose={closeParts} />}
       </section>
 
       {issues.length > 0 && (
