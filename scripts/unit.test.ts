@@ -3215,6 +3215,11 @@ test('a link opens as a saved build only when exactly one saved build in this br
   assert.equal(gone.shared?.unlisted, 1);
   assert.equal(LinkSaved.linkedSaved(gone.shared, gone.bare, false, [RANGE_RIFLE]), null, 'a part we no longer list');
   assert.equal(LinkSaved.linkedSaved(null, false, false, [RANGE_RIFLE]), null, 'no link');
+  // A link of a rail position alone is not a saved build with every part owned (nothing left to buy).
+  const allOwned = { ...RANGE_RIFLE, selection: { light: 'r-light-hlx', '+light': 'own' } };
+  const railOnly = readLinkAt(`?b=${encodeURIComponent('ar15~at-light-r45')}`);
+  assert.deepEqual(railOnly.shared?.selection, { '@light': 'r45' });
+  assert.equal(LinkSaved.linkedSaved(railOnly.shared, railOnly.bare, false, [allOwned]), null, 'a rail position alone');
 });
 
 /** The selection without owned marks (the test's own copy, so it doesn't lean on the code under test). */

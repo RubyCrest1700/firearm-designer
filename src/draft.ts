@@ -1,5 +1,5 @@
 import { PLATFORMS, canonicalPlatform } from './data';
-import { baseSelection, toBuild, type Selection } from './engine';
+import { baseSelection, ownedOf, toBuild, type Selection } from './engine';
 import { isRecord, isSelection, isText, linkNamesNoParts, selectionFromParts, storedSelection, type SavedBuild } from './store';
 import { getBuild, type CommunityBuild } from './community';
 
@@ -183,7 +183,8 @@ function isFactoryBuild(pid: string, sel: Selection) {
  * The open saved build is kept only while it's still in My Builds for the platform on screen, and the open community
  * build only while it's for that platform. A bare link shows its platform's build in progress when there is one, and
  * its factory build otherwise. Any other link replaces the build in progress on its platform; when that loses a build,
- * `undo` puts it back and `said` is the toast's words.
+ * `undo` puts it back and `said` is the toast's words. `match` is the one saved build the link is (linkedSaved): the
+ * link then opens that saved build, its own parts, owned marks and rail positions, as My Builds' Open does.
  */
 export function openDraft(
   kept: { platform: string; selections: Record<string, Selection> } | null,
@@ -191,6 +192,7 @@ export function openDraft(
   shared: { platform: string; selection: Selection } | null,
   bare: boolean,
   saved: { id: string; platform: string }[],
+  match: { id: string; name: string; selection: Selection } | null = null,
 ): { draft: Draft; undo: ((now: Draft) => Draft) | null; said: string } {
   const platform = kept && PLATFORMS.some((p) => p.id === kept.platform) ? kept.platform : PLATFORMS[0].id;
   const draft: Draft = {
@@ -204,6 +206,11 @@ export function openDraft(
     const same = shared.platform === platform;
     return { draft: { ...draft, platform: shared.platform, openSavedId: same ? draft.openSavedId : null, community: same ? draft.community : null }, undo: null, said: '' };
   }
+  if (match) {
+    // The one saved build the link is (linkedSaved): it opens as My Builds' Open does.
+    const opened = replaceDraft(draft, shared.platform, match.selection, match.id);
+    return { draft: opened.next, undo: opened.undo, said: opened.undo ? openedText(match.name) : '' };
+  }
   const { next, undo } = replaceDraft(draft, shared.platform, shared.selection);
   if (!undo) return { draft: next, undo, said: '' };
   const name = linkedName(shared.platform, shared.selection);
@@ -213,12 +220,46 @@ export function openDraft(
 /**
  * What a link that names parts says as the page opens when it replaced nothing (a first visit, or nothing in progress
  * on its platform): which build it opened, named as the Undo toast names it. '' for no link, a builder button link
- * (`bare`: it names no parts), or a link that replaced a build (`undo`): its Undo toast says it (openDraft).
+ * (`bare`: it names no parts), or a link that replaced a build (`undo`): its Undo toast says it (openDraft). A link
+ * that opened a saved build (`savedName`, linkedSaved) says that build's name, as Open in Builder does.
  */
-export function arrivalText(shared: { platform: string; selection: Selection } | null, bare: boolean, undo: unknown): string {
+export function arrivalText(shared: { platform: string; selection: Selection } | null, bare: boolean, undo: unknown, savedName?: string): string {
   if (!shared || bare || undo) return '';
+  if (savedName) return openedText(savedName);
   const name = linkedName(shared.platform, shared.selection);
   return name ? openedFromLinkText(name) : '';
+}
+
+/** A selection without its rail positions (@slot). */
+const withoutPlacements = (sel: Selection): Selection => Object.fromEntries(Object.entries(sel).filter(([k]) => !k.startsWith('@')));
+
+/** A selection's parts still to buy, slot by slot: no owned parts, owned marks or rail positions (the alert email's form, toBuyIds). */
+function toBuyOf(sel: Selection): Selection {
+  const { owned } = ownedOf(sel);
+  return Object.fromEntries(Object.entries(sel).filter(([k]) => !k.startsWith('@') && !k.startsWith('+') && !owned.has(k)));
+}
+
+/**
+ * The one saved build in this browser that a link is, or null. A link that names parts (not a builder button, `bare`;
+ * not a Community link, `community`; none we no longer list) is a saved build on its platform when it holds that
+ * build's parts and owned marks, rail positions aside (the build's own Copy Link), or, with no owned marks of its own,
+ * exactly that build's parts still to buy (the price alert email's Open This Build, which names only those). Only
+ * when exactly one saved build is: Duplicate twins, or none at all (another device), leave it a plain link.
+ */
+export function linkedSaved<T extends { platform: string; selection: Selection }>(
+  shared: { platform: string; selection: Selection; unlisted?: number } | null,
+  bare: boolean,
+  community: boolean,
+  saved: T[],
+): T | null {
+  if (!shared || bare || community || (shared.unlisted ?? 0) > 0) return null;
+  const link = withoutPlacements(shared.selection);
+  // A link of rail positions alone names no build to find.
+  if (!Object.keys(link).length) return null;
+  const linkOwns = Object.keys(link).some((k) => k.startsWith('+'));
+  const found = saved.filter((s) => s.platform === shared.platform
+    && (sameSelection(withoutPlacements(s.selection), link) || (!linkOwns && sameSelection(toBuyOf(s.selection), link))));
+  return found.length === 1 ? found[0] : null;
 }
 
 /**
