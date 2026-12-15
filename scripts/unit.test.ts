@@ -669,16 +669,16 @@ test("a build link with more tokens than the share page takes is a plain ?b= lin
     // A community build keeps its short /c/ link either way.
     assert.equal(Store.shareUrl('ar15', made(40), 'abcdefghij'), `${SHARE_BASE}/c/abcdefghij`);
     assert.equal(Store.shareUrl('ar15', made(41), 'abcdefghij'), `${SHARE_BASE}/c/abcdefghij`);
-    // A real big build: the AR-10's premium starter with every part marked owned.
-    const premium = presetSelection(ar10, 'premium');
-    const big: Selection = { ...premium, ...Object.fromEntries(Object.keys(premium).map((k) => [`+${k}`, 'own'])) };
-    assert.ok(selectionTokens(big).length > 40, `${selectionTokens(big).length} tokens`);
+    // A real big build: a listed AR-10 part in every slot, each marked owned, and the light placed on the rail.
+    const full: Selection = Object.fromEntries(ar10.slots.flatMap((s) => listedParts(ar10, s.id).slice(0, 1).map((p) => [s.id, p.id])));
+    const big: Selection = { ...full, ...Object.fromEntries(Object.keys(full).map((k) => [`+${k}`, 'own'])), '@light': 'r45' };
+    assert.ok(full.light && selectionTokens(big).length > 40, `${selectionTokens(big).length} tokens`);
     const url = Store.shareUrl('ar10', big);
     assert.ok(url.startsWith('https://example.test/?b='), url);
     at(url.slice(url.indexOf('?')));
     assert.deepEqual(readSharedBuild(), { platform: 'ar10', selection: big });
     // The same build without its owned marks fits, so it keeps the picture-card link.
-    assert.ok(Store.shareUrl('ar10', premium).startsWith(`${SHARE_BASE}/b/ar10~`));
+    assert.ok(Store.shareUrl('ar10', full).startsWith(`${SHARE_BASE}/b/ar10~`));
     // With the share service down, every build gets the plain link, as before.
     await serviceUp(false);
     assert.equal(Store.shareUrl('ar15', made(40)), `https://example.test/?b=${code(40)}`);
