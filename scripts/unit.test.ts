@@ -3179,7 +3179,8 @@ test("the price alert email's Open This Build opens the one saved build it was m
   const noRail = readLinkAt(`?b=${encodeURIComponent(`ar15~${selectionTokens(OWNED_BUDGET).filter((t) => !t.startsWith('at-')).join('.')}`)}`);
   assert.equal(LinkSaved.linkedSaved(noRail.shared, noRail.bare, false, mine), RANGE_RIFLE, 'rail positions aside');
   // A saved build with nothing owned: its plain link is that build (counted once, though both readings match).
-  const plain = { id: 'saved-2', name: 'Plinker', platform: 'ar15', selection: presetSelection(ar15, 'budget'), savedAt: '' };
+  // Not a starter: a starter's link never matches (owner decision 2026-12-14; the starter test below).
+  const plain = { id: 'saved-2', name: 'Plinker', platform: 'ar15', selection: { ...presetSelection(ar15, 'budget'), light: 'r-light-hlx' }, savedAt: '' };
   const plainLink = readLinkAt(emailSearch('ar15', plain.selection));
   assert.equal(LinkSaved.linkedSaved(plainLink.shared, plainLink.bare, false, [plain]), plain);
 });
@@ -3220,6 +3221,45 @@ test('a link opens as a saved build only when exactly one saved build in this br
   const railOnly = readLinkAt(`?b=${encodeURIComponent('ar15~at-light-r45')}`);
   assert.deepEqual(railOnly.shared?.selection, { '@light': 'r45' });
   assert.equal(LinkSaved.linkedSaved(railOnly.shared, railOnly.bare, false, [allOwned]), null, 'a rail position alone');
+});
+
+test("a platform page's starter link never opens a saved build, even one that is that starter plus an owned part or a Use My Own mark", () => {
+  let checked = 0;
+  for (const v of PAGE_VIEWS) {
+    const hrefs = [...platformPage(v).matchAll(/class="starter" href="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(hrefs.length, 3, `${v.pageId}: Budget, Best Value and Premium`);
+    for (const href of hrefs) {
+      const link = readLinkAt(href.slice(href.indexOf('?')));
+      assert.ok(link.shared && !link.bare && link.shared.unlisted === 0, href);
+      const platform = PLATFORMS.find((p) => p.id === link.shared!.platform)!;
+      const starter = link.shared!.selection;
+      // A slot the starter leaves empty, with a part we list for it.
+      const empty = platform.slots.find((s) => !(s.id in starter) && platform.parts.some((p) => p.slot === s.id));
+      assert.ok(empty, `${href}: a slot the starter leaves empty`);
+      const extra = platform.parts.find((p) => p.slot === empty.id)!.id;
+      const saves = [
+        { id: 'saved-own', name: 'Mine', platform: platform.id, selection: { ...starter, [empty.id]: extra, ['+' + empty.id]: 'own' } },
+        { id: 'saved-other', name: 'Mine', platform: platform.id, selection: { ...starter, ['+' + empty.id]: 'other' } },
+      ];
+      for (const s of saves) {
+        assert.equal(LinkSaved.linkedSaved(link.shared, link.bare, false, [s]), null, `${href} with ${s.id}`);
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked >= PAGE_VIEWS.length * 6, `${checked} cases`);
+  // Owner decision (2026-12-14): never match a starter, also a saved build that is exactly that starter.
+  const budget = readLinkAt(`?b=${encodeURIComponent(`ar15~${Object.values(presetSelection(ar15, 'budget')).join('.')}`)}`);
+  const plain = { id: 'saved-2', name: 'Plinker', platform: 'ar15', selection: presetSelection(ar15, 'budget') };
+  assert.equal(LinkSaved.linkedSaved(budget.shared, budget.bare, false, [plain]), null, 'a saved starter');
+  // Every factory (base) build too, models included.
+  for (const p of PLATFORMS) {
+    for (const m of [p, ...(p.models ?? []).map((x) => ({ ...p, presets: x.presets, base: x.base }))]) {
+      const base = baseSelection(m);
+      const l = readLinkAt(`?b=${encodeURIComponent(`${p.id}~${Object.values(base).join('.')}`)}`);
+      assert.equal(LinkSaved.linkedSaved(l.shared, l.bare, false, [{ id: 's', name: 'N', platform: p.id, selection: base }]), null, `${p.id} base`);
+    }
+  }
 });
 
 /** The selection without owned marks (the test's own copy, so it doesn't lean on the code under test). */
