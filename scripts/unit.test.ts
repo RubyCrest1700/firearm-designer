@@ -5231,6 +5231,50 @@ test('a build with owned parts copies its total as "to buy" and one line per own
   assert.ok(marked > starters, `${marked}`);
 });
 
+test('an owned short barrel with a stock still copies the whole Legal notice right under the first line, and its barrel line says You Own It', () => {
+  // The builder's own path: the selection, its placements and owned marks, then statesFor as the builder page runs it.
+  const sel: Selection = { ...baseSelection(ar15), ...CLEAN_SHORT_AR15['ar-bbl-ba10'], '+barrel': 'own' };
+  const build = toBuild(ar15, sel);
+  const owned = ownedOf(sel);
+  assert.ok(owned.owned.has('barrel'));
+  assert.ok(build.stock, 'the starter has a stock');
+  const barrel = build.barrel!;
+  assert.equal(barrel.id, 'ar-bbl-ba10');
+  const { issues } = statesFor(ar15, build, placementOf(sel), owned.other);
+  assert.ok(issues.some((i) => i.legal && i.message === SBR_MESSAGE), 'an owned short barrel still raises the notice');
+  const lines = BuyList.partsListText(ar15, build, owned, issues).split('\n');
+  assert.equal(lines[0], `My AR-15 build: ${money(totalOf(ar15, build, owned.owned))} to buy at the best prices we found`);
+  assert.equal(lines[1], SBR_TEXT);
+  assert.equal(lines.filter((l: string) => l === SBR_TEXT).length, 1);
+  const barrelLines = lines.filter((l: string) => l.startsWith('Barrel: '));
+  assert.deepEqual(barrelLines, [`Barrel: ${barrel.brand} ${barrel.name} (You Own It)`]);
+  assert.ok(!lines.includes(NFA_SHORT_NOTICE), 'the full message, not the short form');
+});
+
+test('the copy-by-hand box for a build whose every part is owned shows the owned lines', () => {
+  const { platform, sel } = whereToBuyFixture();
+  const ownedOnly: Selection = { stock: sel.stock, '+stock': 'own', '+lower': 'other' };
+  const build = toBuild(platform, ownedOnly);
+  const owned = ownedOf(ownedOnly);
+  const text = BuyList.partsListText(platform, build, owned, statesFor(platform, build, placementOf(ownedOnly), owned.other).issues);
+  const expected = [
+    'My AR-15 build: $0.00 to buy at the best prices we found',
+    'Stripped lower receiver: Your own stripped lower receiver (You Own It)',
+    'Stock: Acme Test stock (You Own It)',
+    'Parts only. Shipping, tax and any FFL transfer fee are extra.',
+    'Always confirm the price at the retailer.',
+  ];
+  assert.equal(text, expected.join('\n'));
+  // The box the summary shows when the browser refuses the copy (its gate, canCopy, is on for this build: the
+  // summary's Copy Parts List is enabled), drawn with that text: every owned line is there, in order.
+  assert.ok(strip(summaryHtml(platform, ownedOnly)).includes('<button id="summary-copy-parts" class="btn">Copy Parts List</button>'));
+  const box = renderToStaticMarkup(createElement(Builder.PartsTextBox, { text, onClose: noop }));
+  const shown = box.match(/<textarea id="parts-text" readonly="" rows="(\d+)">([\s\S]*?)<\/textarea>/)!;
+  assert.ok(shown, box);
+  assert.equal(shown[1], String(expected.length));
+  assert.deepEqual(shown[2].split('\n'), expected);
+});
+
 /** The builder page as first drawn, for a build on the AR-15. */
 const builderHtml = (selection: Selection) => strip(renderToStaticMarkup(createElement(Builder.BuilderPage, {
   platformId: 'ar15', startPart: null, setPlatformId: noop, selection, setSelection: noop, startOver: noop, openSaved: null, communityOpen: null,
