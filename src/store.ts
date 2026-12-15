@@ -246,6 +246,12 @@ export const newId = () => Math.random().toString(36).slice(2, 10);
 
 let shareLinksLive = false;
 
+/**
+ * The most tokens (parts, rail positions, owned marks) the share page takes in a `/b/` link: MAX_PARTS in
+ * worker/src/share.js, which answers a longer one with its not-found page. A test keeps the two the same.
+ */
+export const SHARE_PAGE_MAX_PARTS = 40;
+
 /** Checks once that the share service answers, so links never point at it before it's set up. */
 export async function checkShareLinks() {
   if (!SHARE_BASE) return;
@@ -259,11 +265,14 @@ export async function checkShareLinks() {
 /**
  * `<platform>~<part>.<part>…` — part ids and placement tokens never contain `.` or `~`.
  * Goes through the share service when it's up, so the link shows a picture card where it's posted;
- * otherwise a plain `?b=` link to this page. A community build gets its short `/c/<id>` link.
+ * otherwise a plain `?b=` link to this page. A community build gets its short `/c/<id>` link. A build with more
+ * tokens than the share page takes (SHARE_PAGE_MAX_PARTS) also gets the plain link, which opens the same build.
  */
 export function shareUrl(platformId: string, sel: Selection, communityId?: string) {
-  const code = encodeURIComponent(`${platformId}~${selectionTokens(sel).join('.')}`);
-  if (shareLinksLive) return communityId ? `${SHARE_BASE}/c/${communityId}` : `${SHARE_BASE}/b/${code}`;
+  const tokens = selectionTokens(sel);
+  const code = encodeURIComponent(`${platformId}~${tokens.join('.')}`);
+  if (shareLinksLive && communityId) return `${SHARE_BASE}/c/${communityId}`;
+  if (shareLinksLive && tokens.filter(Boolean).length <= SHARE_PAGE_MAX_PARTS) return `${SHARE_BASE}/b/${code}`;
   return `${location.origin}${location.pathname}?b=${code}`;
 }
 
