@@ -2119,8 +2119,8 @@ test('Copy Parts List copies plain text: the total, each part to buy with its st
 
   // The button sits with Copy Link, and is off when there is nothing to buy.
   const html = strip(summaryHtml(platform, sel));
-  assert.ok(html.includes('<button class="btn">Copy Parts List</button><button class="btn">Copy Link</button>'), html);
-  assert.ok(strip(summaryHtml(platform, { stock: sel.stock, '+stock': 'own' })).includes('<button class="btn" disabled="">Copy Parts List</button>'));
+  assert.ok(html.includes('<button id="summary-copy-parts" class="btn">Copy Parts List</button><button class="btn">Copy Link</button>'), html);
+  assert.ok(strip(summaryHtml(platform, { stock: sel.stock, '+stock': 'own' })).includes('<button id="summary-copy-parts" class="btn" disabled="">Copy Parts List</button>'));
   // When the browser won't copy, the list shows in a field to copy by hand.
   const box = renderToStaticMarkup(createElement(Builder.PartsTextBox, { text: 'one\ntwo', onClose: noop }));
   assert.match(box, /<label for="parts-text">Copy this list:<\/label><textarea id="parts-text" readonly="" rows="2">one\ntwo<\/textarea><button type="button" class="btn">Close<\/button>/);
@@ -2132,8 +2132,9 @@ test('Copy Parts List copies plain text: the total, each part to buy with its st
   assert.equal(src.match(/partsListText\(/g)?.length, 1);
   assert.ok(src.includes('  const [partsShown, setPartsShown] = useState(false);'));
   assert.ok(src.includes('  const copyParts = async () => setPartsShown(!(await onCopyParts?.(partsText())));'));
-  assert.ok(src.includes('<button className="btn" onClick={() => void copyParts()} disabled={chosen.length === 0}>{COPY_PARTS_LABEL}</button>'));
-  assert.ok(src.includes('{partsShown && chosen.length > 0 && <PartsTextBox text={partsText()} onClose={() => setPartsShown(false)} />}'));
+  assert.ok(src.includes('<button id={COPY_PARTS_ID} className="btn" onClick={() => void copyParts()} disabled={chosen.length === 0}>{COPY_PARTS_LABEL}</button>'));
+  assert.ok(src.includes('{partsShown && chosen.length > 0 && <PartsTextBox text={partsText()} onClose={closeParts} />}'));
+  assert.ok(src.includes('  const closeParts = () => { setPartsShown(false); focusLater([COPY_PARTS_ID]); };'));
   assert.equal(src.match(/<PartsTextBox /g)?.length, 1);
   assert.equal(src.match(/setPartsShown\(/g)?.length, 2, 'set by the copy answer and by Close, nowhere else');
   assert.ok(src.includes('<label htmlFor={PARTS_TEXT_ID}>{COPY_BY_HAND_LABEL}</label>'));
@@ -2537,21 +2538,21 @@ test('the builder summary shows a Legal notice for a short-barrel build, and it 
   assert.ok(LEGAL_NOTICE(html, 'legal-notice', [SBR_TEXT], 'summary-legal'), 'notice');
   assert.equal(html.split('class="legal-notice"').length - 1, 1, 'one notice');
   assert.equal(html.split('id="summary-legal"').length - 1, 1, 'one summary-legal id');
-  assert.match(html, /<button class="btn wide-row" title="Post this build to the Community page">Share to Community<\/button>/);
+  assert.match(html, /<button id="summary-share" class="btn wide-row" title="Post this build to the Community page">Share to Community<\/button>/);
   // The notice sits under the status line and above Save / Share.
   assert.ok(html.indexOf('class="status warn"') < html.indexOf('class="legal-notice"') && html.indexOf('class="legal-notice"') < html.indexOf('class="total-actions"'));
   // In the Compatibility list it's tagged Legal, not Check.
   assert.ok(html.includes(`<li class="issue warn legal"><span class="issue-tag">Legal</span><span>${reactEsc(SBR_TEXT)}</span></li>`), 'compatibility row');
   const long = summaryHtml(ar15, baseSelection(ar15));
   assert.doesNotMatch(long, /legal-notice|Legal notice|issue warn legal/);
-  assert.match(long, /<button class="btn wide-row" title="Post this build to the Community page">Share to Community<\/button>/);
+  assert.match(long, /<button id="summary-share" class="btn wide-row" title="Post this build to the Community page">Share to Community<\/button>/);
 });
 
 const SHARE_UNFINISHED = 'Finish the build and fix any conflicts to share it';
 const SHARE_UNLISTED = 'Choose a listed part for every slot to share it';
 
 test('a build that cannot be shared says why in a line under the button, not only in a tooltip', () => {
-  const reason = (text: string) => `<button class="btn wide-row" disabled="" title="${text}" aria-describedby="share-reason">Share to Community</button><p class="form-note share-reason" id="share-reason">${text}</p>`;
+  const reason = (text: string) => `<button id="summary-share" class="btn wide-row" disabled="" title="${text}" aria-describedby="share-reason">Share to Community</button><p class="form-note share-reason" id="share-reason">${text}</p>`;
   // An unfinished build.
   const unfinished = summaryHtml(ar15, { barrel: baseSelection(ar15).barrel });
   assert.ok(unfinished.includes(reason(SHARE_UNFINISHED)), unfinished.slice(unfinished.indexOf('class="total-actions"'), unfinished.indexOf('class="total-actions"') + 600));
@@ -2565,7 +2566,7 @@ test('a build that cannot be shared says why in a line under the button, not onl
   // A build that can be shared has no such line, and its button is as it was.
   const ready = summaryHtml(ar15, base);
   assert.doesNotMatch(ready, /share-reason/);
-  assert.match(ready, /<button class="btn wide-row" title="Post this build to the Community page">Share to Community<\/button>/);
+  assert.match(ready, /<button id="summary-share" class="btn wide-row" title="Post this build to the Community page">Share to Community<\/button>/);
   // The line takes the full width under the button.
   assert.match(readFileSync('src/styles.css', 'utf8'), /\.share-reason \{[^}]*flex-basis: 100%;/);
 });
@@ -11301,7 +11302,7 @@ test("the copied list's link is the build's share link, the same one Copy Link a
   assert.ok(src.includes('  const partsText = () => partsListText(platform, build, owned, issues, shareLink?.());'));
   assert.equal(src.match(/partsListText\(/g)?.length, 1);
   assert.ok(src.includes('  const copyParts = async () => setPartsShown(!(await onCopyParts?.(partsText())));'));
-  assert.ok(src.includes('{partsShown && chosen.length > 0 && <PartsTextBox text={partsText()} onClose={() => setPartsShown(false)} />}'));
+  assert.ok(src.includes('{partsShown && chosen.length > 0 && <PartsTextBox text={partsText()} onClose={closeParts} />}'));
   assert.ok(builderSummaryTag(src).includes(' shareLink={shareLink} '));
   assert.equal(src.match(/shareLink=\{/g)?.length, 1);
   assert.ok(src.includes('  shareLink?: () => string;'), 'BuilderPage takes it');
@@ -12857,8 +12858,8 @@ test('unsaved changes: the builder heading line shows the marker only while an o
   // A new build (never saved) has no marker, however much it has.
   for (const sel of [{}, RANGE_SEL, { ...RANGE_SEL, '@light': 'r60' }]) assert.doesNotMatch(kicker(null, sel).html, /Unsaved changes/);
   // The Save Changes button reads the same either way (its own pin, above, stays as it was).
-  assert.match(kicker(rangeBuild(), RANGE_SEL).html, /<button class="btn primary">Save Changes<\/button>/);
-  assert.match(kicker(rangeBuild(), { ...RANGE_SEL, '@light': 'r60' }).html, /<button class="btn primary">Save Changes<\/button>/);
+  assert.match(kicker(rangeBuild(), RANGE_SEL).html, /<button id="summary-save" class="btn primary">Save Changes<\/button>/);
+  assert.match(kicker(rangeBuild(), { ...RANGE_SEL, '@light': 'r60' }).html, /<button id="summary-save" class="btn primary">Save Changes<\/button>/);
 });
 
 /** A stand-in window for the leave prompt: its listeners by type, and the page's address. */
@@ -13944,7 +13945,7 @@ test('Save Build: the Build Name input is required, and Save as New and Cancel a
   const save = form.slice(0, form.indexOf('</form>'));
   assert.ok(save.includes('<button type="submit" className="btn primary">Update Saved Build</button>'));
   assert.ok(save.includes('<button type="button" className="btn" onClick={() => submit(true)}>Save as New</button>'));
-  assert.ok(save.includes('<button type="button" className="btn ghost" onClick={() => setSaving(false)}>Cancel</button>'));
+  assert.ok(save.includes('<button type="button" className="btn ghost" onClick={cancelSave}>Cancel</button>'));
   assert.ok(save.includes('<button type="submit" className="btn primary">Save Build</button>'));
 });
 
@@ -14182,7 +14183,7 @@ test('the saved build names reach the Save form: App hands every saved name to t
   assert.equal(drawn.length, 1);
   assert.deepEqual(drawn[0].props.savedNames, names);
   // Only the offered default changes: the save still takes whatever name is typed, trimmed, repeats included.
-  assert.ok(builder.includes('const submit = (asNew: boolean) => { if (name.trim()) { onSave(name.trim(), asNew); setSaving(false); } };'));
+  assert.ok(builder.includes('const submit = (asNew: boolean) => { if (name.trim()) { onSave(name.trim(), asNew); setSaving(false); focusLater([SAVE_BUTTON_ID]); } };'));
 });
 
 test('Share to Community, Duplicate and the copied parts list keep their names as they were', () => {
@@ -16653,4 +16654,137 @@ test('"was" and "now" for struck-out prices are owner-approved, and "when saved"
   // The rows' hidden words come from ui.tsx, which writes " when saved" once (the test above that pins WHEN_SAVED counts it).
   assert.match(readFileSync('src/SavedPage.tsx', 'utf8'), /<span className="sr">\{savedNowText\(c\.was, c\.now\)\}<\/span>/);
   assert.match(readFileSync('src/HomePage.tsx', 'utf8'), /<span className="sr">\{wasNowText\(was, now\)\}<\/span>/);
+});
+
+// ---- PR 2 a11y/summary-form-focus (2026-12-14) ----
+
+/** The summary's props for a finished AR-15, with what Save was asked to do. */
+function focusSummary(openSaved: SavedBuild | null = null) {
+  const sel = baseSelection(ar15);
+  const build = toBuild(ar15, sel);
+  const owned = ownedOf(sel);
+  const { issues, states } = statesFor(ar15, build);
+  const saves: string[] = [];
+  const props = {
+    platform: ar15, build, issues, aware: [], states, status: buildStatus(ar15, build, issues, owned.other), total: totalOf(ar15, build, owned.owned), owned, openSaved,
+    onSave: (name: string, asNew: boolean) => saves.push(`${name} ${asNew ? 'new' : 'update'}`), onShare: async () => {}, onCopyLink: noop, onOpen: noop, onCompare: noop, onFindOwned: noop,
+  };
+  return { props, saves };
+}
+const pressText = (label: string) => (tree: ReactElement[]) => onlyOne(buttonsIn(tree, label), label).props.onClick();
+const submitForm = (tree: ReactElement[]) => onlyOne(tree.filter((e) => e.type === 'form'), 'one form').props.onSubmit({ preventDefault: noop });
+/** The action row's button with this id, and its words, or undefined when the row isn't drawn. */
+const byId = (tree: ReactElement[], id: string) => tree.filter((e) => e.props.id === id);
+
+test('the summary\'s Save, Copy Parts List and Share to Community buttons carry the ids focus goes back to, each once on the builder page', () => {
+  assert.equal(Builder.SAVE_BUTTON_ID, 'summary-save');
+  assert.equal(Builder.COPY_PARTS_ID, 'summary-copy-parts');
+  assert.equal(Builder.SHARE_BUTTON_ID, 'summary-share');
+  assert.equal(Builder.SHARE_NAME_ID, 'share-name');
+  const html = summaryHtml(ar15, baseSelection(ar15));
+  for (const id of ['summary-save', 'summary-copy-parts', 'summary-share']) assert.equal(html.split(` id="${id}"`).length - 1, 1, id);
+  const page = { platformId: 'ar15', startPart: null, setPlatformId: noop, selection: baseSelection(ar15), setSelection: noop, startOver: noop, openSaved: null, communityOpen: null,
+    onSave: noop, onShare: async () => {}, onCopyLink: noop, onBuyClick: noop, onBrowseFeatured: noop, onCompare: noop };
+  const whole = renderToStaticMarkup(createElement(Builder.BuilderPage, page));
+  for (const id of ['summary-save', 'summary-copy-parts', 'summary-share']) assert.equal(whole.split(` id="${id}"`).length - 1, 1, `${id} on the page`);
+  // No words change: the buttons read as before.
+  const tree = treeAfter(Summary, focusSummary().props);
+  assert.deepEqual([Builder.SAVE_BUTTON_ID, Builder.COPY_PARTS_ID, Builder.SHARE_BUTTON_ID].map((id) => buttonText(onlyOne(byId(tree, id), id))), ['Save Build', 'Copy Parts List', 'Share to Community']);
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes(`<button id={SAVE_BUTTON_ID} className="btn primary" onClick={startSave}>{openSaved ? 'Save Changes' : 'Save Build'}</button>`));
+  assert.ok(src.includes('<button id={SHARE_BUTTON_ID} className="btn wide-row" onClick={startShare} '));
+  assert.ok(src.includes('<input id={SHARE_NAME_ID} value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={60} />'));
+});
+
+test('Save Build, Update Saved Build, Save as New and Cancel close the Save form and send focus back to the Save button', () => {
+  // A new build: Save Build, then the form's own Save Build (a submit).
+  const fresh = focusSummary();
+  const saved = treeAfter(Summary, fresh.props, [pressText('Save Build'), submitForm]);
+  assert.deepEqual(fresh.saves, ['My AR-15 build new']);
+  assert.equal(saved.filter((e) => e.type === 'form').length, 0, 'the form is gone');
+  assert.equal(buttonText(onlyOne(byId(saved, Builder.SAVE_BUTTON_ID))), 'Save Build', 'the button focus goes back to is drawn');
+  // An open saved build: Save Changes, then Update Saved Build, or Save as New.
+  const open = focusSummary(rangeBuild());
+  const updated = treeAfter(Summary, open.props, [pressText('Save Changes'), submitForm]);
+  const asNew = treeAfter(Summary, open.props, [pressText('Save Changes'), pressText('Save as New')]);
+  assert.deepEqual(open.saves, ['Range AR update', 'Range AR new']);
+  for (const t of [updated, asNew]) assert.equal(buttonText(onlyOne(byId(t, Builder.SAVE_BUTTON_ID))), 'Save Changes');
+  // Cancel saves nothing.
+  const cancel = focusSummary(rangeBuild());
+  const cancelled = treeAfter(Summary, cancel.props, [pressText('Save Changes'), pressText('Cancel')]);
+  assert.deepEqual(cancel.saves, []);
+  assert.equal(buttonText(onlyOne(byId(cancelled, Builder.SAVE_BUTTON_ID))), 'Save Changes');
+  // The focus moves once the row is drawn again (effects don't run here, so the calls are pinned as text).
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes('  const focusLater = useFocusLater();\n'));
+  assert.equal(src.match(/useFocusLater\(\)/g)?.length, 1);
+  assert.ok(src.includes('  const submit = (asNew: boolean) => { if (name.trim()) { onSave(name.trim(), asNew); setSaving(false); focusLater([SAVE_BUTTON_ID]); } };\n'));
+  assert.ok(src.includes('  const cancelSave = () => { setSaving(false); focusLater([SAVE_BUTTON_ID]); };\n'));
+  assert.ok(src.includes('<button type="button" className="btn ghost" onClick={cancelSave}>Cancel</button>'));
+  assert.equal(src.match(/setSaving\(false\)/g)?.length, 3, 'submit, Cancel and opening Share; nowhere else');
+});
+
+test('Share\'s Cancel closes the form and sends focus back to Share to Community', () => {
+  const { props } = focusSummary();
+  const open = treeAfter(Summary, props, [pressText('Share to Community')]);
+  assert.equal(onlyOne(open.filter((e) => e.type === 'input' && e.props.id === Builder.SHARE_NAME_ID)).props.autoFocus, true);
+  const cancelled = treeAfter(Summary, props, [pressText('Share to Community'), pressText('Cancel')]);
+  assert.equal(cancelled.filter((e) => e.type === 'form').length, 0);
+  assert.equal(buttonText(onlyOne(byId(cancelled, Builder.SHARE_BUTTON_ID))), 'Share to Community');
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes('  const cancelShare = () => { setSharing(false); focusLater([SHARE_BUTTON_ID]); };\n'));
+  assert.ok(src.includes('<button type="button" className="btn ghost" onClick={cancelShare}>Cancel</button>'));
+  assert.equal(src.match(/setSharing\(false\)/g)?.length, 2, 'Cancel and a shared build; nowhere else');
+});
+
+test('Share\'s answer: success sends focus to Share to Community, a failure to the Build Name field, and neither when the visitor moved on while it was sending', async () => {
+  const body = { tag: 'body' };
+  const submitButton = { tag: 'Sharing…' };
+  const elsewhere = { tag: 'a parts row' };
+  const form = { contains: (el: unknown) => el === submitButton };
+  /** A page with the focus on `at`; `open`: the Share form is still drawn. */
+  const page = (at: unknown, open = true) => ({ activeElement: at, body, getElementById: (id: string) => (open && id === 'share-name' ? { closest: (sel: string) => (sel === 'form' ? form : null) } : null) });
+  const ok = async () => {};
+  const fails = async () => { throw new Error('Sharing is busy. Try again in a minute.'); };
+  // Focus on nothing, or still in the form: it moves.
+  for (const doc of [page(body), page(null), page(submitButton)]) {
+    assert.deepEqual(await Builder.shareAnswer(ok, doc as never), { ok: true, error: '', focus: 'summary-share' });
+    assert.deepEqual(await Builder.shareAnswer(fails, doc as never), { ok: false, error: 'Sharing is busy. Try again in a minute.', focus: 'share-name' });
+  }
+  // Moved on: the answer still shows, but the focus stays where the visitor put it.
+  for (const doc of [page(elsewhere), page(elsewhere, false)]) {
+    assert.deepEqual(await Builder.shareAnswer(ok, doc as never), { ok: true, error: '', focus: null });
+    assert.deepEqual(await Builder.shareAnswer(fails, doc as never), { ok: false, error: 'Sharing is busy. Try again in a minute.', focus: null });
+  }
+  // The answer is read after the share has finished, not before it starts.
+  let done = false;
+  const seen: boolean[] = [];
+  const watched = { body, getElementById: () => null, get activeElement() { seen.push(done); return body; } };
+  await Builder.shareAnswer(async () => { await Promise.resolve(); done = true; }, watched as never);
+  assert.deepEqual(seen, [true]);
+  assert.equal(Builder.shareFocusFree(page(submitButton) as never), true);
+  assert.equal(Builder.shareFocusFree(page(elsewhere) as never), false);
+  // The summary goes through it, and still turns Sharing… back to Share Build whatever happens.
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes([
+    '    try {',
+    '      const answer = await shareAnswer(() => onShare(name.trim(), note.trim()), document);',
+    '      if (answer.ok) setSharing(false); else setShareError(answer.error);',
+    '      if (answer.focus) focusLater([answer.focus]);',
+    '    } finally { setBusy(false); }',
+  ].join('\n')));
+  assert.ok(src.includes("    if (name.trim().length < 3) { setShareError('Give the build a name of at least 3 characters.'); return; }\n"), 'a short name is answered as before');
+});
+
+test('Close on the copy-by-hand box sends focus back to Copy Parts List', () => {
+  const closed: string[] = [];
+  const box = treeAfter(Builder.PartsTextBox, { text: 'one\ntwo', onClose: () => closed.push('close') });
+  onlyOne(buttonsIn(box, 'Close')).props.onClick();
+  assert.deepEqual(closed, ['close']);
+  const src = readFileSync('src/BuilderPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(src.includes('  const closeParts = () => { setPartsShown(false); focusLater([COPY_PARTS_ID]); };\n'));
+  assert.ok(src.includes('<PartsTextBox text={partsText()} onClose={closeParts} />'));
+  // The box shows only while there are parts to buy, so the button it goes back to is never off then.
+  assert.ok(src.includes('{partsShown && chosen.length > 0 && <PartsTextBox '));
+  assert.ok(src.includes('<button id={COPY_PARTS_ID} className="btn" onClick={() => void copyParts()} disabled={chosen.length === 0}>'));
 });
