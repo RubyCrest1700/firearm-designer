@@ -19,7 +19,13 @@ export const COPY_BY_HAND_LABEL = 'Copy this list:';
 /** Owner-approved wording (2026-12-10). */
 export const OPEN_BUILD_LABEL = 'Open this build:';
 /** Owner-approved wording (2026-11-27). The copied list's first line: "My AR-15 build: $1,234.56 at the best prices we found". */
-const firstLine = (name: string, total: string) => `My ${name} build: ${total} at the best prices we found`;
+const firstLine = (name: string, total: string, toBuy: boolean) => `My ${name} build: ${total}${toBuy ? ` ${TO_BUY}` : ''} at the best prices we found`;
+/** Owner-approved wording (2026-12-14). After the total on the first line when the builder owns parts, the builder's words: "My AR-15 build: $210.00 to buy at the best prices we found". */
+export const TO_BUY = 'to buy';
+/** Owner-approved wording (2026-12-14). Ends the copied line of each part the builder owns, as the builder's row says it: "Stock: Magpul MOE SL Carbine Stock (You Own It)". */
+export const YOU_OWN_IT = 'You Own It';
+/** Owner-approved wording (2026-12-14). A slot holding the builder's own part that isn't in our list (Use My Own), as the builder's row names it: "Stock: Your own stock (You Own It)". */
+export const yourOwn = (slot: Slot) => `Your own ${slot.name.toLowerCase()}`;
 
 export interface BuyRow {
   slot: Slot;
@@ -58,6 +64,9 @@ const copiedLabel = (o: Offer) => datedPriceLabel(o) || (isLiveOutOfStock(o) ? O
  * labelled as the builder labels it (copiedLabel); the no-price note when it applies; the builder's parts-only line
  * (TOTAL_EXCLUDES); the line about confirming prices; and last, given the build's share link (the one Copy Link
  * gives), "Open this build: <link>". An empty build gets no link line.
+ * When the builder owns parts (owner decision 2026-12-14), the total is the one to buy (TO_BUY), and each owned part
+ * has its own line among the parts to buy, in slot order, with no price (YOU_OWN_IT; yourOwn for a part not in our
+ * list). A build with nothing owned copies as it always did.
  */
 export function partsListText(platform: Platform, build: Build, owned: Owned, issues: Issue[], link?: string): string {
   const rows = buyRows(platform, build, owned);
@@ -65,11 +74,21 @@ export function partsListText(platform: Platform, build: Build, owned: Owned, is
   const noPrice = noPriceNote(rows.filter((r) => !r.offer).length);
   // The same messages, in the same order, as the summary's Legal notice (LegalNotice in ui.tsx).
   const legal = [...new Set(issues.filter((i) => i.legal).map((i) => i.message))];
+  const buyLine = ({ slot, part, offer }: BuyRow) =>
+    `${slot.name}: ${part.brand} ${part.name}` + (offer ? `, ${money(offer.price)} at ${retailerName(offer.retailer)}${copiedLabel(offer) ? ` (${copiedLabel(offer)})` : ''}` : '');
+  // Every slot with a part to buy or one the builder owns, in build order.
+  const partLines = platform.slots.flatMap((slot) => {
+    const part = build[slot.id];
+    const row = rows.find((r) => r.slot.id === slot.id);
+    if (row) return [{ text: buyLine(row), owns: false }];
+    if (part && owned.owned.has(slot.id)) return [{ text: `${slot.name}: ${part.brand} ${part.name} (${YOU_OWN_IT})`, owns: true }];
+    if (!part && owned.other.has(slot.id)) return [{ text: `${slot.name}: ${yourOwn(slot)} (${YOU_OWN_IT})`, owns: true }];
+    return [];
+  });
   return [
-    firstLine(name, money(totalOf(platform, build, owned.owned))),
+    firstLine(name, money(totalOf(platform, build, owned.owned)), partLines.some((l) => l.owns)),
     ...legal,
-    ...rows.map(({ slot, part, offer }) =>
-      `${slot.name}: ${part.brand} ${part.name}` + (offer ? `, ${money(offer.price)} at ${retailerName(offer.retailer)}${copiedLabel(offer) ? ` (${copiedLabel(offer)})` : ''}` : '')),
+    ...partLines.map((l) => l.text),
     ...(noPrice ? [noPrice] : []),
     TOTAL_EXCLUDES,
     CONFIRM_PRICE_NOTE,
