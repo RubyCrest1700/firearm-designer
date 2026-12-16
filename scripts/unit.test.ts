@@ -10225,11 +10225,14 @@ test('the summary starts again on another platform, so its Save and Share forms 
   assert.equal(summaryKey(ar15, {}), summaryKey(ar15, presetSelection(ar15, 'premium')));
 });
 
-test('a duplicated saved build is as it is today: a new id, "(copy)" on the name, today as its saved date, the original\'s prices', () => {
-  // Owner's decision (2026-12-08): Duplicate stays as it is. Pinned as written, since the app can't be pressed here.
+test('a duplicated saved build: a new id, "(copy)" on the name, the original\'s saved date and prices', () => {
+  // Owner's decision (2026-12-14): Duplicate keeps the original's saved date; otherwise as decided 2026-12-08.
+  // Pinned as written, since the app can't be pressed here: `...s` carries savedAt, pricesAt and prices along.
   const app = readFileSync('src/App.tsx', 'utf8');
-  assert.ok(app.includes('onDuplicate={(s) => setSaved((list) => [{ ...s, id: newId(), name: `${s.name} (copy)`, savedAt: new Date().toISOString() }, ...list])}'));
+  assert.ok(app.includes('onDuplicate={(s) => setSaved((list) => [{ ...s, id: newId(), name: `${s.name} (copy)` }, ...list])}'));
   assert.equal(app.match(/onDuplicate=/g)?.length, 1);
+  // Nothing in App dates a build itself: a saved date is only ever set by savedPrices, on a new save.
+  assert.doesNotMatch(app, /savedAt/);
 });
 
 /* ------------------------------------------------------------------ a drawing's scene is built once, not on every redraw */
@@ -14618,9 +14621,9 @@ test('Share to Community, Duplicate and the copied parts list keep their names a
   // Share offers the plain name; numbering is for telling saved builds apart in My Builds.
   assert.ok(builder.includes('const startShare = () => { setName(openSaved?.name ?? defaultName); setNote(\'\'); setShareError(null); setSharing(true); setSaving(false); };'));
   assert.ok(builder.includes('const defaultName = `My ${platform.modelOf?.(build)?.name ?? platform.name} build`;'));
-  // Duplicate: "(copy)", as pinned (owner's decision, 2026-12-08).
+  // Duplicate: "(copy)", as pinned (owner's decision, 2026-12-08; the saved date is kept since 2026-12-14).
   const app = readFileSync('src/App.tsx', 'utf8');
-  assert.ok(app.includes('onDuplicate={(s) => setSaved((list) => [{ ...s, id: newId(), name: `${s.name} (copy)`, savedAt: new Date().toISOString() }, ...list])}'));
+  assert.ok(app.includes('onDuplicate={(s) => setSaved((list) => [{ ...s, id: newId(), name: `${s.name} (copy)` }, ...list])}'));
   // The parts list's first line is the plain name, as before.
   const sel = baseSelection(ar15);
   const build = toBuild(ar15, sel);
