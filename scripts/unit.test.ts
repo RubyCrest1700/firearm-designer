@@ -1829,6 +1829,58 @@ test('a new save, a re-save and a copy are marked, so a part first live on the d
   assert.doesNotMatch(app, /priceSnapshot/);
 });
 
+test('Save Changes keeps the first saved date; a new save is dated now', (t) => {
+  setPrice(t, liveOffer(150), LONG_HISTORY);
+  const sel = { handguard: MOVER };
+  const loaded = loadAt('2026-11-03T12:00:00Z', handguardOnly({ savedAt: '2026-10-20T12:00:00Z', prices: { [MOVER]: 200 }, pricesChecked: true }));
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-05T12:00:00Z') });
+  let resaved: SavedBuild, made: SavedBuild;
+  try {
+    // As App's saveBuild makes them: Save Changes spreads the open build, Save as New starts afresh.
+    resaved = { ...loaded, name: 'Renamed', selection: { ...sel }, ...savedPrices('ar15', sel, loaded.prices) };
+    made = { id: 'n', name: 'New', platform: 'ar15', selection: { ...sel }, ...savedPrices('ar15', sel) };
+  } finally {
+    mock.timers.reset();
+  }
+  assert.equal(resaved.savedAt, '2026-10-20T12:00:00Z');
+  assert.deepEqual(resaved.prices, { [MOVER]: 200 });
+  assert.equal(made.savedAt, new Date('2026-11-05T12:00:00Z').toISOString());
+  assert.deepEqual(made.prices, { [MOVER]: 150 });
+  // Stored and loaded again, the first date stays.
+  putStored(resaved);
+  assert.equal(visit('2026-11-06T12:00:00Z').savedAt, '2026-10-20T12:00:00Z');
+});
+
+test('a part added at Save Changes to a build first saved before a pause keeps the price it was added at', (t) => {
+  setPrice(t, liveOffer(50), LONG_HISTORY, OTHER);
+  setPrice(t, liveOffer(170), LONG_HISTORY);
+  // The added part carries a pause date after the build's first save, so the first date alone would drop its price.
+  part(ar15, MOVER).pausedThrough = PAUSE_DAY;
+  const first = loadAt('2026-11-05T12:00:00Z', moverBuild({ selection: { grip: OTHER }, prices: { [OTHER]: 50 }, pricesChecked: true, savedAt: '2026-10-01T12:00:00Z' }));
+  assert.deepEqual(first.prices, { [OTHER]: 50 });
+  assert.equal(first.pricesAt, undefined);
+  const edited = { grip: OTHER, handguard: MOVER };
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-06T12:00:00Z') });
+  let resaved: SavedBuild;
+  try {
+    resaved = { ...first, selection: edited, ...savedPrices('ar15', edited, first.prices) };
+  } finally {
+    mock.timers.reset();
+  }
+  assert.equal(resaved.savedAt, '2026-10-01T12:00:00Z');
+  assert.deepEqual(resaved.prices, { [OTHER]: 50, [MOVER]: 170 });
+  // Its price falls, and on the next load the $170 it was added at still stands, so the drop shows.
+  setPrice(t, liveOffer(120), LONG_HISTORY);
+  part(ar15, MOVER).pausedThrough = PAUSE_DAY;
+  putStored(resaved);
+  for (const when of ['2026-11-08T12:00:00Z', '2026-11-09T12:00:00Z']) {
+    const later = visit(when);
+    assert.equal(later.savedAt, '2026-10-01T12:00:00Z', when);
+    assert.deepEqual(later.prices, { [OTHER]: 50, [MOVER]: 170 }, when);
+    assert.deepEqual(rows(later), [[170, 120]], when);
+  }
+});
+
 /* The one-time estimate-era clear (SavedBuild.estimateEraCleared): a figure on a listed part may be an estimate that no check can tell apart. */
 const uncleared = { estimateEraCleared: undefined };
 const eraList = ESTIMATE_ERA as string[];
