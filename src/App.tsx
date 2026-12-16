@@ -3,7 +3,7 @@ import { PLATFORMS, PRICES_READ_AT } from './data';
 import { ownsAny, partIds, baseSelection, selectionTokens, withoutOwned, type Selection } from './engine';
 import { ComparePage, compareOpen, comparedCommunity, loadCompare, sourceIds, storeCompare, type CompareItem } from './Compare';
 import { droppedBuilds, linkNamesNoParts, linkedPart, loadSavedBuilds, priceChanges, newId, readSharedLink, savedPrices, selectionFromParts, shareUrl, unlistedNote, checkShareLinks, storeSavedBuilds, SAVED_KEY, type SavedBuild } from './store';
-import { TAB_DRAFT_KEY, arrivalText, draftEntry, drawCount, keptDraft, keptOpen, linkedCommunity, linkedCommunityId, openDraft, openedText, replaceDraft, slotPutBack, switchPlatform, undoAfter, unsavedEdits, type Draft, type KeptOpen } from './draft';
+import { TAB_DRAFT_KEY, arrivalText, draftEntry, drawCount, keptDraft, keptOpen, linkedCommunity, linkedCommunityId, linkedSaved, openDraft, openedText, replaceDraft, slotPutBack, switchPlatform, undoAfter, unsavedEdits, type Draft, type KeptOpen } from './draft';
 import { recordBuyClick, shareBuild, type CommunityBuild } from './community';
 import { ALERTS_KEY, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, alertsStoppedText, checkAlertSignup, loadAlertSignup, loadAlertsUnsent, signUpForAlerts, stopAlerts, storeAlertSignup, syncAlertBuilds, type AlertSignup } from './alerts';
 import type { Part } from './types';
@@ -91,15 +91,20 @@ export default function App() {
   const linkNote = unlistedNote(shared?.unlisted ?? 0);
   const [route, setRoute] = useState<Route>(() => (shared ? 'build' : routeFromHash()));
   const [saved, setSaved] = useState<SavedBuild[]>(loadSavedBuilds);
+  /** The Community build a link names beside its build (a `/c/` link), read as the page opens, before the address is cleaned. */
+  const linkedId = useMemo(linkedCommunityId, []);
+  /**
+   * The one saved build in My Builds a link is (the price alert email's Open This Build, or the build's own link), or
+   * null: the link then opens that saved build, as My Builds' Open does (linkedSaved).
+   */
+  const linkSaved = useMemo(() => linkedSaved(shared, linkNamesNoParts(), !!linkedId, saved), []);
   /**
    * The builder as the page opens: what the tab kept, or the build a link names. A link that names no parts (a guide
    * or platform page's builder button) leaves a build in progress as it is.
    */
-  const opening = useMemo(() => openDraft(persisted, loadKeptOpen(), shared, linkNamesNoParts(), saved), []);
-  /** The Community build a link names beside its build (a `/c/` link), read as the page opens, before the address is cleaned. */
-  const linkedId = useMemo(linkedCommunityId, []);
+  const opening = useMemo(() => openDraft(persisted, loadKeptOpen(), shared, linkNamesNoParts(), saved, linkSaved), []);
   /** What the link says when it replaced nothing ('' for none; see arrivalText). Worked out before the address is cleaned too. */
-  const arrival = useMemo(() => arrivalText(shared, linkNamesNoParts(), opening.undo), []);
+  const arrival = useMemo(() => arrivalText(shared, linkNamesNoParts(), opening.undo, linkSaved?.name), []);
   const [platformId, setPlatformId] = useState(opening.draft.platform);
   const [selections, setSelections] = useState<Record<string, Selection>>(opening.draft.selections);
   /** A builder not opened before starts on its plain factory build. */
