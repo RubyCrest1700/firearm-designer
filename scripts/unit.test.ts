@@ -1829,6 +1829,58 @@ test('a new save, a re-save and a copy are marked, so a part first live on the d
   assert.doesNotMatch(app, /priceSnapshot/);
 });
 
+test('Save Changes keeps the first saved date; a new save is dated now', (t) => {
+  setPrice(t, liveOffer(150), LONG_HISTORY);
+  const sel = { handguard: MOVER };
+  const loaded = loadAt('2026-11-03T12:00:00Z', handguardOnly({ savedAt: '2026-10-20T12:00:00Z', prices: { [MOVER]: 200 }, pricesChecked: true }));
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-05T12:00:00Z') });
+  let resaved: SavedBuild, made: SavedBuild;
+  try {
+    // As App's saveBuild makes them: Save Changes spreads the open build, Save as New starts afresh.
+    resaved = { ...loaded, name: 'Renamed', selection: { ...sel }, ...savedPrices('ar15', sel, loaded.prices) };
+    made = { id: 'n', name: 'New', platform: 'ar15', selection: { ...sel }, ...savedPrices('ar15', sel) };
+  } finally {
+    mock.timers.reset();
+  }
+  assert.equal(resaved.savedAt, '2026-10-20T12:00:00Z');
+  assert.deepEqual(resaved.prices, { [MOVER]: 200 });
+  assert.equal(made.savedAt, new Date('2026-11-05T12:00:00Z').toISOString());
+  assert.deepEqual(made.prices, { [MOVER]: 150 });
+  // Stored and loaded again, the first date stays.
+  putStored(resaved);
+  assert.equal(visit('2026-11-06T12:00:00Z').savedAt, '2026-10-20T12:00:00Z');
+});
+
+test('a part added at Save Changes to a build first saved before a pause keeps the price it was added at', (t) => {
+  setPrice(t, liveOffer(50), LONG_HISTORY, OTHER);
+  setPrice(t, liveOffer(170), LONG_HISTORY);
+  // The added part carries a pause date after the build's first save, so the first date alone would drop its price.
+  part(ar15, MOVER).pausedThrough = PAUSE_DAY;
+  const first = loadAt('2026-11-05T12:00:00Z', moverBuild({ selection: { grip: OTHER }, prices: { [OTHER]: 50 }, pricesChecked: true, savedAt: '2026-10-01T12:00:00Z' }));
+  assert.deepEqual(first.prices, { [OTHER]: 50 });
+  assert.equal(first.pricesAt, undefined);
+  const edited = { grip: OTHER, handguard: MOVER };
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-06T12:00:00Z') });
+  let resaved: SavedBuild;
+  try {
+    resaved = { ...first, selection: edited, ...savedPrices('ar15', edited, first.prices) };
+  } finally {
+    mock.timers.reset();
+  }
+  assert.equal(resaved.savedAt, '2026-10-01T12:00:00Z');
+  assert.deepEqual(resaved.prices, { [OTHER]: 50, [MOVER]: 170 });
+  // Its price falls, and on the next load the $170 it was added at still stands, so the drop shows.
+  setPrice(t, liveOffer(120), LONG_HISTORY);
+  part(ar15, MOVER).pausedThrough = PAUSE_DAY;
+  putStored(resaved);
+  for (const when of ['2026-11-08T12:00:00Z', '2026-11-09T12:00:00Z']) {
+    const later = visit(when);
+    assert.equal(later.savedAt, '2026-10-01T12:00:00Z', when);
+    assert.deepEqual(later.prices, { [OTHER]: 50, [MOVER]: 170 }, when);
+    assert.deepEqual(rows(later), [[170, 120]], when);
+  }
+});
+
 /* The one-time estimate-era clear (SavedBuild.estimateEraCleared): a figure on a listed part may be an estimate that no check can tell apart. */
 const uncleared = { estimateEraCleared: undefined };
 const eraList = ESTIMATE_ERA as string[];
@@ -10173,11 +10225,14 @@ test('the summary starts again on another platform, so its Save and Share forms 
   assert.equal(summaryKey(ar15, {}), summaryKey(ar15, presetSelection(ar15, 'premium')));
 });
 
-test('a duplicated saved build is as it is today: a new id, "(copy)" on the name, today as its saved date, the original\'s prices', () => {
-  // Owner's decision (2026-12-08): Duplicate stays as it is. Pinned as written, since the app can't be pressed here.
+test('a duplicated saved build: a new id, "(copy)" on the name, the original\'s saved date and prices', () => {
+  // Owner's decision (2026-12-14): Duplicate keeps the original's saved date; otherwise as decided 2026-12-08.
+  // Pinned as written, since the app can't be pressed here: `...s` carries savedAt, pricesAt and prices along.
   const app = readFileSync('src/App.tsx', 'utf8');
-  assert.ok(app.includes('onDuplicate={(s) => setSaved((list) => [{ ...s, id: newId(), name: `${s.name} (copy)`, savedAt: new Date().toISOString() }, ...list])}'));
+  assert.ok(app.includes('onDuplicate={(s) => setSaved((list) => [{ ...s, id: newId(), name: `${s.name} (copy)` }, ...list])}'));
   assert.equal(app.match(/onDuplicate=/g)?.length, 1);
+  // Nothing in App dates a build itself: a saved date is only ever set by savedPrices, on a new save.
+  assert.doesNotMatch(app, /savedAt/);
 });
 
 /* ------------------------------------------------------------------ a drawing's scene is built once, not on every redraw */
@@ -14566,9 +14621,9 @@ test('Share to Community, Duplicate and the copied parts list keep their names a
   // Share offers the plain name; numbering is for telling saved builds apart in My Builds.
   assert.ok(builder.includes('const startShare = () => { setName(openSaved?.name ?? defaultName); setNote(\'\'); setShareError(null); setSharing(true); setSaving(false); };'));
   assert.ok(builder.includes('const defaultName = `My ${platform.modelOf?.(build)?.name ?? platform.name} build`;'));
-  // Duplicate: "(copy)", as pinned (owner's decision, 2026-12-08).
+  // Duplicate: "(copy)", as pinned (owner's decision, 2026-12-08; the saved date is kept since 2026-12-14).
   const app = readFileSync('src/App.tsx', 'utf8');
-  assert.ok(app.includes('onDuplicate={(s) => setSaved((list) => [{ ...s, id: newId(), name: `${s.name} (copy)`, savedAt: new Date().toISOString() }, ...list])}'));
+  assert.ok(app.includes('onDuplicate={(s) => setSaved((list) => [{ ...s, id: newId(), name: `${s.name} (copy)` }, ...list])}'));
   // The parts list's first line is the plain name, as before.
   const sel = baseSelection(ar15);
   const build = toBuild(ar15, sel);

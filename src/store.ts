@@ -17,7 +17,7 @@ export interface SavedBuild {
   savedAt: string;
   /** Best live price of each part when it went into the saved build, for "price dropped since you saved". Never an estimate. */
   prices?: Record<string, number>;
-  /** When some of `prices` were last reset to that day's prices, because they may have been a paused retailer's (pausedPrice) or an estimate (estimateFigure). */
+  /** When some of `prices` were last reset to that day's prices, because they may have been a paused retailer's (pausedPrice) or an estimate (estimateFigure), or last re-saved (Save Changes). */
   pricesAt?: string;
   /** True once estimateFigure has judged this build's prices: on its first load, or from the start for a build saved since then. Never judged again. */
   pricesChecked?: boolean;
@@ -157,13 +157,22 @@ export function priceSnapshot(platformId: string, sel: Selection, keep: Record<s
   return out;
 }
 
-/** The price fields of a new save or a re-save, as of now. `keep` is priceSnapshot's. */
-export const savedPrices = (platformId: string, sel: Selection, keep?: Record<string, number>) => ({
-  savedAt: new Date().toISOString(),
-  prices: priceSnapshot(platformId, sel, keep),
-  pricesChecked: true,
-  estimateEraCleared: true,
-});
+/**
+ * The price fields of a new save or a re-save, as of now. `keep` is priceSnapshot's. A re-save (Save Changes, which passes
+ * `keep`) leaves the build's first saved date alone and dates its prices now instead (pricesAt): the kept ones were
+ * already judged when the build loaded, and a part added now must be judged by today's date, not the first save's.
+ */
+export function savedPrices(platformId: string, sel: Selection): Pick<SavedBuild, 'savedAt' | 'prices' | 'pricesChecked' | 'estimateEraCleared'>;
+export function savedPrices(platformId: string, sel: Selection, keep: Record<string, number> | undefined): Pick<SavedBuild, 'prices' | 'pricesAt' | 'pricesChecked' | 'estimateEraCleared'>;
+export function savedPrices(platformId: string, sel: Selection, ...keep: [Record<string, number> | undefined] | []): Partial<SavedBuild> {
+  const now = new Date().toISOString();
+  return {
+    ...(keep.length ? { pricesAt: now } : { savedAt: now }),
+    prices: priceSnapshot(platformId, sel, keep[0]),
+    pricesChecked: true,
+    estimateEraCleared: true,
+  };
+}
 
 /**
  * Whether a saved build's price for this part may be a paused retailer's: the build was saved on or before the pause
