@@ -31,7 +31,7 @@ In the Status column, "active" only means the retailer is neither paused nor lin
 | Gritr Sports | gritrsports.com | links only | 2026-11-06 | its product pages often answer the price bot with a 403 | 45 | 2026-11-05 |
 | Impact Guns | impactguns.com | active | - | - | 18 | 2026-12-22 |
 | KAK Industry | kakindustry.com | active | - | - | 1 | 2026-12-22 |
-| KYGunCo | kygunco.com | active | - | - | 77 | 2026-12-22 |
+| KYGunCo | kygunco.com | active | - | - | 76 | 2026-12-22 |
 | Lone Wolf Arms | lonewolfdist.com | active | - | - | 5 | 2026-12-22 |
 | Magpul | magpul.com | active | - | - | 22 | 2026-12-21 |
 | MidwayUSA | midwayusa.com | paused | 2026-10-26 | robots.txt refuses the price bot | 6 | none recorded |
