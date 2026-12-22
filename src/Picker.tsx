@@ -1,8 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { SEARCH_WORD, buyUrl, isSearchLink, retailerName } from './data/retailers';
-import { bestOffer, candidateIssues, isEstimate, listedParts, money, offersInStoreOrder, priceLabel, priceText, stockedRange, worst } from './engine';
+import { bestOffer, candidateIssues, isEstimate, listedParts, money, offersInStoreOrder, priceLabel, priceText, stockedRange, worst, type Owned } from './engine';
 import type { RegionState } from './Blueprint';
+import { FitOffer, createFitQueue, findFit } from './FitOffer';
+import type { Fit } from './makeFit';
 import { TIER_LABEL } from './store';
 import { daysAgo, hasHistory, partSeries } from './data/history';
 import { PriceChart } from './PriceChart';
@@ -27,10 +29,12 @@ export function rememberPicker(change: { sort?: SortKey; hideConflicts?: boolean
   if (change.hideConflicts !== undefined) remembered.hideConflicts = change.hideConflicts;
 }
 
-export function Picker({ platform, slot, focusId: focusProp, number, model, build, place, other, selectedId, ownsSelected, onChoose, onToggleOwn, onOwnOther, onRemove, onClose, onBuyClick }: {
+export function Picker({ platform, slot, focusId: focusProp, number, model, build, place, other, selectedId, ownsSelected, onChoose, onToggleOwn, onOwnOther, onRemove, onClose, onBuyClick, owned, onFit }: {
   /** `other`: slots holding the builder's own unlisted part, for the fit rules. */
   platform: Platform; slot: Slot; focusId?: string; number: number; model?: PlatformModel; build: Build; place: Placement; other?: ReadonlySet<string>; selectedId?: string; ownsSelected: boolean;
   onChoose: (id: string, own: boolean) => void; onToggleOwn: () => void; onOwnOther: () => void; onRemove?: () => void; onClose: () => void; onBuyClick: () => void;
+  /** With both, a conflicting option offers the smallest set of other changes that clears every conflict (FitOffer.tsx). */
+  owned?: Owned; onFit?: (option: Part, fit: Fit) => void;
 }) {
   const [sort, setSort] = useState<SortKey>(() => pickerChoice().sort);
   const [hideConflicts, setHideConflicts] = useState(() => pickerChoice().hideConflicts);
@@ -53,6 +57,13 @@ export function Picker({ platform, slot, focusId: focusProp, number, model, buil
   // and hides, only the other parts that conflict.
   const conflicts = all.filter((c) => c.sev === 'error' && c.part.id !== selectedId && c.part.id !== focusId).length;
   const candidates = sortCandidates(all.filter((c) => !hideConflicts || c.sev !== 'error' || c.part.id === selectedId || c.part.id === focusId), sort, focusId, selectedId);
+
+  // The offers are searched for after the list has drawn, top card first. A new build gets a new queue; the owned mark on
+  // this picker's own slot, which can change while it's open, never matters to the search.
+  const fitKey = onFit && owned ? JSON.stringify([Object.entries(build).map(([s, p]) => [s, p?.id]), place, [...owned.owned].filter((s) => s !== slot.id), [...owned.other]]) : '';
+  const fits = useMemo(() => (owned && fitKey ? createFitQueue((option) => findFit(platform, build, place, owned, option)) : null), [platform, fitKey]);
+  const view = `${sort} ${allModels} ${hideConflicts}`;
+  useEffect(() => fits?.run(candidates.filter((c) => c.sev === 'error' && c.part.id !== selectedId).map((c) => c.part)), [fits, view]);
 
   return createPortal(
     <div className="drawer-wrap">
@@ -88,7 +99,10 @@ export function Picker({ platform, slot, focusId: focusProp, number, model, buil
         <ul className="cands">
           {candidates.map((c) => (
             <Candidate key={c.part.id} part={c.part} open={c.part.id === focusId || c.part.id === selectedId} issues={c.issues} sev={c.sev} selected={c.part.id === selectedId} owned={c.part.id === selectedId && ownsSelected}
-              onChoose={(own) => (c.part.id === selectedId ? onToggleOwn() : onChoose(c.part.id, own))} onBuyClick={onBuyClick} />
+              onChoose={(own) => (c.part.id === selectedId ? onToggleOwn() : onChoose(c.part.id, own))} onBuyClick={onBuyClick}
+              clear={fits && owned && c.sev === 'error' && c.part.id !== selectedId
+                ? <FitOffer key={fitKey} queue={fits} view={view} platform={platform} build={build} owned={owned} option={c.part} nameId={titleId('option', c.part.id)} onApply={(fit) => onFit?.(c.part, fit)} />
+                : undefined} />
           ))}
           {candidates.length === 0 && <li className="cand-empty">Every option conflicts with your current build. Turn off the filter to see why.</li>}
         </ul>
@@ -123,8 +137,10 @@ export function sortCandidates<T extends { part: Part; sev: Severity | 'ok'; pri
 }
 
 /** One option in the picker (exported for the unit tests). */
-export function Candidate({ part, open, issues, sev, selected, owned, onChoose, onBuyClick }: {
+export function Candidate({ part, open, issues, sev, selected, owned, onChoose, onBuyClick, clear }: {
   part: Part; open?: boolean; issues: Issue[]; sev: Severity | 'ok'; selected: boolean; owned: boolean; onChoose: (own: boolean) => void; onBuyClick: () => void;
+  /** The offer to clear its conflicts, above the retailers. */
+  clear?: ReactNode;
 }) {
   const [showPrices, setShowPrices] = useState(!!open);
   const best = bestOffer(part);
@@ -156,6 +172,7 @@ export function Candidate({ part, open, issues, sev, selected, owned, onChoose, 
           <button className={'own-btn' + (owned ? ' on' : '')} aria-pressed={owned} aria-describedby={tid} onClick={() => onChoose(true)}>{owned ? '✓ Owned' : 'I Own This'}</button>
         </div>
       </div>
+      {clear}
       {/* A part with no offers (sold only by a paused retailer) has no retailers to compare. */}
       {part.offers.length > 0 && <button className="compare" aria-expanded={showPrices} aria-describedby={tid} onClick={() => setShowPrices(!showPrices)}>
         <span>{part.offers.length > 1 ? `Compare ${part.offers.length} Retailers` : 'View Retailer'}</span>

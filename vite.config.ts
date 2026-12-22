@@ -60,7 +60,7 @@ export default defineConfig(({ mode }) => ({
   build: {
     cssCodeSplit: false,
     assetsInlineLimit: 100000000,
-    // The drawings load as a second file (see src/drawings.tsx). The one-page Artifact preview keeps everything in one.
+    // The drawings load as a second file (see src/drawings.tsx), the picker's offers as a third (src/FitOffer.tsx). The one-page Artifact preview keeps everything in one.
     rollupOptions: mode === 'artifact' ? { output: { inlineDynamicImports: true } } : {},
   },
 }));

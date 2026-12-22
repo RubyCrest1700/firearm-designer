@@ -18,8 +18,10 @@ export interface Fit {
   build: Build;
   /** Everything the rules say about that build. None of it is a conflict. */
   issues: Issue[];
-  /** The Checks among them that the build doesn't show today: the ones the ranking counts, so show these. */
+  /** The Checks among them that the build doesn't show today. */
   newChecks: Issue[];
+  /** The Heads Ups among them that the build doesn't show today. No legal issue is in either list: a fix never brings one. */
+  newNotes: Issue[];
 }
 
 const isError = (i: Issue) => i.severity === 'error';
@@ -60,7 +62,9 @@ function compareRanks(a: number[], b: number[]): number {
  * decisions, 2026-12-21.)
  *
  * Between answers with equally few changes: fewest new Checks, the model the option is made for, the surest
- * availability, the lowest total, the most brands kept, then catalog order. The store never counts.
+ * availability, the lowest total, the most brands kept, then catalog order. The store never counts. Bringing in a
+ * stripped slide counts as one new Check there, as the total leaves out the parts it still needs. (Owner decision,
+ * 2026-12-21.)
  */
 export function findFit(platform: Platform, build: Build, place: Placement, owned: Owned, option: Part): Fit | null {
   const slot = option.slot;
@@ -148,12 +152,14 @@ export function findFit(platform: Platform, build: Build, place: Placement, owne
     const own = JSON.stringify(platform.modelOf?.(build));
     const ranked = answers.map((a) => {
       const changes: FitChange[] = platform.slots.filter((s) => a.changed.includes(s.id)).map((s) => ({ slot: s.id, from: build[s.id], to: a.build[s.id]! }));
-      const newChecks = a.issues.filter((i) => i.severity === 'warn' && !before.has(keyOf(i)));
+      const added = a.issues.filter((i) => !before.has(keyOf(i)));
+      const newChecks = added.filter((i) => i.severity === 'warn');
+      const newNotes = added.filter((i) => i.severity === 'info');
       const model = platform.modelOf?.(a.build);
       const listedAt = madeFor.indexOf(model?.id ?? '');
       const stock = changes.map((c) => availability(c.to));
       const rank = [
-        newChecks.length,
+        newChecks.length + added.filter((i) => i.stripped).length,
         // A model the option is made for, then the build's own model, then the first of the option's models: a G17 frame
         // is listed for the G34 too, and on a G26 build it should make a G17.
         Number(madeFor.length > 0 && listedAt < 0),
@@ -166,7 +172,7 @@ export function findFit(platform: Platform, build: Build, place: Placement, owne
         -changes.filter((c) => c.from?.brand === c.to.brand).length,
         ...changes.flatMap((c) => [platform.slots.findIndex((s) => s.id === c.slot), platform.parts.indexOf(c.to)]),
       ];
-      return { rank, fit: { changes, build: a.build, issues: a.issues, newChecks } };
+      return { rank, fit: { changes, build: a.build, issues: a.issues, newChecks, newNotes } };
     });
     return ranked.reduce((best, r) => (compareRanks(r.rank, best.rank) < 0 ? r : best)).fit;
   }

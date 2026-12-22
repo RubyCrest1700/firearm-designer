@@ -13,16 +13,17 @@ import { awarenessFor, type Aware } from './awareness';
 import { buildWeight, formatWeight } from './weight';
 import { MOVABLE, SIDE_LABEL, fromReceiverText, mountsFor, railLength, type Resolved } from './data/addons';
 import { titleCase, withArticle } from './text';
-import { CLEARED_TEXT, UNSAVED_MARK, markedOwnText, removedText, sameSelection, slotPutBack, startedOverText, switchedText, unsavedEdits } from './draft';
+import { CLEARED_TEXT, UNSAVED_MARK, applyFit, changedText, markedOwnText, removedText, sameSelection, slotPutBack, startedOverText, switchedText, unsavedEdits } from './draft';
 import type { Build, Issue, Part, Platform, Side, Slot, Tier } from './types';
 import { GuideLinks } from './GuideLinks';
+import type { Fit } from './makeFit';
 import { OwnedFinder } from './OwnedFinder';
 import { Picker } from './Picker';
 import { useLinkLabel } from './sendLink';
 import { scrollBehavior } from './nav';
 import { ChangeChip, FitTag, SinceSavedChip, datedPriceLabel, fitWord, LegalNotice, NewTabArrow, NewTabNote, PHONE_QUERY, PlatformMenu, SUMMARY_LEGAL_ID, TOAST_CLOSE, focusById, issueClass, issueLabel, legalOnly, titleId, useFocusLater, useMedia } from './ui';
 
-export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, savedNames, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts, shareLink, onSlotUndo }: {
+export function BuilderPage({ platformId, startPart, setPlatformId, selection, setSelection, startOver, openSaved, savedNames, communityOpen, onSave, onShare, onCopyLink, onBuyClick, onBrowseFeatured, onCompare, onCopyParts, shareLink, onSlotUndo, onFitUndo }: {
   platformId: string; startPart: Part | null; setPlatformId: (id: string) => void; selection: Selection; setSelection: (s: Selection) => void;
   /**
    * Replaces the whole build, leaving the saved or community build it came from: the next save is a new build.
@@ -43,6 +44,8 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
    * puts back that slot as it was in `before` (its part, rail position and owned mark). Asked in the same press as the change.
    */
   onSlotUndo?: (said: string, slot: string, before: Selection) => void;
+  /** The same for the picker's Make These Changes: every slot in `slots` goes back at once. The first is the option's own. */
+  onFitUndo?: (said: string, slots: string[], before: Selection) => void;
 }) {
   const [openSlot, setOpenSlot] = useState<string | null>(startPart?.slot ?? null);
   /** The slot whose picker a Compatibility button opened, for focus to come back to when it closes (returnFromFix). */
@@ -54,6 +57,14 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
     const slot = fixFor.current;
     fixFor.current = null;
     returnFromFix(document, slot);
+  }, [openSlot]);
+  /** The slot of the option Make These Changes just put in. Its row takes the focus when closing the picker left it on nothing. */
+  const fitted = useRef<string | null>(null);
+  useEffect(() => {
+    if (openSlot !== null || !fitted.current) return;
+    const row = document.getElementById(rowOpenId(fitted.current));
+    fitted.current = null;
+    if (!document.activeElement || document.activeElement === document.body) row?.focus({ preventScroll: true });
   }, [openSlot]);
   const [finding, setFinding] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
@@ -116,6 +127,15 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
     const next = { ...selection, [slot]: partId };
     if (own) next['+' + slot] = 'own'; else delete next['+' + slot];
     setSelection(next);
+    setOpenSlot(null);
+  };
+  /** The picker's Make These Changes: the option and the other parts that clear its conflicts, in one write with one Undo. */
+  const makeFit = (option: Part, fit: Fit) => {
+    const next = applyFit(platform, selection, option, fit);
+    if (!next) return;
+    setSelection(next);
+    onFitUndo?.(changedText(platform.slots.find((s) => s.id === option.slot)?.name ?? option.slot, fit.changes.length), [option.slot, ...fit.changes.map((c) => c.slot)], selection);
+    fitted.current = option.slot;
     setOpenSlot(null);
   };
   /** Writes a change to one slot and, when it changed that slot, asks for an Undo toast (onSlotUndo) that puts the slot back. */
@@ -251,6 +271,8 @@ export function BuilderPage({ platformId, startPart, setPlatformId, selection, s
           build={build}
           place={place}
           other={owned.other}
+          owned={owned}
+          onFit={makeFit}
           selectedId={build[openSlotObj.id]?.id}
           ownsSelected={owned.owned.has(openSlotObj.id)}
           onChoose={(id, own) => choose(openSlotObj.id, id, own)}

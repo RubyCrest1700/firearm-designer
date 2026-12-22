@@ -1,6 +1,7 @@
 import { PLATFORMS, canonicalPlatform } from './data';
-import { baseSelection, ownedOf, presetSelection, toBuild, type Selection } from './engine';
-import type { Tier } from './types';
+import { baseSelection, issuesFor, ownedOf, placementOf, presetSelection, toBuild, type Selection } from './engine';
+import type { Fit } from './makeFit';
+import type { Build, Part, Platform, Tier } from './types';
 import { isRecord, isSelection, isText, linkNamesNoParts, selectionFromParts, storedSelection, type SavedBuild } from './store';
 import { getBuild, type CommunityBuild } from './community';
 
@@ -50,6 +51,28 @@ export function slotPutBack(now: Selection, before: Selection, slot: string): Se
   for (const k of [slot, '@' + slot, '+' + slot]) if (before[k] !== undefined) next[k] = before[k]; else delete next[k];
   return next;
 }
+
+/** Owner-approved wording (2026-12-21). The Undo toast after Make These Changes, with the option's slot name and how many other parts changed. */
+export const changedText = (slotName: string, others: number) => `Changed the ${slotName.toLowerCase()} and ${others} other part${others === 1 ? '' : 's'}.`;
+
+/**
+ * The selection with an option and the changes that clear its conflicts (findFit) in it. Each slot is written as Add to
+ * Build writes one: its part goes in, its owned mark goes and its rail position stays. Null when the fix isn't for this
+ * selection: the build it makes isn't the one that was shown, a part it changes is now marked as the builder's own, or a
+ * conflict is left.
+ */
+export function applyFit(platform: Platform, now: Selection, option: Part, fit: Fit): Selection | null {
+  if (fit.changes.some((c) => now['+' + c.slot])) return null;
+  const next = { ...now };
+  for (const part of [option, ...fit.changes.map((c) => c.to)]) { next[part.slot] = part.id; delete next['+' + part.slot]; }
+  const made = toBuild(platform, next);
+  const ids = (b: Build) => JSON.stringify(platform.slots.map((s) => b[s.id]?.id));
+  if (ids(made) !== ids(fit.build)) return null;
+  return issuesFor(platform, made, placementOf(next), ownedOf(next).other).some((i) => i.severity === 'error') ? null : next;
+}
+
+/** The same for several slots at once: Undo after Make These Changes. */
+export const slotsPutBack = (now: Selection, before: Selection, slots: readonly string[]) => slots.reduce((sel, slot) => slotPutBack(sel, before, slot), now);
 
 /** A selection's entries in key order, so two selections compare by what they hold, not the order they were written in. */
 const entriesOf = (sel: Selection) => Object.keys(sel).filter((k) => sel[k] !== undefined).sort().map((k) => [k, sel[k]]);

@@ -84,8 +84,8 @@ export class ErrorBoundary extends Component<{ children?: ReactNode }, { failed:
  * with an Undo button for a whole build that was just replaced.
  */
 export type Toast = string | { link: string } | UndoToast;
-/** Words and what Undo does. */
-export interface UndoToast { text: string; undo: () => void }
+/** Words and what Undo does. `back`: the id of what takes the focus when the toast goes with the focus in it and the button pressed before it is gone. */
+export interface UndoToast { text: string; undo: () => void; back?: string }
 /** How long a toast of plain words stays up. */
 export const TOAST_MS = 2800;
 /** How long an Undo toast stays up, counted again from the start each time the pointer or the focus leaves it. */
@@ -185,6 +185,12 @@ export function UndoToastBody({ toast, onClose, onHold, buttonRef }: {
   );
 }
 
+/** Where the focus goes once an Undo toast has gone and left it on nothing: back to `from` while that's on the page, else to `back`. */
+export function focusAfterToast(doc: Pick<Document, 'activeElement' | 'body' | 'getElementById'>, from: HTMLElement | null, back?: string) {
+  if (doc.activeElement && doc.activeElement !== doc.body) return;
+  (from?.isConnected ? from : back ? doc.getElementById(back) : null)?.focus({ preventScroll: true });
+}
+
 /**
  * The Undo toast. It hides itself after UNDO_TOAST_MS, but never while the pointer is on it or the focus is in it.
  * For a keyboard user the focus moves to the Undo button as the toast appears, so Enter undoes and Escape closes at
@@ -201,11 +207,15 @@ function UndoToastView({ toast, onClose }: { toast: UndoToast; onClose: () => vo
     const t = setTimeout(() => close.current(), UNDO_TOAST_MS);
     return () => clearTimeout(t);
   }, [toast, held.pointer, held.focus]);
+  const focused = useRef(false);
+  focused.current = held.focus;
   useEffect(() => {
     if (!from) return;
     button.current?.focus({ preventScroll: true });
-    return () => { if (document.activeElement === document.body && from.isConnected) from.focus({ preventScroll: true }); };
+    return () => focusAfterToast(document, from, toast.back);
   }, []);
+  // For a mouse or touch user it's only moved when they had it in the toast.
+  useEffect(() => () => { if (!from && focused.current) focusAfterToast(document, null, toast.back); }, []);
   return <UndoToastBody toast={toast} onClose={onClose} onHold={(how, on) => setHeld((h) => ({ ...h, [how]: on }))} buttonRef={button} />;
 }
 

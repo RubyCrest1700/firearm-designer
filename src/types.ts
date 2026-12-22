@@ -69,6 +69,11 @@ export interface Issue {
    * doesn't stop the build: the builder, build cards and Compare show its message in a "Legal notice".
    */
   legal?: true;
+  /**
+   * The part comes stripped, so the build needs small parts its total leaves out. The picker's "Make These Changes"
+   * ranks a fix that brings one in as if it had one more new Check (makeFit.ts). It's shown as any other issue.
+   */
+  stripped?: true;
 }
 
 export type Build = Record<string, Part | undefined>;
