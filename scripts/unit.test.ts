@@ -17218,3 +17218,42 @@ test('Close on the copy-by-hand box sends focus back to Copy Parts List', () => 
   assert.ok(src.includes('{partsShown && canCopy && <PartsTextBox '));
   assert.ok(src.includes('<button id={COPY_PARTS_ID} className="btn" onClick={() => void copyParts()} disabled={!canCopy}>'));
 });
+
+/**
+ * Compare's build chooser (2026-12-21). It is a column at every width, so a flex basis there is a height: the platform list
+ * shared `flex: 1 1 180px` with the Parts I Own drawer's list, which sits in a row, and stood 180px tall.
+ */
+const appRules = () => {
+  const css = readFileSync('src/styles.css', 'utf8').replace(/\r\n/g, '\n');
+  const parse = (body: string) => cssRules(body.replace(/\/\*[\s\S]*?\*\//g, ''));
+  const declsOf = (rules: ReturnType<typeof cssRules>, sel: string) => rules.filter((r) => r.sel.includes(sel)).flatMap((r) => r.decl);
+  return { css, parse, declsOf };
+};
+
+test('Compare: the platform list is one line tall in the chooser\'s column, and the Parts I Own list keeps its 180px width in its row', () => {
+  const { css, parse, declsOf } = appRules();
+  const rules = parse(css);
+  assert.ok(declsOf(rules, '.cmp-chooser').includes('flex-direction: column'), 'the chooser is a column');
+  const select = declsOf(rules, '.cmp-select');
+  assert.ok(select.includes('padding: 9px 10px'), 'the shared look stays');
+  assert.deepEqual(select.filter((d) => /^(flex|flex-basis|flex-grow|height|min-height|block-size|min-block-size)\s*:/.test(d)), [], 'nothing sets its height');
+  assert.ok(declsOf(rules, '.own-other-row').includes('display: flex'), 'the drawer\'s list sits in a row');
+  const own = declsOf(rules, '.own-other select');
+  assert.ok(own.includes('padding: 9px 10px'));
+  assert.deepEqual(own.filter((d) => d.startsWith('flex')), ['flex: 1 1 180px']);
+});
+
+test('Compare: on phones the chooser\'s chips start under its heading and still scroll to the card\'s edge', () => {
+  const { css, parse, declsOf } = appRules();
+  const head = '@media (max-width: 719px) {';
+  const at = css.indexOf(`\n${head}\n  .cmp-grid {`);
+  assert.ok(at >= 0, 'Compare\'s phone block');
+  const phone = parse(mediaBlock(css.slice(at), head)!);
+  const card = declsOf(phone, '.cmp-chooser');
+  assert.deepEqual(card, ['padding: 12px'], 'the card\'s own padding');
+  // The strip's side margin undoes the card's padding and its side padding puts it back, so the first chip lines up.
+  assert.deepEqual(declsOf(phone, '.cmp-chooser .filters'), ['margin: 6px -12px 4px', 'padding: 2px 12px']);
+  // Wider screens: the chips wrap inside the card, as before. The phone rule comes after this one, so it wins there.
+  const wide = css.indexOf('\n.cmp-chooser .filters { margin: 6px 0 4px; }\n');
+  assert.ok(wide >= 0 && wide < at, 'the wide rule, before the phone block');
+});
