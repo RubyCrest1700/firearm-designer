@@ -18586,8 +18586,9 @@ test('make it fit offer: a strip closed by a change of list stays closed, and no
     const queue = Offering.createFitQueue(() => found, hands);
     const node = { closest: () => ({ getBoundingClientRect: () => ({ bottom: 800 }) }), getBoundingClientRect: () => ({ top: at }) };
     const attach = (tree: ReactElement[]) => { for (const e of tree) { const ref = (e as unknown as { ref?: { current: unknown } }).ref; if (ref) ref.current = node; } };
-    const open = () => mount(Offering.FitOffer, { queue, view: 'fit', ...props }, { attach });
-    const card = open();
+    // A card in a picker opened later has that picker's own queue.
+    const open = (of = Offering.createFitQueue(() => found, hands)) => mount(Offering.FitOffer, { queue: of, view: 'fit', ...props }, { attach });
+    const card = open(queue);
     const shows = (c = card) => { const [e] = c.tree(); return !e ? 'nothing' : e.type === Fitting.FitRow ? 'row' : e.props.className as string; };
     return { clock, queue, card, open, shows, search: () => { queue.run([A2]); clock.draw.shift()!(); } };
   };
