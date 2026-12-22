@@ -645,6 +645,15 @@ tr:first-child td { border-top: 0; }
 .compare .save { color: var(--ok); font-weight: 600; }
 .compare .chev { margin-left: auto; font-size: 16px; color: var(--muted); }
 .offers-wrap { padding: 4px 14px 10px; overflow-x: auto; }
+/* The offer to clear an option's conflicts. Its row holds two lines of words in the 44px a card keeps free for it while
+   the search runs, so it can arrive without moving the list. */
+.compare.fit-row, .fit-room { min-height: 44px; }
+.compare.fit-row { padding-top: 4px; padding-bottom: 4px; line-height: 1.25; }
+.fit-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 14px 14px; background: var(--surface-2); font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.fit-details p { margin: 0; }
+.fit-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.fit-details .legal-notice { margin: 0; }
+.fit-apply { width: 100%; min-height: 44px; }
 .offers th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); font-weight: 600; border-top: 0; }
 .offers td, .offers th { padding-right: 10px; }
 .offers tr.best td:first-child { font-weight: 700; }

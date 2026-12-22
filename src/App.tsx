@@ -3,7 +3,7 @@ import { PLATFORMS, PRICES_READ_AT } from './data';
 import { ownsAny, partIds, baseSelection, selectionTokens, withoutOwned, type Selection } from './engine';
 import { ComparePage, compareOpen, comparedCommunity, loadCompare, sourceIds, storeCompare, type CompareItem } from './Compare';
 import { droppedBuilds, linkNamesNoParts, linkedPart, loadSavedBuilds, priceChanges, newId, readSharedLink, savedPrices, selectionFromParts, shareUrl, unlistedNote, checkShareLinks, storeSavedBuilds, SAVED_KEY, type SavedBuild } from './store';
-import { TAB_DRAFT_KEY, arrivalText, draftEntry, drawCount, keptDraft, keptOpen, linkedCommunity, linkedCommunityId, linkedSaved, openDraft, openedText, replaceDraft, slotPutBack, switchPlatform, undoAfter, unsavedEdits, type Draft, type KeptOpen } from './draft';
+import { TAB_DRAFT_KEY, arrivalText, draftEntry, drawCount, keptDraft, keptOpen, linkedCommunity, linkedCommunityId, linkedSaved, openDraft, openedText, replaceDraft, slotPutBack, slotsPutBack, switchPlatform, undoAfter, unsavedEdits, type Draft, type KeptOpen } from './draft';
 import { recordBuyClick, shareBuild, type CommunityBuild } from './community';
 import { ALERTS_KEY, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, alertsStoppedText, checkAlertSignup, loadAlertSignup, loadAlertsUnsent, signUpForAlerts, stopAlerts, storeAlertSignup, syncAlertBuilds, type AlertSignup } from './alerts';
 import type { Part } from './types';
@@ -321,6 +321,11 @@ export default function App() {
    * to the slot's row in the parts list. It goes like every Undo toast (toastAfterChange), and isn't a replace's offer.
    */
   const slotUndo = (said: string, pid: string, slot: string, before: Selection): Toast => ({ text: said, undo: () => { setSelections((s) => ({ ...s, [pid]: slotPutBack(s[pid] ?? {}, before, slot) })); setToast(null); focusLater([rowOpenId(slot)]); } });
+  /**
+   * The Undo toast after the picker's Make These Changes: the same as slotUndo, for every slot it changed at once. Focus
+   * goes to the row of the option that was picked (the first slot), also when the toast goes with the focus in it.
+   */
+  const fitUndo = (said: string, pid: string, slots: string[], before: Selection): Toast => ({ text: said, back: rowOpenId(slots[0]), undo: () => { setSelections((s) => ({ ...s, [pid]: slotsPutBack(s[pid] ?? {}, before, slots) })); setToast(null); focusLater([rowOpenId(slots[0])]); } });
   const saveCopy = (name: string, pid: string, sel: Selection) => {
     setSaved((list) => [{ id: newId(), name, platform: pid, selection: { ...sel }, ...savedPrices(pid, sel) }, ...list]);
     setToast(`Saved "${name}" to My Builds`);
@@ -431,6 +436,7 @@ export default function App() {
             onCopyParts={async (text) => { const ok = await copyText(text); if (ok) setToast(PARTS_COPIED); return ok; }}
             shareLink={() => shareUrl(platformId, selOf(platformId), communityOpen?.platform === platformId ? communityOpen.id : undefined)}
             onSlotUndo={(said, slot, before) => setToast(slotUndo(said, platformId, slot, before))}
+            onFitUndo={(said, slots, before) => setToast(fitUndo(said, platformId, slots, before))}
             onBrowseFeatured={() => go('community')}
             onCompare={() => addToCompare({ kind: 'Current Build', name: openSaved?.name ?? communityOpen?.name ?? `Your ${PLATFORMS.find((p) => p.id === platformId)?.name} build`, platform: platformId, selection: { ...selOf(platformId) }, ...sourceIds(openSaved?.id, communityOpen?.platform === platformId ? communityOpen.id : null) })}
           />
