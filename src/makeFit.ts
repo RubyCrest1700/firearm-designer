@@ -1,4 +1,4 @@
-import { MOVABLE } from './data/addons';
+import { MOVABLE, mountsFor, railLength } from './data/addons';
 import { bestOffer, isEstimate, isLiveOutOfStock, issuesFor, listedParts, type Owned } from './engine';
 import { totalOf } from './store';
 import type { Build, Issue, Part, Placement, Platform } from './types';
@@ -18,6 +18,8 @@ export interface Fit {
   build: Build;
   /** Everything the rules say about that build. None of it is a conflict. */
   issues: Issue[];
+  /** The Checks among them that the build doesn't show today: the ones the ranking counts, so show these. */
+  newChecks: Issue[];
 }
 
 const isError = (i: Issue) => i.severity === 'error';
@@ -30,6 +32,15 @@ function availability(part: Part): number {
   return !o ? 3 : isLiveOutOfStock(o) ? 2 : isEstimate(o) ? 1 : 0;
 }
 
+/** Barrels that fire the same cartridge under another name. Any other name is its own cartridge (6mm ARC isn't 6.5 Grendel, though they share a bolt). */
+const SAME_CARTRIDGE: Record<string, string> = { '.223 Wylde': '5.56' };
+
+/** The cartridge a part is made for, where the catalog says: what a barrel fires, or what a slide, magazine or grip takes. */
+function cartridgeOf(part: Part): string | undefined {
+  const c = part.attrs.fires ?? part.attrs.caliber ?? part.attrs.cal;
+  return c === undefined ? undefined : SAME_CARTRIDGE[String(c)] ?? String(c);
+}
+
 /** Which of two equally long lists of numbers comes first: the one that's lower where they first differ. */
 function compareRanks(a: number[], b: number[]): number {
   const i = a.findIndex((n, k) => n !== b[k]);
@@ -37,17 +48,19 @@ function compareRanks(a: number[], b: number[]): number {
 }
 
 /**
- * The smallest set of other part changes that lets `option` go in the build with no conflict left anywhere in it, or
- * null when this search has none to offer: the option already fits, or it brings a legal notice, or no such set was
- * found. Null never means no fix exists.
+ * The smallest set of other part changes this search finds that lets `option` go in the build with no conflict left
+ * anywhere in it. Null when it has none to offer: the option already fits, or it brings a legal notice, or nothing was
+ * found. Null never means no fix exists: the search follows one conflict at a time and gives up early (see below).
  *
  * It only changes parts that a conflict names, swapping one or filling the empty slot, never emptying one. It never
- * changes a part marked owned, a slot holding the builder's own unlisted part, a serialized part, a part a legal notice
- * names, or where an accessory sits on the rail; never swaps a stock for a brace or a brace for a stock; and never adds,
- * removes or changes a legal notice (owner decisions, 2026-12-21).
+ * changes a part marked owned, a slot holding the builder's own unlisted part, a serialized part or a part a legal notice
+ * names; never swaps a stock for a brace or a brace for a stock; and never adds, removes or changes a legal notice.
+ * Unless the option is a barrel, it never changes the cartridge (`keepsCartridge`). It never moves an accessory that was
+ * put somewhere by hand: a handguard that would slide one along, or snap it to other slots, isn't offered. (Owner
+ * decisions, 2026-12-21.)
  *
- * Between answers with equally few changes: fewest new Checks, the same Glock model, the surest availability, the
- * lowest total, the most brands kept, then catalog order. The store never counts.
+ * Between answers with equally few changes: fewest new Checks, the model the option is made for, the surest
+ * availability, the lowest total, the most brands kept, then catalog order. The store never counts.
  */
 export function findFit(platform: Platform, build: Build, place: Placement, owned: Owned, option: Part): Fit | null {
   const slot = option.slot;
@@ -72,18 +85,33 @@ export function findFit(platform: Platform, build: Build, place: Placement, owne
   /** The slots a conflict names that may still change. None when only accessories overlap: dragging one clears that. */
   const waysOut = (i: Issue, changed: string[]) =>
     i.slots.every((s) => s in MOVABLE) ? [] : i.slots.filter((s) => mayChange(s) && !changed.includes(s));
+  /**
+   * Picking a barrel picks the cartridge, and the rules hold the rest to it. Any other option leaves it alone, so no part
+   * is swapped for one of another cartridge, and an empty slot isn't filled with a part that would settle it.
+   */
+  const keepsCartridge = (p: Part, from?: Part) => slot === 'barrel' || cartridgeOf(p) === (from && cartridgeOf(from));
   const listed = new Map<string, Part[]>();
   const swapsFor = (s: string) => {
     let parts = listed.get(s);
     if (!parts) {
       const from = build[s];
-      parts = listedParts(platform, s).filter((p) => p.id !== from?.id && !p.serialized && (!from || !p.attrs.brace === !from.attrs.brace));
+      parts = listedParts(platform, s).filter((p) => p.id !== from?.id && !p.serialized && keepsCartridge(p, from) && (!from || !p.attrs.brace === !from.attrs.brace));
       listed.set(s, parts);
     }
     return parts;
   };
 
-  // One round per change: every way to clear the first conflict of every build the round before left with conflicts.
+  /** Where the accessories that were put somewhere by hand sit on the rail in a build. */
+  const spotsIn = (b: Build) => {
+    const mounts = mountsFor(b, place, railLength(b, platform.id === 'ar10'));
+    return JSON.stringify(Object.keys(MOVABLE).filter((s) => place[s] && start[s]).map((s) => [mounts[s].side, mounts[s].at]));
+  };
+  const spots = spotsIn(start);
+
+  // One round per change: every way to change a part the first conflict names, in every build the round before left with
+  // conflicts. A build is given up as soon as one of its conflicts names no part that may change. That can miss a fix, as
+  // a change made for another conflict may clear that one too, but going on costs about 10 times the rule checks: many
+  // Glock searches then reach the limit and lose the fixes they had (measured 2026-12-21).
   let open = [{ build: start, changed: [] as string[], issues: alone }];
   for (let round = 1; round <= FIT_MAX_CHANGES; round++) {
     const next: typeof open = [];
@@ -103,7 +131,7 @@ export function findFit(platform: Platform, build: Build, place: Placement, owne
           if (++checks > FIT_MAX_CHECKS) return null;
           const issues = issuesFor(platform, trial, place, other);
           if (issues.some(isError)) next.push({ build: trial, changed, issues });
-          else if (noticesOf(issues) === notices) answers.push({ build: trial, changed, issues });
+          else if (noticesOf(issues) === notices && spotsIn(trial) === spots) answers.push({ build: trial, changed, issues });
         }
       }
     }
@@ -113,13 +141,24 @@ export function findFit(platform: Platform, build: Build, place: Placement, owne
   return null;
 
   function bestOf(answers: typeof open): Fit {
-    const model = JSON.stringify(platform.modelOf?.(start));
+    // The models the option is made for. A part every model lists says nothing about which one is meant.
+    const all = platform.models ?? [];
+    const lists = all.filter((m) => !m.parts || m.parts(option)).map((m) => m.id);
+    const madeFor = lists.length < all.length ? lists : [];
+    const own = JSON.stringify(platform.modelOf?.(build));
     const ranked = answers.map((a) => {
       const changes: FitChange[] = platform.slots.filter((s) => a.changed.includes(s.id)).map((s) => ({ slot: s.id, from: build[s.id], to: a.build[s.id]! }));
+      const newChecks = a.issues.filter((i) => i.severity === 'warn' && !before.has(keyOf(i)));
+      const model = platform.modelOf?.(a.build);
+      const listedAt = madeFor.indexOf(model?.id ?? '');
       const stock = changes.map((c) => availability(c.to));
       const rank = [
-        a.issues.filter((i) => i.severity === 'warn' && !before.has(keyOf(i))).length,
-        Number(JSON.stringify(platform.modelOf?.(a.build)) !== model),
+        newChecks.length,
+        // A model the option is made for, then the build's own model, then the first of the option's models: a G17 frame
+        // is listed for the G34 too, and on a G26 build it should make a G17.
+        Number(madeFor.length > 0 && listedAt < 0),
+        Number(JSON.stringify(model) !== own),
+        listedAt,
         Math.max(...stock),
         // A total that leaves out a part with no price isn't a lower one. Owned parts never change, so they add the same to every answer.
         stock.filter((n) => n === 3).length,
@@ -127,7 +166,7 @@ export function findFit(platform: Platform, build: Build, place: Placement, owne
         -changes.filter((c) => c.from?.brand === c.to.brand).length,
         ...changes.flatMap((c) => [platform.slots.findIndex((s) => s.id === c.slot), platform.parts.indexOf(c.to)]),
       ];
-      return { rank, fit: { changes, build: a.build, issues: a.issues } };
+      return { rank, fit: { changes, build: a.build, issues: a.issues, newChecks } };
     });
     return ranked.reduce((best, r) => (compareRanks(r.rank, best.rank) < 0 ? r : best)).fit;
   }
