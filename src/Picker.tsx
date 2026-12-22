@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { SEARCH_WORD, buyUrl, isSearchLink, retailerName } from './data/retailers';
-import { bestOffer, candidateIssues, isEstimate, listedParts, money, offersInStoreOrder, priceLabel, priceText, stockedRange, worst, type Owned } from './engine';
+import { OUT_OF_STOCK_LABEL, bestOffer, candidateIssues, isEstimate, isLiveOutOfStock, listedParts, money, offersInStoreOrder, priceLabel, priceText, stockedRange, worst, type Owned } from './engine';
 import type { RegionState } from './Blueprint';
 import { FitOffer, createFitQueue, findFit } from './FitOffer';
 import type { Fit } from './makeFit';
@@ -50,7 +50,8 @@ export function Picker({ platform, slot, focusId: focusProp, number, model, buil
   const forModel = model?.parts ? inSlot.filter((p) => model.parts!(p) || p.id === selectedId) : inSlot;
   const all = (allModels ? inSlot : forModel).map((p) => {
     const iss = candidateIssues(platform, build, p, place, other);
-    return { part: p, issues: iss, sev: worst(iss) ?? ('ok' as const), price: bestOffer(p)?.price ?? Infinity };
+    const best = bestOffer(p);
+    return { part: p, issues: iss, sev: worst(iss) ?? ('ok' as const), price: best?.price ?? Infinity, soldOut: !!best && isLiveOutOfStock(best) };
   });
   // "Hide conflicts" never hides the part already in the build: on a phone the picker is the one place its
   // I Own This button is. Nor the part the picker was opened on, which the visitor came to see. So the box counts,
@@ -122,9 +123,12 @@ const RANK = { ok: 0, info: 0, warn: 1, error: 2 } as const;
 
 /**
  * The picker's list in order (a new array). A part opened from a home page price drop comes first, then the part
- * already in the build, in every sort, so the builder sees what they have before the alternatives.
+ * already in the build, in every sort, so the builder sees what they have before the alternatives. Best Fit lists
+ * sold-out parts after the others with the same fit result, and parts with no price after those (owner decision
+ * 2026-12-22); the other sorts don't look at stock.
  */
-export function sortCandidates<T extends { part: Part; sev: Severity | 'ok'; price: number }>(list: T[], sort: SortKey, focusId?: string, selectedId?: string): T[] {
+export function sortCandidates<T extends { part: Part; sev: Severity | 'ok'; price: number; soldOut?: boolean }>(list: T[], sort: SortKey, focusId?: string, selectedId?: string): T[] {
+  const stock = (c: T) => (c.price === Infinity ? 2 : c.soldOut ? 1 : 0);
   const lead = (c: T) => (focusId && c.part.id === focusId ? 0 : selectedId && c.part.id === selectedId ? 1 : 2);
   return [...list].sort((a, b) => {
     if (lead(a) !== lead(b)) return lead(a) - lead(b);
@@ -132,7 +136,7 @@ export function sortCandidates<T extends { part: Part; sev: Severity | 'ok'; pri
     const clash = Number(a.sev === 'error') - Number(b.sev === 'error');
     if (sort === 'price') return clash || a.price - b.price;
     if (sort === 'picks') return clash || Number(!!b.part.pick) - Number(!!a.part.pick) || a.price - b.price;
-    return RANK[a.sev] - RANK[b.sev] || a.price - b.price;
+    return RANK[a.sev] - RANK[b.sev] || stock(a) - stock(b) || a.price - b.price;
   });
 }
 
@@ -166,7 +170,7 @@ export function Candidate({ part, open, issues, sev, selected, owned, onChoose, 
         </div>
         <div className="cand-buy">
           {best ? <span className="amt">{priceText(best)}</span> : <span className="amt dim">—</span>}
-          {best && <span className="src">{retailerName(best.retailer)}{label ? ` · ${label}` : ''}</span>}
+          {best && <span className="src">{retailerName(best.retailer)}{label ? ` · ${label}` : ''}{isLiveOutOfStock(best) && <>{'\u00a0· '}<span className="oos">{OUT_OF_STOCK_LABEL}</span></>}</span>}
           <ChangeChip part={part} long />
           {!selected && <button className="btn primary" aria-describedby={tid} onClick={() => onChoose(false)}>Add to Build</button>}
           <button className={'own-btn' + (owned ? ' on' : '')} aria-pressed={owned} aria-describedby={tid} onClick={() => onChoose(true)}>{owned ? '✓ Owned' : 'I Own This'}</button>
