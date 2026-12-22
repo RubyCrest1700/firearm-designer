@@ -18684,3 +18684,93 @@ test('an Undo toast with a row to go back to hands the focus there as it goes, o
   assert.deepEqual(await run({ pressed: new El(true), removed: true, left: false }), { row: [], undo: 1, pressed: 0 }, 'they have moved on');
   assert.deepEqual(await run({ pressed: new El(false), inToast: true }), { row: ['row-open-barrel'], undo: 0, pressed: 0 });
 });
+
+// ---- The picker and sold-out parts (owner decision 2026-12-22): made-up parts and prices only ----
+
+const SOLD_OUT_TAG = '\u00a0· <span class="oos">Out of Stock</span>';
+
+test('a picker card says Out of Stock after the store name when its best price is a live sold-out one, and only then', () => {
+  const src = (...offers: Offer[]) => strip(candidate({ ...part(ar15, 'ar-mz-vg6'), offers })).match(/<div class="cand-buy">.*?(<span class="src">.*?<\/span>)(?=<button|<span class="chg)/)![1];
+  const out = { ...LIVE, inStock: false };
+  assert.equal(src(out), `<span class="src">Faxon Firearms${SOLD_OUT_TAG}</span>`);
+  assert.equal(src({ ...FROM_LIVE, inStock: false }), `<span class="src">Faxon Firearms${SOLD_OUT_TAG}</span>`, "a holster's live base price");
+  assert.equal(src(out, { ...out, retailer: 'BRN', price: 90 }), `<span class="src">Brownells${SOLD_OUT_TAG}</span>`, 'out at both stores');
+  // One store out and another with stock: the card shows the one with stock, even when it costs more.
+  assert.equal(src(out, { ...LIVE, retailer: 'BRN', price: 150 }), '<span class="src">Brownells</span>');
+  // Everything else reads as it did.
+  assert.equal(src(LIVE), '<span class="src">Faxon Firearms</span>');
+  assert.equal(src(FROM_LIVE), '<span class="src">Faxon Firearms</span>');
+  for (const inStock of [true, false]) {
+    assert.equal(src({ ...SAMPLE, inStock }), '<span class="src">Brownells · Estimate</span>');
+    assert.equal(src({ ...LIST, inStock }), '<span class="src">Faxon Firearms · List Price Oct 1</span>');
+    assert.equal(src({ ...FACTORY_DATED, inStock }), '<span class="src">Faxon Firearms · Factory Part Oct 1</span>');
+    assert.equal(src({ ...FACTORY_UNDATED, inStock }), '<span class="src">Faxon Firearms · Factory Part, Estimate</span>');
+  }
+  // No price at all: a dash, and no store or label.
+  const none = candidate({ ...part(ar15, 'ar-mz-vg6'), offers: [] });
+  assert.ok(none.includes('<span class="amt dim">—</span>'));
+  assert.doesNotMatch(none, /class="src"|Out of Stock/);
+});
+
+/** Slot "a" of a made-up builder: in stock, sold out, estimated, dated and unpriced options that fit, need a check or conflict. */
+const STOCK_LIST = (() => {
+  const gone = (price: number) => readPrice(price, { inStock: false });
+  const warn = { attrs: { warn: true } };
+  const pick = { pick: { tier: 'value' as const, note: '' } };
+  return [
+    fitPart('a-none', 1, null), fitPart('a-out-10', 1, gone(10)), fitPart('a-out-5', 1, gone(5), pick), fitPart('a-in-90', 1, 90),
+    fitPart('a-est-50', 1, { ...SAMPLE, price: 50 }), fitPart('a-est-60', 1, { ...SAMPLE, price: 60, inStock: false }), fitPart('a-list-70', 1, { ...LIST, price: 70, inStock: false }),
+    fitPart('a-check-in-20', 1, 20, warn), fitPart('a-check-out-3', 1, gone(3), warn),
+    fitPart('a-clash-out-1', 2, gone(1)), fitPart('a-clash-in-40', 2, 40), fitPart('a-clash-none', 2, null),
+  ];
+})();
+/** The picker for that slot, drawn with this sort. `seen` gets each option the rules are asked about. */
+async function stockPicker(sort: 'fit' | 'price' | 'picks', more: Record<string, unknown>, use: (tree: ReactElement[], frames: (() => void)[], seen: string[]) => void | Promise<void>) {
+  const seen: string[] = [];
+  const parts = [...STOCK_LIST, B1, fitPart('b-2', 2)];
+  const p = fitPlatform(parts, (b) => { if (b.a) seen.push(b.a.id); return [...pairs(['a', 'b'])(b), ...(b.a?.attrs.warn ? [{ severity: 'warn' as const, slots: ['a'], message: 'check' }] : [])]; });
+  const { frames, globals } = pickerPage();
+  const was = Picking.pickerChoice();
+  Picking.rememberPicker({ sort, hideConflicts: false });
+  try {
+    await withGlobals(globals, async () => {
+      const props = { platform: p, slot: p.slots[0], number: 1, build: { b: B1 } as Build, place: {}, ownsSelected: false, onChoose: noop, onToggleOwn: noop, onOwnOther: noop, onClose: noop, onBuyClick: noop, owned: NOTHING_OWNED, onFit: noop, ...more };
+      const picker = mount((q: typeof props) => (Picking.Picker(q) as unknown as { children: unknown }).children, props, { runs: notTheDrawer });
+      try { await use(picker.tree(), frames, seen); } finally { picker.unmount(); }
+    });
+  } finally {
+    Picking.rememberPicker(was);
+  }
+}
+const stockOrder = async (sort: 'fit' | 'price' | 'picks', more: Record<string, unknown> = {}) => {
+  let ids: string[] = [];
+  await stockPicker(sort, more, (tree) => { ids = tree.filter((e) => e.type === Picking.Candidate).map((e) => e.props.part.id.slice(2)); });
+  return ids;
+};
+
+test('Best Fit lists sold-out parts after the others with the same fit result, then by price; the fit result still comes first', async () => {
+  const fits = ['est-50', 'est-60', 'list-70', 'in-90', 'out-5', 'out-10', 'none'];
+  const checks = ['check-in-20', 'check-out-3'];
+  const clashes = ['clash-in-40', 'clash-out-1', 'clash-none'];
+  assert.deepEqual(await stockOrder('fit'), [...fits, ...checks, ...clashes]);
+  // The part in the build and the one the picker was opened on still lead, sold out or not.
+  assert.deepEqual(await stockOrder('fit', { selectedId: 'a-out-10' }), ['out-10', ...fits.filter((x) => x !== 'out-10'), ...checks, ...clashes]);
+  assert.deepEqual(await stockOrder('fit', { selectedId: 'a-in-90', focusId: 'a-clash-out-1' }), ['clash-out-1', 'in-90', ...fits.filter((x) => x !== 'in-90'), ...checks, 'clash-in-40', 'clash-none']);
+});
+
+test('Lowest Price and Our Picks keep their order whatever is sold out', async () => {
+  const byPrice = ['check-out-3', 'out-5', 'out-10', 'check-in-20', 'est-50', 'est-60', 'list-70', 'in-90', 'none', 'clash-out-1', 'clash-in-40', 'clash-none'];
+  assert.deepEqual(await stockOrder('price'), byPrice);
+  assert.deepEqual(await stockOrder('picks'), ['out-5', ...byPrice.filter((x) => x !== 'out-5')]);
+  assert.deepEqual(await stockOrder('price', { selectedId: 'a-in-90' }), ['in-90', ...byPrice.filter((x) => x !== 'in-90')]);
+});
+
+test('make it fit offer: the search still goes down the list as shown, top card first, sold-out cards in their new place', async () => {
+  assert.ok(await Offering.loadFitCode());
+  await stockPicker('fit', {}, async (_tree, frames, seen) => {
+    seen.length = 0;
+    await letRun();
+    for (let n = 0; frames.length && n < 10; n++) { frames.shift()!(); await letRun(); }
+    assert.deepEqual([...new Set(seen)], ['a-clash-in-40', 'a-clash-out-1', 'a-clash-none']);
+  });
+});
