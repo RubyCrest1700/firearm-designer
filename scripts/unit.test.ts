@@ -110,6 +110,7 @@ import { PLATFORM_NAMES as WORKER_PLATFORM_NAMES, nameWithArticle as workerNameW
 import { TIER_LABEL } from '../src/store';
 import * as Store from '../src/store';
 import { SHARE_BASE } from '../src/config';
+import { CONTENT_SECURITY_POLICY, ROUTE_SCRIPT, ROUTE_SCRIPT_HASH } from '../src/config';
 import * as Ui from '../src/ui';
 import { ALERTS_BEHIND, ALERTS_UNREACHABLE, ALERTS_UNSENT_KEY, alertsAvailable, alertsBehindAfter, loadAlertsUnsent, signUpForAlerts, storeAlertsUnsent } from '../src/alerts';
 import { COMMUNITY_LOAD_FAILED, CommunityChoices } from '../src/Compare';
@@ -17295,4 +17296,128 @@ test('Home: no desktop row of platform tiles holds a single tile, and the phone 
   assert.equal(span(narrow, 'pistol'), 1);
   // Nowhere else sets a tile's width.
   for (const family of ['rifle', 'pistol']) assert.equal(css.split(`.tile-grid.${family} .tile {`).length - 1, 2, family);
+});
+
+/**
+ * The header shown straight away on the app's other addresses (2026-12-21, owner's choice: no item marked until the page
+ * loads). The page arrives as the pre-built Home; ROUTE_SCRIPT runs in its head, before the header exists.
+ */
+const HOME_MARK = '[data-prebuilt] .nav-link.active';
+
+/** Runs ROUTE_SCRIPT at an address against a stand-in page. `parse` is the browser adding more of the page to it. */
+const routeScriptAt = (search: string, hash: string) => {
+  const classes: string[] = [];
+  const page = { mark: null as null | { classes: string[]; attrs: string[] }, readyState: 'loading' };
+  const asked: string[] = [];
+  const watching: { target: unknown; options: unknown; live: boolean; tell: () => void }[] = [];
+  const root = { classList: { add: (c: string) => { classes.push(c); } } };
+  const doc = {
+    documentElement: root,
+    get readyState() { return page.readyState; },
+    querySelector(sel: string) {
+      asked.push(sel);
+      const m = page.mark;
+      return m?.classes.includes('active') ? { classList: { remove: (c: string) => { m.classes = m.classes.filter((x) => x !== c); } }, removeAttribute: (a: string) => { m.attrs = m.attrs.filter((x) => x !== a); } } : null;
+    },
+  };
+  class Observer {
+    entry: (typeof watching)[number] | null = null;
+    constructor(private react: (records: unknown[], o: Observer) => void) {}
+    observe(target: unknown, options: unknown) { this.entry = { target, options, live: true, tell: () => this.react([], this) }; watching.push(this.entry); }
+    disconnect() { this.entry!.live = false; }
+  }
+  new Function('location', 'document', 'MutationObserver', ROUTE_SCRIPT)({ search, hash }, doc, Observer);
+  const parse = (change: Partial<typeof page> = {}) => { Object.assign(page, change); watching.filter((w) => w.live).forEach((w) => w.tell()); };
+  return { classes, page, asked, watching, root, parse };
+};
+const homeMark = () => ({ classes: ['nav-link', 'active'], attrs: ['href', 'aria-current'] });
+const APP_ADDRESSES: [string, string][] = [['?b=ar15~', ''], ['?x=1&b=ar15~', ''], ['?b=ar15~', '#community'], ['', '#build'], ['', '#saved'], ['', '#community'], ['', '#featured'], ['', '#compare']];
+
+test('the policy allows exactly the inline script the page carries', () => {
+  assert.equal(ROUTE_SCRIPT_HASH, `sha256-${createHash('sha256').update(ROUTE_SCRIPT).digest('base64')}`);
+  assert.ok(CONTENT_SECURITY_POLICY.includes(`script-src 'self' '${ROUTE_SCRIPT_HASH}' https://static.cloudflareinsights.com;`), 'nothing else is let in');
+  assert.doesNotMatch(ROUTE_SCRIPT, /<\/|<!--/);
+});
+
+test('on the app\'s other addresses the page\'s script takes the mark off the pre-built Home link once, then stops watching', () => {
+  for (const [search, hash] of APP_ADDRESSES) {
+    const at = `${search}${hash}`;
+    const run = routeScriptAt(search, hash);
+    assert.deepEqual(run.classes, ['app-route'], at);
+    assert.equal(run.watching.length, 1, at);
+    assert.equal(run.watching[0].target, run.root, at);
+    assert.deepEqual(run.watching[0].options, { childList: true, subtree: true }, at);
+    // The rest of the head, and the page's first tags: nothing to change yet, so it keeps watching.
+    run.parse();
+    assert.equal(run.watching[0].live, true, at);
+    // The header arrives.
+    run.parse({ mark: homeMark() });
+    assert.deepEqual(run.page.mark, { classes: ['nav-link'], attrs: ['href'] }, at);
+    assert.equal(run.watching[0].live, false, at);
+    // It only ever looks inside the pre-built page, so the header React draws keeps its own mark.
+    assert.deepEqual([...new Set(run.asked)], [HOME_MARK], at);
+  }
+});
+
+test('the page\'s script stops watching when the page has all arrived, after a last look for the mark', () => {
+  const without = routeScriptAt('', '#build');
+  without.parse({ readyState: 'interactive' });
+  assert.equal(without.watching[0].live, false);
+  const late = routeScriptAt('', '#build');
+  late.parse({ mark: homeMark(), readyState: 'interactive' });
+  assert.deepEqual(late.page.mark, { classes: ['nav-link'], attrs: ['href'] });
+  assert.equal(late.watching[0].live, false);
+});
+
+test('at Home\'s own addresses the page\'s script does nothing', () => {
+  for (const [search, hash] of [['', ''], ['', '#main'], ['', '#nope'], ['', '#builder'], ['?bb=1', ''], ['?utm=b', '']]) {
+    const run = routeScriptAt(search, hash);
+    assert.deepEqual([run.classes, run.watching.length, run.asked.length], [[], 0, 0], `${search}${hash}`);
+  }
+});
+
+test('the page\'s script catches exactly the hashes the app opens on a page other than Home', () => {
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  const body = app.match(/const routeFromHash = \(\): Route => \{\n([\s\S]*?)\n\};/)![1];
+  const hashes = [...body.matchAll(/h === '([a-z]+)'/g)].map((m) => m[1]).sort();
+  assert.deepEqual(hashes, ['build', 'community', 'compare', 'featured', 'saved']);
+  for (const h of hashes) {
+    assert.doesNotMatch(appAt(`#${h}`), /<a class="nav-link active" href="\.\/"/, `#${h} isn't Home`);
+    assert.deepEqual(routeScriptAt('', `#${h}`).classes, ['app-route'], h);
+  }
+  // What the script looks for is there: one marked link in the page Home is pre-built from.
+  assert.equal(appAt('').split('<a class="nav-link active" href="./" aria-current="page">').length - 1, 1);
+});
+
+test('on the app\'s other addresses only the pre-built page\'s header shows, and its in-page links wait for the app', () => {
+  const { css, parse } = appRules();
+  const about = parse(css).filter((r) => r.sel.some((s) => /app-route|data-prebuilt/.test(s)));
+  assert.deepEqual(about, [
+    { sel: ['.app-route .site[data-prebuilt] > :not(.site-header)'], decl: ['display: none'] },
+    { sel: ['.app-route .site[data-prebuilt] .nav-link[href^="#"]'], decl: ['pointer-events: none'] },
+  ]);
+  // The header sits straight inside the page, beside the skip link, main and footer the first rule hides.
+  const home = appAt('');
+  assert.ok(home.startsWith('<div class="site"><a class="skip-link" href="#main">Skip to Main Content</a><header class="site-header">'));
+  assert.ok(home.includes('</header><main id="main" class="site-main">'));
+  assert.ok(home.includes('</main><footer class="site-footer">'));
+});
+
+test('Home is pre-built with the mark the styles and the page\'s script look for', () => {
+  const source = readFileSync('scripts/prerender-home.tsx', 'utf8').replace(/\r\n/g, '\n');
+  const [, from, to] = source.match(/\nconst html = renderToString\(<App \/>\)\.replace\('([^'\n]+)', '([^'\n]+)'\);\n/)!;
+  assert.ok(appAt('').startsWith(from), 'the element it marks is the page itself');
+  assert.equal(to, '<div class="site" data-prebuilt="">');
+  assert.ok(ROUTE_SCRIPT.includes(HOME_MARK));
+  assert.ok(appRules().css.includes('.app-route .site[data-prebuilt] > '));
+});
+
+test('React takes over the pre-built page only at Home\'s own addresses, and draws every other page afresh', () => {
+  const main = readFileSync('src/main.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(main.endsWith([
+    '\nif (root.querySelector(\'[data-prebuilt]\') && !document.documentElement.classList.contains(\'app-route\')) hydrateRoot(root, app, { onRecoverableError: () => {} });',
+    'else createRoot(root).render(app);\n',
+  ].join('\n')));
+  // Each is called in that one place (the import names both without a bracket).
+  for (const call of ['hydrateRoot(', 'createRoot(']) assert.equal(main.split(call).length - 1, 1, call);
 });

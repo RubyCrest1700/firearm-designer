@@ -1,6 +1,6 @@
 // Pre-builds the home page into dist/index.html after the Vite build, so a phone shows it straight away instead
 // of a blank page while the code downloads. React then takes it over (src/main.tsx). Other addresses (?b= share
-// links, #build and so on) hide it before it paints: ROUTE_SCRIPT in src/config.ts.
+// links, #build and so on) show only its header, with no page marked, until React draws theirs: ROUTE_SCRIPT in src/config.ts.
 // The drawings stay as the empty placeholders React first draws too (their code loads separately, and rendering
 // here happens before it has): their shapes would double the size of the page.
 import { readFileSync, writeFileSync } from 'node:fs';

@@ -12,12 +12,16 @@ export const SHARE_BASE = 'https://share.dropinbuilds.com';
 export const COMMUNITY_API = SHARE_BASE;
 
 /**
- * The one inline script, in index.html's <head>: the pre-built home page (scripts/prerender-home.tsx) is hidden
- * before it paints when the address opens another page (a ?b= share link, #build, #saved and so on). The policy
- * below allows exactly this text by its hash; vite.config.ts stops the build if the two disagree.
+ * The one inline script, in index.html's <head>: when the address opens another page (a ?b= share link, #build,
+ * #saved and so on), only the header of the pre-built home page (scripts/prerender-home.tsx) shows until the app
+ * draws the right page. The class hides the rest (styles.css). The header isn't there yet when this runs, so it
+ * watches the page arrive and takes the "current page" mark off Home's link as that link is added: the browser runs
+ * a MutationObserver before it paints what it was told about. It looks only inside the pre-built page, so the app's
+ * own header keeps its mark. At Home's addresses it does nothing. The policy below allows exactly this text by its
+ * hash; vite.config.ts stops the build if the two disagree.
  */
-export const ROUTE_SCRIPT = "if(/[?&]b=/.test(location.search)||/^#(build|saved|community|featured|compare)$/.test(location.hash))document.documentElement.classList.add('app-route')";
-export const ROUTE_SCRIPT_HASH = 'sha256-NbmKysuVxlo3fdlqmtnBbCh+W2tdqp478XKE4ZqDlxA=';
+export const ROUTE_SCRIPT = "if(/[?&]b=/.test(location.search)||/^#(build|saved|community|featured|compare)$/.test(location.hash)){let d=document,h=d.documentElement;h.classList.add('app-route');new MutationObserver((_,o)=>{let a=d.querySelector('[data-prebuilt] .nav-link.active');if(a){a.classList.remove('active');a.removeAttribute('aria-current')}if(a||d.readyState!='loading')o.disconnect()}).observe(h,{childList:true,subtree:true})}";
+export const ROUTE_SCRIPT_HASH = 'sha256-EGa4N5/iYs66dsg3L03uaDZYba+l/El1BC/77Roqofk=';
 
 /**
  * Content Security Policy for every page (the builder and the FAQ pages). GitHub Pages can't send headers,
