@@ -17950,6 +17950,62 @@ test('make it fit: a fix never adds, removes or rewords a legal notice', () => {
   assert.equal(fitIds(p(law(() => true, 'a')), from, 'a-2'), null, 'names the option');
 });
 
+/** A slide that comes without its small parts says so in a Heads Up marked `stripped`, as the ZEV slides do. */
+const strippedNote = (...slots: string[]): Issue => ({ severity: 'info', slots, message: 'comes stripped', stripped: true });
+
+test('make it fit: a swap that brings in a stripped slide ranks as if it had one more new Check, and isn\'t handed back as one', () => {
+  const rules: FitRule = (b) => [...pairs(['a', 'b'])(b), ...(b.b?.attrs.bare ? [strippedNote('b')] : []), ...(b.b?.attrs.warn ? [{ severity: 'warn' as const, slots: ['b'], message: 'check' }] : [])];
+  const bare = (price: number) => fitPart('b-bare', 2, price, { attrs: { bare: true } });
+  const check = (price: number) => fitPart('b-check', 2, price, { attrs: { warn: true } });
+  const pick = (from: Part, ...to: Part[]) => fitIds(fitPlatform([A1, A2, from, ...to], rules), ['a-1', 'b-1'], 'a-2');
+  assert.deepEqual(pick(B1, bare(1), fitPart('b-whole', 2, null)), ['b-whole'], 'a complete one first, even with no price');
+  assert.deepEqual(pick(B1, bare(1), check(2)), ['b-bare'], 'level with one Check, so the price decides');
+  assert.deepEqual(pick(B1, bare(2), check(1)), ['b-check']);
+  // The build's slide is stripped already, so another one brings nothing new.
+  assert.deepEqual(pick(fitPart('b-1', 1, 100, { attrs: { bare: true } }), bare(1), fitPart('b-whole', 2, 2)), ['b-bare']);
+  // The option is the stripped slide itself: every fix has it, and the rest decides as before.
+  const own = fitPart('a-2', 2, 1, { attrs: { bare: true } });
+  const p = fitPlatform([A1, own, B1, fitPart('b-dear', 2, 9), fitPart('b-cheap', 2, 1)], (b) => [...pairs(['a', 'b'])(b), ...(b.a?.attrs.bare ? [strippedNote('a')] : [])]);
+  assert.deepEqual(fitIds(p, ['a-1', 'b-1'], 'a-2'), ['b-cheap']);
+  // What's shown: the Heads Up itself, never a Check.
+  const only = findFit(fitPlatform([A1, A2, B1, bare(1)], rules), { a: A1, b: B1 }, {}, NOTHING_OWNED, A2)!;
+  assert.deepEqual([only.newChecks, only.newNotes], [[], [strippedNote('b')]]);
+});
+
+test('make it fit: every part whose Heads Up says it comes stripped is marked for the ranking, and no other issue is', () => {
+  let marked = 0;
+  for (const p of PLATFORMS) for (const slide of p.parts.filter((x) => x.slot === 'slide')) {
+    for (const i of issuesFor(p, { slide })) assert.equal(i.stripped, /comes stripped/.test(i.message) ? true : undefined, `${slide.id}: ${i.message}`);
+    marked += issuesFor(p, { slide }).filter((i) => i.stripped).length;
+    assert.equal(issuesFor(p, { slide }).some((i) => i.stripped), !!slide.attrs.stripped, slide.id);
+  }
+  assert.ok(marked);
+  assert.ok(PLATFORMS.filter((p) => p.parts.some((x) => x.attrs.stripped)).map((p) => p.id).join() === 'p320,p365');
+});
+
+test('make it fit: a red dot on a P320 without an optic cut offers a complete slide before a stripped one that costs more', () => {
+  const real = PLATFORMS.find((p) => p.id === 'p320')!;
+  // Made-up prices, so tonight's don't matter. The Sig slides need an adapter plate, which is one new Check.
+  const at = (whole: number, bare: number): Platform => ({ ...real, parts: real.parts.map((x) => (x.slot === 'slide' ? { ...x, offers: [readPrice(x.attrs.stripped ? bare : whole)] } : x)) });
+  for (const tier of ['base', 'budget'] as const) for (const id of ['p-opt-407c', 'p-opt-507c']) {
+    const slideFor = (whole: number, bare: number) => {
+      const p = at(whole, bare);
+      const fit = findFit(p, toBuild(p, tier === 'base' ? baseSelection(p) : presetSelection(p, tier)), {}, NOTHING_OWNED, p.parts.find((x) => x.id === id)!)!;
+      assert.deepEqual(fit.changes.map((c) => c.slot), ['slide'], `${tier} ${id}`);
+      return { stripped: !!fit.changes[0].to.attrs.stripped, checks: fit.newChecks.map((i) => /adapter plate/.test(i.message)) };
+    };
+    assert.deepEqual(slideFor(300, 400), { stripped: false, checks: [true] }, `${tier} ${id}`);
+    assert.deepEqual(slideFor(400, 300), { stripped: true, checks: [] }, `${tier} ${id}: they are level, so the lower total wins`);
+  }
+});
+
+test('make it fit: the Heads Ups the build doesn\'t show today are handed back apart from the Checks, without the legal ones', () => {
+  const info = (message: string, more: Partial<Issue> = {}): Issue => ({ severity: 'info', slots: ['c'], message, ...more });
+  const p = fitPlatform([A1, A2, B1, fitPart('b-2', 2, 1), fitPart('c-1', 1)],
+    (b) => [...pairs(['a', 'b'])(b), info('old'), info('legal', { legal: true }), ...(b.a?.attrs.k === 2 ? [info('by the option')] : []), ...(b.b?.attrs.k === 2 ? [info('by the change')] : [])]);
+  assert.deepEqual(findFit(p, { a: A1, b: B1, c: fitPart('c-1', 1) }, {}, NOTHING_OWNED, A2)!.newNotes.map((i) => i.message), ['by the option', 'by the change']);
+});
+
 // ---- Make it fit: the offer in the picker (src/FitOffer.tsx; owner decisions and wording 2026-12-21) ----
 import * as Offering from '../src/FitOffer';
 import * as Fitting from '../src/FitDetails';
@@ -18104,9 +18160,9 @@ test('make it fit offer: a closed row with aria-expanded that opens in the card,
 
 /** A clock that runs only when told to. Each search takes `cost` of its milliseconds. */
 function fitClock() {
-  const clock = { time: 0, draw: [] as (() => void)[], later: [] as (() => void)[] };
+  const clock = { time: 0, failed: false, draw: [] as (() => void)[], later: [] as (() => void)[] };
   const add = (list: (() => void)[]) => (run: () => void) => { list.push(run); return () => { const i = list.indexOf(run); if (i >= 0) list.splice(i, 1); }; };
-  return { clock, hands: { now: () => clock.time, afterDraw: add(clock.draw), later: add(clock.later) } };
+  return { clock, hands: { now: () => clock.time, failed: () => clock.failed, afterDraw: add(clock.draw), later: add(clock.later) } };
 }
 
 test('make it fit offer: the search waits for the first draw, goes in list order in short slices, and stops when the picker closes', () => {
@@ -18162,7 +18218,6 @@ test('make it fit offer: a card keeps the row\'s room free until its answer, so 
   assert.deepEqual([at(-200), at(500), at(810), at(1100), at(1101)], [false, false, false, false, true]);
   assert.equal(at(2000, null), false);
   assert.equal(Offering.outOfSight(null), false);
-  assert.ok(readFileSync('src/FitOffer.tsx', 'utf8').includes('if (!fit && !outOfSight(room.current)) setKeptFor(seen.current);'));
 });
 
 /** The picker's options for a builder page's slot, drawn as plateOptionIssues does. */
@@ -18312,4 +18367,319 @@ test('an Undo toast that goes with the focus in it hands it back, or on to its r
   assert.deepEqual(run('other', false, 'row-open-barrel'), [], 'the visitor has moved on');
   // After applying, a picker whose opener is gone, or that a browser never focused, leaves the focus on the option's row.
   assert.ok(readFileSync('src/BuilderPage.tsx', 'utf8').includes('if (!document.activeElement || document.activeElement === document.body) row?.focus({ preventScroll: true });'));
+});
+
+// ---- Make it fit: the offer's fix round (owner decision 2026-12-21), with effects run ----
+import * as WholeReact from 'react';
+
+/**
+ * A component on its own with its effects run, which treeAfter can't do: as many of React's hooks as these components
+ * use. `runs` leaves out an effect that needs a whole page. `attach` gets each tree before the effects do, to fill in refs.
+ */
+function mount<P>(component: (props: P) => unknown, props: P, { runs = () => true, attach = () => {} }: { runs?: (effect: () => unknown) => boolean; attach?: (tree: ReactElement[]) => void } = {}) {
+  type Cell = { value?: unknown; set?: (next: unknown) => void; deps?: unknown[]; stop?: unknown };
+  const cells: Cell[] = [];
+  let at = 0;
+  let busy = false;
+  let stale = false;
+  let gone = false;
+  let tree: ReactElement[] = [];
+  let effects: (() => void)[] = [];
+  const cell = (first: () => Cell) => (cells[at] ??= first(), cells[at++]);
+  const same = (a?: unknown[], b?: unknown[]) => !!a && !!b && a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+  const useEffect = (run: () => unknown, deps?: unknown[]) => {
+    const c = cell(() => ({}));
+    if (c.deps && same(c.deps, deps)) return;
+    c.deps = deps;
+    if (runs(run)) effects.push(() => { if (typeof c.stop === 'function') c.stop(); c.stop = run(); });
+  };
+  const useMemo = (make: () => unknown, deps?: unknown[]) => {
+    const c = cell(() => ({}));
+    if (!c.deps || !same(c.deps, deps)) Object.assign(c, { value: make(), deps });
+    return c.value;
+  };
+  const hooks = {
+    useEffect, useLayoutEffect: useEffect, useMemo,
+    useCallback: (f: unknown, deps?: unknown[]) => useMemo(() => f, deps),
+    useRef: (current: unknown) => cell(() => ({ value: { current } })).value,
+    useId: () => 'id',
+    useContext: (c: { _currentValue: unknown }) => c._currentValue,
+    useState: (first: unknown) => {
+      const c = cell(() => ({ value: typeof first === 'function' ? first() : first }));
+      c.set ??= (next) => {
+        const value = typeof next === 'function' ? next(c.value) : next;
+        if (gone || Object.is(value, c.value)) return;
+        c.value = value;
+        stale = true;
+        draw();
+      };
+      return [c.value, c.set];
+    },
+  };
+  const now = (WholeReact as unknown as { __SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED: { ReactCurrentDispatcher: { current: unknown } } }).__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED.ReactCurrentDispatcher;
+  function draw() {
+    if (busy) return;
+    busy = true;
+    try {
+      for (let n = 0; stale; n++) {
+        assert.ok(n < 25, 'it settles');
+        stale = false;
+        at = 0;
+        const was = now.current;
+        now.current = hooks;
+        try { tree = elementsIn(component(props)); } finally { now.current = was; }
+        attach(tree);
+        const due = effects;
+        effects = [];
+        for (const run of due) run();
+      }
+    } finally { busy = false; }
+  }
+  const redraw = () => { stale = true; draw(); };
+  redraw();
+  return {
+    tree: () => tree,
+    update: (more: Partial<P>) => { props = { ...props, ...more }; redraw(); },
+    unmount: () => { gone = true; for (const c of cells) if (typeof c.stop === 'function') c.stop(); },
+  };
+}
+
+/** Runs `use` with these in place of the page's globals, and puts back what was there. */
+async function withGlobals<T>(these: Record<string, unknown>, use: () => T | Promise<T>): Promise<T> {
+  const had = Object.keys(these).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
+  for (const [k, value] of Object.entries(these)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+  try { return await use(); } finally {
+    for (const [k, was] of had) if (was) Object.defineProperty(globalThis, k, was); else delete (globalThis as Record<string, unknown>)[k];
+  }
+}
+const letRun = () => new Promise((done) => setTimeout(done, 30));
+
+test('make it fit offer: new Heads Ups show whole above the button, in the list the new Checks are in, and nothing shows twice', () => {
+  const says = (severity: 'warn' | 'info', message: string, legal?: true): Issue => ({ severity, slots: ['c'], message, ...(legal && { legal }) });
+  const p = named(fitPlatform([A1, A2, B1, B2(100), fitPart('c-1', 1)], (b) => [...pairs(['a', 'b'])(b), says('info', 'Old note.'), says('info', 'A legal one.', true),
+    ...(b.b?.attrs.k === 2 ? [strippedNote('b'), says('info', 'Check federal, state and local law; this is not legal advice.'), says('warn', 'New check.')] : [])]));
+  const { lines, html } = offerFor(p, { a: A1, b: B1 }, A2);
+  assert.deepEqual(lines.slice(2), ['New total $200.00, same as now', 'CheckNew check.', 'Notecomes stripped', 'NoteCheck federal, state and local law; this is not legal advice.', 'Legal notice', 'A legal one.', CAVEAT, 'Make These Changes']);
+  // One list, with the look the site gives a Note everywhere else.
+  assert.equal(html.split('<ul class="issues">').length, 2);
+  assert.ok(strip(html).includes(`<li class="${Ui.issueClass('issue', says('info', ''))}"><span class="issue-tag">Note</span><span>comes stripped</span></li>`));
+  // With no new Check, the list is there for the notes alone; with neither, there is none.
+  const quiet = named(fitPlatform([A1, A2, B1, B2(100)], (b) => [...pairs(['a', 'b'])(b), ...(b.b?.attrs.k === 2 ? [strippedNote('b')] : [])]));
+  assert.equal(offerFor(quiet, { a: A1, b: B1 }, A2).lines[3], 'Notecomes stripped');
+  assert.ok(!offerFor(named(fitPlatform([A1, A2, B1, B2(100)], pairs(['a', 'b']))), { a: A1, b: B1 }, A2).html.includes('class="issues"'));
+});
+
+test('make it fit offer: on the real catalog every Heads Up the build doesn\'t have yet shows whole, once, above the button, the ones about the law too', () => {
+  let bare = 0;
+  for (const { at, p, b, option, fit } of [...fromStarters(), ...withNotices()].filter((r) => r.fit)) {
+    const text = plainText(renderToStaticMarkup(createElement(Fitting.FitDetails, { platform: p, build: b, owned: NOTHING_OWNED, option, fit: fit!, nameId: 'x', onApply: noop })));
+    const before = text.slice(0, text.indexOf('Make These Changes'));
+    const had = issuesFor(p, b);
+    for (const i of issuesFor(p, fit!.build)) {
+      const old = had.some((h) => isDeepStrictEqual(h, i));
+      if (i.severity === 'info' && !old) bare += Number(!!i.stripped);
+      assert.equal(before.split(i.message).length - 1, !old || i.legal ? 1 : 0, `${at}: ${i.message}`);
+    }
+  }
+  assert.ok(bare, 'a stripped slide is among them');
+  // A braced AR-9 with a 16" barrel and a 5.56 muzzle device, and a barrel under 16" picked for it.
+  const ar9 = PLATFORMS.find((p) => p.id === 'ar9')!;
+  const b = toBuild(ar9, { ...baseSelection(ar9), stock: 'a9-brace-sba3', muzzle: 'a9-mz-a2' });
+  assert.equal(b.barrel!.attrs.length, 16);
+  const shorter = listedParts(ar9, 'barrel').filter((x) => (x.attrs.length as number) < 16);
+  const offers = shorter.map((x) => ({ x, fit: findFit(ar9, b, {}, NOTHING_OWNED, x) })).filter((r) => r.fit);
+  assert.ok(offers.length);
+  for (const { x } of offers) {
+    const { lines } = offerFor(ar9, b, x);
+    const note = lines.indexOf('NoteBrace rules have changed several times. Check current federal, state and local law before building a braced pistol; this is not legal advice.');
+    assert.ok(note > 0 && note < lines.indexOf('Make These Changes'), x.id);
+    assert.ok(!lines.some((l) => l.includes('With a 16" barrel')), 'the note that goes away isn\'t shown');
+  }
+});
+
+/** The page the picker asks for, with frames that wait to be let go. */
+const pickerPage = () => {
+  const frames: (() => void)[] = [];
+  return { frames, globals: { document: { nodeType: 9, body: { nodeType: 1 }, activeElement: null, getElementById: () => null }, requestAnimationFrame: (run: () => void) => { frames.push(run); return run; }, cancelAnimationFrame: (run: () => void) => { if (frames.includes(run)) frames.splice(frames.indexOf(run), 1); } } };
+};
+/** Leaves out the drawer's own effect, which needs a whole page. */
+const notTheDrawer = (effect: () => unknown) => !String(effect).includes('holdDrawer');
+
+test('make it fit offer: opening a picker searches with the owned marks and rail positions, the answer reaches its card, and Make These Changes hands it to the page', async () => {
+  // Four ways out: one part is owned, one clashes with where the light sits, one with the builder's own unlisted part.
+  const parts = [A1, A2, B1, fitPart('b-light', 2, 1), fitPart('b-own', 2, 2), fitPart('b-last', 2, 50), fitPart('c-1', 1), fitPart('c-2', 2, 0.5), fitPart('d-1', 1)];
+  const p = fitPlatform(parts, (b, place, other) => [
+    ...(b.a?.attrs.k === 2 && b.b?.attrs.k === 1 && b.c?.attrs.k === 1 ? [clash('a', 'b', 'c')] : []),
+    ...(b.b?.id === 'b-light' && place?.light ? [clash('b')] : []), ...(b.b?.id === 'b-own' && other?.has('d') ? [clash('b')] : [])]);
+  const build: Build = { a: A1, b: B1, c: parts[6] };
+  const place: Placement = { light: { side: 'right', at: 2 } };
+  const owned = ownedBy(['c'], ['d']);
+  // Each of the three changes the answer.
+  const ids = (at: Placement, marks: ReturnType<typeof ownedBy>) => findFit(p, build, at, marks, A2)!.changes.map((c) => c.to.id);
+  assert.deepEqual([ids(place, owned), ids({}, owned), ids(place, ownedBy(['c'])), ids(place, ownedBy([], ['d']))], [['b-last'], ['b-light'], ['b-own'], ['c-2']]);
+  const { frames, globals } = pickerPage();
+  await withGlobals(globals, async () => {
+    const got: [Part, Fit][] = [];
+    const props = { platform: p, slot: p.slots[0], number: 1, build, place, other: owned.other, selectedId: 'a-1', ownsSelected: false, onChoose: () => assert.fail('chosen'), onToggleOwn: noop, onOwnOther: noop, onClose: noop, onBuyClick: noop, owned, onFit: (o: Part, f: Fit) => { got.push([o, f]); } };
+    const picker = mount((q: typeof props) => (Picking.Picker(q) as unknown as { children: unknown }).children, props, { runs: notTheDrawer });
+    const offer = picker.tree().filter((e) => e.type === Picking.Candidate).map((e) => e.props.clear as ReactElement).filter(Boolean);
+    assert.equal(offer.length, 1);
+    const card = mount(offer[0].type as typeof Offering.FitOffer, offer[0].props);
+    assert.deepEqual(card.tree().map((e) => e.props.className), ['fit-room']);
+    await letRun();
+    assert.equal(frames.length, 1);
+    frames.shift()!();
+    await letRun();
+    const row = card.tree()[0];
+    assert.equal(row.type, Fitting.FitRow, 'the row is in the room');
+    assert.deepEqual(row.props.fit.changes.map((c: { to: Part }) => c.to.id), ['b-last']);
+    const open = treeAfter(Fitting.FitRow, row.props, [(t) => t.find((e) => e.type === 'button')!.props.onClick()]).find((e) => e.type === Fitting.FitDetails)!;
+    treeAfter(Fitting.FitDetails, open.props).find((e) => e.type === 'button')!.props.onClick();
+    assert.deepEqual(got, [[A2, row.props.fit]]);
+    card.unmount();
+    picker.unmount();
+  });
+});
+
+test('make it fit offer: marking a slot as the builder\'s own part is another build to the search', () => {
+  const base = baseSelection(ar15);
+  const keyOf = (s: Selection) => pickerOptions('ar15', s, 'barrel').find((e) => e.props.clear)!.props.clear.key;
+  assert.ok(!base.light && !base.foregrip);
+  assert.equal(new Set([base, { ...base, '+light': 'other' }, { ...base, '+foregrip': 'other' }].map(keyOf)).size, 3);
+});
+
+test('make it fit offer: a search stopped while its file downloads never starts, and a failed download is known until one works', async () => {
+  const { frames, globals } = pickerPage();
+  await withGlobals(globals, async () => {
+    const loads: ((code: unknown) => void)[] = [];
+    const clock = Offering.createPageClock(() => new Promise((done) => { loads.push(done); }));
+    let runs = 0;
+    const start = async () => { const stop = clock.afterDraw(() => { runs += 1; }); await letRun(); frames.shift()!(); await letRun(); return stop; };
+    const stop = await start();
+    assert.deepEqual([loads.length, runs], [1, 0], 'the download is on its way');
+    stop();
+    loads.shift()!({});
+    await letRun();
+    assert.equal(runs, 0, 'stopped before it came');
+    await start();
+    loads.shift()!({});
+    await letRun();
+    assert.equal(runs, 1);
+    // It can't be downloaded: no search, and it stays known, for a picker closed since too, while the next try is on its way.
+    const gone = await start();
+    gone();
+    loads.shift()!(null);
+    await letRun();
+    assert.deepEqual([runs, clock.failed()], [1, true]);
+    await start();
+    assert.equal(clock.failed(), true);
+    loads.shift()!({});
+    await letRun();
+    assert.deepEqual([runs, clock.failed()], [2, false]);
+  });
+});
+
+test('make it fit offer: a strip closed by a change of list stays closed, and none is kept while the offers\' file can\'t load', () => {
+  const { props } = offerFor(named(fitPlatform([A1, A2, B1, B2(105)], pairs(['a', 'b']))), { a: A1, b: B1 }, A2);
+  const start = (found: Fit | null, at = 500) => {
+    const { clock, hands } = fitClock();
+    const queue = Offering.createFitQueue(() => found, hands);
+    const node = { closest: () => ({ getBoundingClientRect: () => ({ bottom: 800 }) }), getBoundingClientRect: () => ({ top: at }) };
+    const attach = (tree: ReactElement[]) => { for (const e of tree) { const ref = (e as unknown as { ref?: { current: unknown } }).ref; if (ref) ref.current = node; } };
+    const open = () => mount(Offering.FitOffer, { queue, view: 'fit', ...props }, { attach });
+    const card = open();
+    const shows = (c = card) => { const [e] = c.tree(); return !e ? 'nothing' : e.type === Fitting.FitRow ? 'row' : e.props.className as string; };
+    return { clock, queue, card, open, shows, search: () => { queue.run([A2]); clock.draw.shift()!(); } };
+  };
+  // No fix: the strip stays while it's in sight, goes at the next change of list, and never comes back.
+  const none = start(null);
+  assert.equal(none.shows(), 'fit-room');
+  none.search();
+  assert.equal(none.shows(), 'fit-room');
+  for (const view of ['price', 'fit', 'price']) { none.card.update({ view }); assert.equal(none.shows(), 'nothing', view); }
+  const below = start(null, 1101);
+  below.search();
+  assert.equal(below.shows(), 'nothing', 'well under the screen it goes at once');
+  // Still being searched, a change of list keeps the room; a fix fills it and stays through every change.
+  const some = start(props.fit);
+  some.card.update({ view: 'price' });
+  assert.equal(some.shows(), 'fit-room');
+  some.search();
+  for (const view of ['price', 'fit', 'price']) { some.card.update({ view }); assert.equal(some.shows(), 'row', view); }
+  // The file can't load: nothing moves until the list changes, then the strips go, and a card opened now has none.
+  const down = start(props.fit);
+  down.clock.failed = true;
+  down.card.update({});
+  assert.equal(down.shows(), 'fit-room', 'still in place');
+  down.card.update({ view: 'price' });
+  assert.equal(down.shows(), 'nothing');
+  assert.equal(down.shows(down.open()), 'nothing');
+  down.card.update({ view: 'fit' });
+  assert.equal(down.shows(), 'nothing', 'nor on the way back');
+  // It loads after all. With no room kept, the row waits for the next change of list instead of pushing the page down.
+  down.clock.failed = false;
+  assert.equal(down.shows(down.open()), 'fit-room', 'a card opened now keeps its room again');
+  down.search();
+  assert.equal(down.shows(), 'nothing');
+  down.card.update({ view: 'price' });
+  assert.equal(down.shows(), 'row');
+});
+
+/** A page where the focus is on `active`, or on nothing, and which says what is given the focus. */
+const focusPage = (active: object | null = null) => {
+  const got: string[] = [];
+  const body = { nodeType: 1 };
+  const el = (id: string) => ({ isConnected: true, focus: (o: unknown) => { assert.deepEqual(o, { preventScroll: true }); got.push(id); } });
+  return { got, el, document: { nodeType: 9, body, activeElement: active ?? body, getElementById: el } };
+};
+
+test('make it fit offer: after Make These Changes the option\'s row takes the focus when closing the picker left it on nothing', async () => {
+  const { option, sel, fit } = fitCase();
+  const close = async (active: object | null, how: (tree: ReactElement[]) => void) => {
+    const { got, document } = focusPage(active);
+    await withGlobals({ document }, () => {
+      const page = mount(Builder.BuilderPage, undoPage('ar15', sel).page);
+      openRow('barrel')(page.tree());
+      assert.ok(pickerIn(page.tree()));
+      assert.deepEqual(got, []);
+      how(page.tree());
+      assert.equal(pickerIn(page.tree()), undefined);
+      // The next picker closed without one leaves the focus to the picker's own hand-back.
+      openRow('grip')(page.tree());
+      pickerIn(page.tree())!.props.onClose();
+      page.unmount();
+    });
+    return got;
+  };
+  assert.deepEqual(await close(null, (t) => pickerIn(t)!.props.onFit(option, fit)), [Builder.rowOpenId('barrel')]);
+  assert.deepEqual(await close({}, (t) => pickerIn(t)!.props.onFit(option, fit)), [], 'the opener has it back');
+  assert.deepEqual(await close(null, (t) => pickerIn(t)!.props.onClose()), []);
+});
+
+test('an Undo toast with a row to go back to hands the focus there as it goes, only when it had the focus', async () => {
+  class El { isConnected = true; focused = 0; constructor(private ring: boolean) {} matches() { return this.ring; } focus() { this.focused += 1; } }
+  const run = async ({ pressed = null, inToast = false, back = 'row-open-barrel', left = true, removed = false }: { pressed?: El | null; inToast?: boolean; back?: string; left?: boolean; removed?: boolean }) => {
+    const { got, document } = focusPage(pressed);
+    const undo = new El(false);
+    await withGlobals({ document, HTMLElement: El }, () => {
+      const el = ToastView({ toast: { text: 'Changed.', undo: noop, ...(back && { back }) }, onClose: noop }) as ReactElement;
+      const body = (t: ReactElement[]) => t.find((e) => e.type === Ui.UndoToastBody)!;
+      const toast = mount(el.type as (p: unknown) => unknown, el.props, { attach: (t) => { body(t).props.buttonRef.current = undo; } });
+      if (inToast) body(toast.tree()).props.onHold('focus', true);
+      if (pressed && removed) pressed.isConnected = false;
+      if (left) document.activeElement = document.body;
+      toast.unmount();
+    });
+    return { row: got, undo: undo.focused, pressed: pressed?.focused };
+  };
+  const nothing = { row: [], undo: 0, pressed: undefined };
+  // A mouse or touch: the focus never goes to the toast by itself, and goes on to the row only from inside it.
+  assert.deepEqual(await run({}), nothing);
+  assert.deepEqual(await run({ inToast: true }), { ...nothing, row: ['row-open-barrel'] });
+  assert.deepEqual(await run({ inToast: true, back: '' }), nothing, 'other Undo toasts are as they were');
+  // A keyboard: Undo takes the focus, and it goes back to the button that was pressed, or to the row once that has gone.
+  assert.deepEqual(await run({ pressed: new El(true) }), { row: [], undo: 1, pressed: 1 });
+  assert.deepEqual(await run({ pressed: new El(true), removed: true }), { row: ['row-open-barrel'], undo: 1, pressed: 0 });
+  assert.deepEqual(await run({ pressed: new El(true), removed: true, left: false }), { row: [], undo: 1, pressed: 0 }, 'they have moved on');
+  assert.deepEqual(await run({ pressed: new El(false), inToast: true }), { row: ['row-open-barrel'], undo: 0, pressed: 0 });
 });
