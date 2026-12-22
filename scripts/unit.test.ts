@@ -123,6 +123,10 @@ import * as Drawings from '../src/drawings';
 import { SIG_MODULE_PHOTOS } from '../src/data/sigModulePhotos';
 import * as Nav from '../src/nav';
 import * as Render from '../src/guides/render';
+import { mountsFor, railLength } from '../src/data/addons';
+import { isDeepStrictEqual } from 'node:util';
+import { FIT_MAX_CHANGES, FIT_MAX_CHECKS, findFit, type Fit } from '../src/makeFit';
+import type { Build, Placement } from '../src/types';
 
 /** The catalog's offers from stores missing from RETAILERS, as noted while it was built: taken before any test adds its own. */
 const CATALOG_UNKNOWN_AT_LOAD = [...UNKNOWN_RETAILER_OFFERS];
@@ -17420,4 +17424,524 @@ test('React takes over the pre-built page only at Home\'s own addresses, and dra
   ].join('\n')));
   // Each is called in that one place (the import names both without a bracket).
   for (const call of ['hydrateRoot(', 'createRoot(']) assert.equal(main.split(call).length - 1, 1, call);
+});
+
+/**
+ * Make it fit: the search (src/makeFit.ts). Over the real catalog these check the promises only, never which part is
+ * picked, what it costs or how many options get a fix, since prices change every night and parts get added. What wins
+ * between equal answers is checked on made-up parts further down.
+ */
+interface FitRun { at: string; p: Platform; b: Build; place: Placement; option: Part; alone: Issue[]; checks: number; fit: Fit | null }
+const NOTHING_OWNED = { owned: new Set<string>(), other: new Set<string>() };
+const conflictsIn = (issues: Issue[]) => issues.filter((i) => i.severity === 'error');
+const noticesIn = (issues: Issue[]) => issues.filter((i) => i.legal).map((i) => JSON.stringify(i)).sort();
+
+/** Every conflicting option of a build, with what the search says about it and how often it ran the rules. */
+const fitRunsOf = (at: string, p: Platform, b: Build, place: Placement = {}): FitRun[] =>
+  p.parts.filter((o) => b[o.slot]?.id !== o.id && conflictsIn(candidateIssues(p, b, o, place)).length > 0).map((option) => {
+    let checks = 0;
+    const counted: Platform = { ...p, rules: (...a) => { checks += 1; return p.rules(...a); } };
+    const fit = findFit(counted, b, place, NOTHING_OWNED, option);
+    return { at: `${at}, ${option.id}`, p, b, place, option, alone: issuesFor(p, { ...b, [option.slot]: option }, place), checks, fit };
+  });
+
+/** The plain build and the three starters of every platform, and of every model in one. */
+const fitStarts = PLATFORMS.flatMap((p) => (p.models ?? [p]).flatMap((m) => {
+  const from = { ...p, presets: m.presets, base: m.base };
+  return [['base', baseSelection(from)] as const, ...(['budget', 'value', 'premium'] as const).map((t) => [t, presetSelection(from, t)] as const)]
+    .map(([name, sel]) => ({ at: `${m.id} ${name}`, p, b: toBuild(p, sel) }));
+}));
+let starterFits: FitRun[] | undefined;
+const fromStarters = () => (starterFits ??= fitStarts.flatMap(({ at, p, b }) => fitRunsOf(at, p, b)));
+
+/** Rifle starters changed to carry a legal notice: a short barrel with a stock, and a vertical grip on a short braced build. */
+let noticeFits: FitRun[] | undefined;
+const withNotices = () => (noticeFits ??= fitStarts.filter(({ p }) => p.family === 'Rifle').flatMap(({ at, p, b }) => {
+  const first = (slot: string, ok: (x: Part) => boolean) => p.parts.find((x) => x.slot === slot && ok(x));
+  const barrel = first('barrel', (x) => (x.attrs.length as number) < 16);
+  const stock = first('stock', (x) => !x.attrs.brace);
+  const brace = first('stock', (x) => !!x.attrs.brace);
+  const foregrip = first('foregrip', (x) => x.attrs.kind === 'vertical');
+  return [
+    ...(barrel && stock ? fitRunsOf(`${at}, short barrel and stock`, p, { ...b, barrel, stock }) : []),
+    ...(barrel && brace && foregrip ? fitRunsOf(`${at}, short barrel, brace and vertical grip`, p, { ...b, barrel, stock: brace, foregrip }) : []),
+  ];
+}));
+
+/** Rifle starters with a light and a laser put on the rail by hand: on opposite sides, overlapping a little, and as far out as they go. */
+let placedFits: { apart: FitRun[]; together: FitRun[]; far: FitRun[] } | undefined;
+const withPlaces = () => (placedFits ??= (() => {
+  const runs = (laser: Placement[string], light: Placement[string] = { side: 'right', at: 2 }) => fitStarts.filter(({ p }) => p.family === 'Rifle').flatMap(({ at, p, b }) =>
+    fitRunsOf(`${at}, light and laser`, p, { ...b, light: p.parts.find((x) => x.slot === 'light'), laser: p.parts.find((x) => x.slot === 'laser') }, { light, laser }));
+  return { apart: runs({ side: 'left', at: 2 }), together: runs({ side: 'right', at: 5 }), far: runs({ side: 'left', at: 9 }, { side: 'right', at: 8.3 }) };
+})());
+
+/** Hellcats with a muzzle device, which conflicts with the pistol's own unthreaded barrel whatever else is picked. */
+let muzzleFits: FitRun[] | undefined;
+const withMuzzles = () => (muzzleFits ??= fitStarts.filter(({ p }) => p.id === 'hellcat').flatMap(({ at, p, b }) =>
+  p.parts.filter((x) => x.slot === 'pistol').flatMap((pistol) => fitRunsOf(`${at}, ${pistol.id} and a muzzle device`, p, { pistol, muzzle: p.parts.find((x) => x.slot === 'muzzle') }))));
+const allFitRuns = () => [...fromStarters(), ...withNotices(), ...withPlaces().apart, ...withPlaces().together, ...withPlaces().far, ...withMuzzles()];
+
+test('make it fit: every fix leaves no conflict in the whole build and changes 1 to 3 other parts, each to a listed part of its slot', () => {
+  const found = allFitRuns().filter((r) => r.fit);
+  assert.ok(found.some((r) => r.fit!.changes.length === 1) && found.some((r) => r.fit!.changes.length > 1), 'both small and larger fixes are covered');
+  for (const { at, p, b, place, option, fit } of found) {
+    const { changes, build, issues, newChecks } = fit!;
+    const shown = issuesFor(p, b, place).map((i) => JSON.stringify(i));
+    assert.deepEqual(newChecks, issues.filter((i) => i.severity === 'warn' && !shown.includes(JSON.stringify(i))), `${at}: every Check the build doesn't show today`);
+    assert.deepEqual(conflictsIn(issuesFor(p, build, place)), [], at);
+    assert.deepEqual(issues, issuesFor(p, build, place), at);
+    assert.ok(changes.length >= 1 && changes.length <= 3 && FIT_MAX_CHANGES === 3, at);
+    assert.equal(build[option.slot], option, at);
+    // The build is the one there was, with the option and the listed changes and nothing else.
+    const expected: Build = { ...b, [option.slot]: option };
+    for (const c of changes) {
+      assert.notEqual(c.slot, option.slot, at);
+      assert.equal(c.from, b[c.slot], at);
+      assert.ok(listedParts(p, c.slot).includes(c.to), `${at}: ${c.to.id} is listed for ${c.slot}`);
+      assert.notEqual(c.to.id, c.from?.id, at);
+      expected[c.slot] = c.to;
+    }
+    assert.equal(new Set(changes.map((c) => c.slot)).size, changes.length, at);
+    assert.deepEqual(partIdsOf(build), partIdsOf(expected), at);
+    for (const s of Object.keys(b)) assert.ok(!b[s] || build[s], `${at}: ${s} isn't emptied`);
+  }
+});
+/** A build's part ids by slot, for comparing two builds. */
+const partIdsOf = (b: Build) => Object.fromEntries(Object.entries(b).filter(([, x]) => x).map(([s, x]) => [s, x!.id]).sort());
+
+test('make it fit: a serialized part is never changed, added or swapped in', () => {
+  for (const { at, fit } of allFitRuns())
+    for (const c of fit?.changes ?? []) assert.ok(!c.from?.serialized && !c.to.serialized, `${at}: ${c.slot}`);
+});
+
+test('make it fit: a part marked owned and a slot with the builder\'s own unlisted part are never changed', () => {
+  let tried = 0;
+  for (const { at, p, b, option, fit } of fromStarters()) {
+    // Take each part the fix would change and mark it as the builder's own: the next answer has to leave it alone.
+    for (const { slot, from } of fit?.changes ?? []) {
+      tried += 1;
+      if (from) {
+        const next = findFit(p, b, {}, { owned: new Set([slot]), other: new Set() }, option);
+        assert.ok(!next || (next.build[slot] === from && next.changes.every((c) => c.slot !== slot)), `${at}: ${slot} is owned`);
+      }
+      const other = new Set([slot]);
+      const next = findFit(p, { ...b, [slot]: undefined }, {}, { owned: new Set(), other }, option);
+      assert.ok(!next || (!next.build[slot] && next.changes.every((c) => c.slot !== slot)), `${at}: ${slot} holds an unlisted part`);
+      if (next) assert.deepEqual(conflictsIn(issuesFor(p, next.build, {}, other)), [], at);
+    }
+    // With everything else owned there is nothing left to change.
+    if (fit?.changes.every((c) => c.from))
+      assert.equal(findFit(p, b, {}, { owned: new Set(Object.keys(b).filter((s) => b[s])), other: new Set(p.slots.map((s) => s.id).filter((s) => !b[s])) }, option), null, at);
+  }
+  assert.ok(tried > 0);
+});
+
+test('make it fit: legal notices stay exactly as they are with the option alone, and the parts they name are never changed', () => {
+  let named = 0;
+  for (const { at, p, b, place, alone, fit } of allFitRuns()) {
+    if (!fit) continue;
+    assert.deepEqual(noticesIn(fit.issues), noticesIn(alone), at);
+    const slots = [...issuesFor(p, b, place), ...alone].filter((i) => i.legal).flatMap((i) => i.slots);
+    named += slots.length;
+    for (const c of fit.changes) {
+      assert.ok(!slots.includes(c.slot), `${at}: ${c.slot} is named by a legal notice`);
+      assert.ok(!c.from || !c.from.attrs.brace === !c.to.attrs.brace, `${at}: a stock and a brace are never swapped`);
+    }
+  }
+  assert.ok(named > 0, 'some fixes are in a build that has a notice');
+});
+
+test('make it fit: an option that brings a legal notice, or that one names, gets no fix', () => {
+  const brings = allFitRuns().filter(({ p, b, place, option, alone }) => {
+    const before = noticesIn(issuesFor(p, b, place));
+    return alone.some((i) => i.legal && (i.slots.includes(option.slot) || !before.includes(JSON.stringify(i))));
+  });
+  assert.ok(brings.length > 0);
+  for (const { at, fit } of brings) assert.equal(fit, null, at);
+});
+
+test('make it fit: an option that already fits, and the part already picked, get no fix', () => {
+  for (const { at, p, b } of fitStarts)
+    for (const o of p.parts)
+      if (b[o.slot]?.id === o.id || !conflictsIn(candidateIssues(p, b, o)).length) assert.equal(findFit(p, b, {}, NOTHING_OWNED, o), null, `${at}, ${o.id}`);
+});
+
+test('make it fit: accessories stay where they were put, so while two of them overlap there is no fix', () => {
+  const overlap = (issues: Issue[]) => conflictsIn(issues).some((i) => i.slots.every((s) => ['light', 'laser', 'foregrip'].includes(s)));
+  const { apart, together, far } = withPlaces();
+  assert.ok(apart.some((r) => r.fit) && far.some((r) => r.fit), 'with the accessories apart there are fixes');
+  const stuck = [...apart, ...together].filter((r) => overlap(r.alone));
+  assert.ok(stuck.length > 0);
+  for (const { at, fit } of stuck) assert.equal(fit, null, at);
+  // They also sit exactly where they do with the option alone: no handguard in a fix slides one along or snaps it elsewhere.
+  for (const { at, p, b, place, option, fit } of [...apart, ...far]) {
+    if (!fit) continue;
+    const spots = (x: Build) => Object.entries(mountsFor(x, place, railLength(x, p.id === 'ar10'))).filter(([s]) => place[s]).map(([s, m]) => [s, m.side, m.at]);
+    assert.equal(spots(fit.build).length, 2, at);
+    assert.deepEqual(spots(fit.build), spots({ ...b, [option.slot]: option }), at);
+  }
+});
+
+/** What a part is chambered for, as the catalog says it. .223 Wylde and 5.56 count as one; no other two names do. */
+const chamberOf = (x: Part) => String(x.attrs.fires ?? x.attrs.caliber ?? x.attrs.cal ?? '').replace('.223 Wylde', '5.56');
+
+test('make it fit: the cartridge stays the same unless the option is the barrel', () => {
+  let barrels = 0;
+  for (const { at, option, fit } of allFitRuns()) {
+    if (option.slot === 'barrel') continue;
+    for (const c of fit?.changes ?? []) {
+      if (c.slot === 'barrel') barrels += 1;
+      assert.equal(chamberOf(c.to), c.from ? chamberOf(c.from) : '', `${at}: ${c.from?.id} for ${c.to.id}`);
+    }
+  }
+  assert.ok(barrels > 0, 'some fixes swap the barrel for another in the same cartridge');
+  // Every rifle barrel says what it's chambered for, and the two names that count as one share a bolt and a bullet.
+  const rifleBarrels = PLATFORMS.filter((p) => p.family === 'Rifle').flatMap((p) => p.parts.filter((x) => x.slot === 'barrel'));
+  for (const x of rifleBarrels) assert.ok(chamberOf(x), x.id);
+  assert.deepEqual([...new Set(rifleBarrels.filter((x) => chamberOf(x) === '5.56').map((x) => `${x.attrs.bolt} ${x.attrs.bullet}`))], ['5.56 0.224']);
+});
+
+test('make it fit: the same question always gets the same answer, whatever order the build is in, and changes nothing it was given', () => {
+  for (const { at, p, b, place, option, fit } of [...fromStarters(), ...withPlaces().apart]) {
+    const given = Object.freeze({ ...b });
+    const spots = Object.freeze({ ...place });
+    const before = JSON.stringify([given, spots]);
+    const again = findFit(p, given, spots, NOTHING_OWNED, option);
+    assert.equal(JSON.stringify([given, spots]), before, at);
+    const reversed = findFit(p, Object.fromEntries(Object.entries(b).reverse()), place, NOTHING_OWNED, option);
+    for (const other of [again, reversed]) {
+      assert.deepEqual(other?.changes.map((c) => [c.slot, c.to.id]), fit?.changes.map((c) => [c.slot, c.to.id]), at);
+      assert.deepEqual(other?.issues, fit?.issues, at);
+    }
+  }
+  assert.deepEqual([NOTHING_OWNED.owned.size, NOTHING_OWNED.other.size], [0, 0]);
+});
+
+test('make it fit: the limit on rule checks costs hardly any starter option its answer', () => {
+  assert.equal(FIT_MAX_CHECKS, 1500);
+  // None reaches it today (710 at most, 2026-12-21). A few may as the catalog grows, which only means no offer on those.
+  const runs = fromStarters();
+  const over = runs.filter((r) => r.checks >= FIT_MAX_CHECKS).map((r) => r.at);
+  assert.ok(over.length <= runs.length / 50, `${over.length} of ${runs.length} options run out of rule checks (${over.slice(0, 3).join('; ')}). The catalog has outgrown FIT_MAX_CHECKS in src/makeFit.ts: raise it, after timing a picker opening on a slowed-down phone.`);
+});
+
+test('make it fit: trying everything finds no smaller fix', () => {
+  /** Whether a build can be cleared in `left` more changes to parts its conflicts name. Tries every one, in no clever order. */
+  const clears = (r: FitRun, b: Build, left: number, done: string[], notices: string[]): boolean => {
+    const conflicts = conflictsIn(issuesFor(r.p, b, r.place));
+    if (!conflicts.length) return isDeepStrictEqual(noticesIn(issuesFor(r.p, b, r.place)), notices);
+    if (!left) return false;
+    return [...new Set(conflicts.flatMap((i) => i.slots))].some((s) => mayChange(r, s) && !done.includes(s)
+      && r.p.parts.some((x) => x.slot === s && allowed(r, x) && clears(r, { ...b, [s]: x }, left - 1, [...done, s], notices)));
+  };
+  const mayChange = (r: FitRun, s: string) => s !== r.option.slot && !r.b[s]?.serialized
+    && ![...issuesFor(r.p, r.b, r.place), ...r.alone].some((i) => i.legal && i.slots.includes(s));
+  const allowed = (r: FitRun, x: Part) => !x.serialized && x.id !== r.b[x.slot]?.id && (!r.b[x.slot] || !x.attrs.brace === !r.b[x.slot]!.attrs.brace)
+    && (r.option.slot === 'barrel' || chamberOf(x) === (r.b[x.slot] ? chamberOf(r.b[x.slot]!) : ''));
+  const brought = (r: FitRun) => r.alone.some((i) => i.legal && i.slots.includes(r.option.slot));
+  let compared = 0;
+  for (const r of fromStarters()) {
+    const size = r.fit?.changes.length;
+    if (size === 1 || (!r.fit && brought(r))) continue;
+    compared += 1;
+    const start = { ...r.b, [r.option.slot]: r.option };
+    // Within the rule: one change fewer than the fix has, or two where there was no fix at all.
+    assert.equal(clears(r, start, size ? size - 1 : 2, [], noticesIn(r.alone)), false, r.at);
+    // Beyond it, where there was a fix: a part no conflict names may do it alone only if a conflict names one slot (the rifle case).
+    if (!r.fit) continue;
+    for (const x of r.p.parts) {
+      if (!mayChange(r, x.slot) || !allowed(r, x)) continue;
+      if (clears(r, { ...start, [x.slot]: x }, 0, [], noticesIn(r.alone))) assert.ok(conflictsIn(r.alone).some((i) => i.slots.length === 1), `${r.at}: ${x.id} alone would do`);
+    }
+  }
+  assert.ok(compared > 0);
+});
+
+/** Made-up parts and rules for the made-up platform below. A part fits those whose `k` is the same as its own. */
+const readPrice = (price: number, more: Partial<Offer> = {}): Offer => ({ retailer: 'PSA', price, inStock: true, checkedAt: '2026-12-01T00:00:00.000Z', ...more });
+const fitPart = (id: string, k: number, offer: Offer | number | null = 100, more: Partial<Part> = {}): Part =>
+  ({ id, slot: id.split('-')[0], brand: 'Acme', name: id, specs: [], offers: offer === null ? [] : [typeof offer === 'number' ? readPrice(offer) : offer], ...more, attrs: { k, ...more.attrs } });
+type FitRule = (b: Build, place?: Placement, other?: ReadonlySet<string>) => Issue[];
+const clash = (...slots: string[]): Issue => ({ severity: 'error', slots, message: `${slots.join(' and ')} differ` });
+/** A conflict for each pair of filled slots whose parts don't have the same `k`. */
+const pairs = (...of: [string, string][]): FitRule => (b) => of.filter(([x, y]) => b[x] && b[y] && b[x]!.attrs.k !== b[y]!.attrs.k).map(([x, y]) => clash(x, y));
+const fitPlatform = (parts: Part[], rules: FitRule, more: Partial<Platform> = {}) =>
+  ({ id: 'made-up', slots: [...new Set(parts.map((x) => x.slot))].map((id) => ({ id, name: id })), parts, rules, ...more }) as unknown as Platform;
+/** What the search changes, as part ids, when `option` goes into a build of `chosen`. Null when it has no fix. */
+const fitIds = (p: Platform, chosen: string[], option: string, owned: Partial<typeof NOTHING_OWNED> = {}, place: Placement = {}) => {
+  const find = (id: string) => p.parts.find((x) => x.id === id)!;
+  const b: Build = Object.fromEntries(chosen.map((id) => [find(id).slot, find(id)]));
+  return findFit(p, b, place, { ...NOTHING_OWNED, ...owned }, find(option))?.changes.map((c) => c.to.id) ?? null;
+};
+const A1 = fitPart('a-1', 1);
+const A2 = fitPart('a-2', 2);
+const B1 = fitPart('b-1', 1);
+
+test('make it fit: fewest changes comes before everything else', () => {
+  // One change to a dear, sold-out part with a Check, or two changes to cheap parts in stock.
+  const p = fitPlatform([A1, A2, B1, fitPart('b-cheap', 2, 1, { attrs: { needs: true } }), fitPart('b-dear', 2, readPrice(900, { inStock: false }), { brand: 'Other', attrs: { warn: true } }), fitPart('c-1', 1, 1), fitPart('c-2', 2, 1)],
+    (b) => [...pairs(['a', 'b'])(b), ...(b.b?.attrs.needs && b.c?.attrs.k !== 2 ? [clash('b', 'c')] : []), ...(b.b?.attrs.warn ? [{ severity: 'warn' as const, slots: ['b'], message: 'check' }] : [])]);
+  assert.deepEqual(fitIds(p, ['a-1', 'b-1', 'c-1'], 'a-2'), ['b-dear']);
+});
+
+test('make it fit: then fewest new Checks, not counting one the build already shows', () => {
+  const warns: FitRule = (b) => [...pairs(['a', 'b'])(b), ...(b.b?.attrs.warn ? [{ severity: 'warn' as const, slots: ['b'], message: String(b.b.attrs.warn) }] : [])];
+  const modelOf = (b: Build) => ({ name: String(b.b?.attrs.model ?? '') });
+  // The one without a Check loses on every later point: another model, no price, another brand, listed last.
+  const clean = fitPart('b-clean', 2, null, { brand: 'Other', attrs: { model: 'M2' } });
+  assert.deepEqual(fitIds(fitPlatform([A1, A2, B1, fitPart('b-check', 2, 1, { attrs: { warn: 'new' } }), clean], warns, { modelOf }), ['a-1', 'b-1'], 'a-2'), ['b-clean']);
+  const old = fitPart('b-1', 1, 100, { attrs: { warn: 'already there' } });
+  assert.deepEqual(fitIds(fitPlatform([A1, A2, old, fitPart('b-same', 2, 1, { attrs: { warn: 'already there' } }), clean], warns), ['a-1', 'b-1'], 'a-2'), ['b-same']);
+  // A Heads Up isn't a Check: it's neither counted nor handed back as one.
+  const notes: FitRule = (b) => [...warns(b), ...(b.b?.attrs.note ? [{ severity: 'info' as const, slots: ['b'], message: 'note' }] : [])];
+  const p = fitPlatform([A1, A2, B1, fitPart('b-dear', 2, 50), fitPart('b-note', 2, 1, { attrs: { note: true } })], notes);
+  assert.deepEqual(fitIds(p, ['a-1', 'b-1'], 'a-2'), ['b-note']);
+  assert.deepEqual(findFit(p, { a: A1, b: B1 }, {}, NOTHING_OWNED, A2)!.newChecks, []);
+  const only = fitPlatform([A1, A2, old, fitPart('b-2', 2, 1, { attrs: { warn: 'new' } })], warns);
+  assert.deepEqual(findFit(only, { a: A1, b: old }, {}, NOTHING_OWNED, A2)!.newChecks.map((i) => i.message), ['new']);
+});
+
+test('make it fit: then a model the option is made for, then the build\'s own model, whatever is in stock', () => {
+  const modelOf = (b: Build) => (b.b?.attrs.model ? { id: String(b.b.attrs.model), name: String(b.b.attrs.model) } : undefined);
+  const inModel = (id: string, k: number, offer: Offer | number | null, brand = 'Acme') => fitPart(id, k, offer, { brand, attrs: { model: id.slice(2, 4) } });
+  // The option is listed for these models. Anything not named here is on every model's list.
+  const models = (listed: Record<string, string[]>) => ['m1', 'm2', 'm3'].map((id) => ({ id, parts: (x: Part) => !listed[x.id] || listed[x.id].includes(id) })) as unknown as Platform['models'];
+  const soldOut = readPrice(900, { inStock: false });
+  const [m1, m2, m3] = [inModel('b-m1x', 2, soldOut, 'Other'), inModel('b-m2x', 2, 50), inModel('b-m3x', 2, 1)];
+  const pickedFor = (listed: string[] | undefined, own: string, ...of: Part[]) =>
+    fitIds(fitPlatform([A1, A2, inModel(`b-${own}`, 1, 100), ...of], pairs(['a', 'b']), { modelOf, models: models(listed ? { 'a-2': listed } : {}) }), ['a-1', `b-${own}`], 'a-2');
+  // Like a G17 frame, listed for the G17 and the G34, on a G26 build: the G17, sold out or not.
+  assert.deepEqual(pickedFor(['m1', 'm2'], 'm3', m3, m2, m1), ['b-m1x']);
+  assert.deepEqual(pickedFor(['m1', 'm2'], 'm3', m3, m2), ['b-m2x']);
+  // On a build that's already one of its models, that one stays.
+  assert.deepEqual(pickedFor(['m1', 'm2'], 'm2', m1, m3, inModel('b-m2x', 2, null, 'Other')), ['b-m2x']);
+  // An option every model lists says nothing, so the build keeps its own.
+  assert.deepEqual(pickedFor(undefined, 'm1', m3, m2, m1), ['b-m1x']);
+  assert.deepEqual(pickedFor(['m1', 'm2', 'm3'], 'm1', m3, m2, m1), ['b-m1x']);
+  // Even when its own is a mix that isn't one of the models, like a G47 slide on a G19 frame.
+  const mixed = (b: Build) => (b.b?.attrs.model === 'mx' ? { name: 'mix' } : modelOf(b));
+  assert.deepEqual(fitIds(fitPlatform([A1, A2, inModel('b-mx', 1, 1), m3, inModel('b-mxx', 2, soldOut)], pairs(['a', 'b']), { modelOf: mixed, models: models({}) }), ['a-1', 'b-mx'], 'a-2'), ['b-mxx']);
+  // The build's own model is the one before the option went in, not the mismatch the option makes.
+  const matched = (b: Build) => (b.a?.attrs.k === b.b?.attrs.k ? modelOf(b) : { name: 'mismatch' });
+  assert.deepEqual(fitIds(fitPlatform([A1, A2, inModel('b-m2', 1, 1), inModel('b-m1x', 2, 1), inModel('b-m2x', 2, soldOut)], pairs(['a', 'b']), { modelOf: matched, models: models({ 'a-2': ['m1', 'm2'] }) }), ['a-1', 'b-m2'], 'a-2'), ['b-m2x']);
+  // A new Check still counts for more than any model.
+  const warned = inModel('b-m1x', 2, 1);
+  const p = fitPlatform([A1, A2, inModel('b-m1', 1, 1), warned, m3], (b) => [...pairs(['a', 'b'])(b), ...(b.b === warned ? [{ severity: 'warn' as const, slots: ['b'], message: 'check' }] : [])], { modelOf, models: models({ 'a-2': ['m1'] }) });
+  assert.deepEqual(fitIds(p, ['a-1', 'b-m1'], 'a-2'), ['b-m3x']);
+});
+
+test('make it fit: a platform that names models without listing parts for them keeps the build\'s own', () => {
+  const modelOf = (b: Build) => (b.b?.attrs.model ? { name: String(b.b.attrs.model) } : undefined);
+  const parts = [A1, A2, fitPart('b-1', 1, 100, { attrs: { model: 'M1' } }), fitPart('b-other', 2, 1, { attrs: { model: 'M2' } }), fitPart('b-same', 2, null, { brand: 'Other', attrs: { model: 'M1' } })];
+  assert.deepEqual(fitIds(fitPlatform(parts, pairs(['a', 'b']), { modelOf }), ['a-1', 'b-1'], 'a-2'), ['b-same']);
+  // A platform without models skips this.
+  assert.deepEqual(fitIds(fitPlatform(parts, pairs(['a', 'b'])), ['a-1', 'b-1'], 'a-2'), ['b-other']);
+});
+
+test('make it fit: then the surest price, a live or hand-checked one before an estimate, a sold-out part and one with no price', () => {
+  // Each is dearer than the ones after it, and listed after them.
+  const live = fitPart('b-live', 2, 900, { brand: 'Other' });
+  const estimate = fitPart('b-estimate', 2, { retailer: 'PSA', price: 500, inStock: true }, { brand: 'Other' });
+  const soldOut = fitPart('b-soldout', 2, readPrice(100, { inStock: false }), { brand: 'Other' });
+  const none = fitPart('b-none', 2, null);
+  const best = (...of: Part[]) => fitIds(fitPlatform([A1, A2, B1, ...of], pairs(['a', 'b'])), ['a-1', 'b-1'], 'a-2');
+  assert.deepEqual(best(none, soldOut, estimate, live), ['b-live']);
+  assert.deepEqual(best(none, soldOut, estimate), ['b-estimate']);
+  assert.deepEqual(best(none, soldOut), ['b-soldout']);
+  assert.deepEqual(best(none), ['b-none']);
+  // A price checked by hand is as good as a live one, so the total decides.
+  const byHand = fitPart('b-hand', 2, { retailer: 'PSA', price: 800, inStock: true, basis: 'list', asOf: '2026-12-01' });
+  assert.deepEqual(best(live, byHand), ['b-hand']);
+  // An estimate nobody has read the stock of is an estimate, not sold out.
+  const unread = fitPart('b-unread', 2, { retailer: 'PSA', price: 950, inStock: false });
+  assert.deepEqual(best(soldOut, unread), ['b-unread']);
+});
+
+test('make it fit: with several changes, the least sure part decides', () => {
+  // Two estimates, or a live price beside a sold-out part.
+  const guess = (price: number): Offer => ({ retailer: 'PSA', price, inStock: true });
+  const p = fitPlatform([A1, fitPart('a-2', 0), B1, fitPart('c-1', 1), fitPart('b-live', 3, 1), fitPart('c-soldout', 3, readPrice(1, { inStock: false })), fitPart('b-guess', 4, guess(900)), fitPart('c-guess', 4, guess(900))],
+    (b) => [...(b.a?.attrs.k === 0 && b.b?.attrs.k === 1 ? [clash('a', 'b')] : []), ...pairs(['b', 'c'])(b)]);
+  assert.deepEqual(fitIds(p, ['a-1', 'b-1', 'c-1'], 'a-2'), ['b-guess', 'c-guess']);
+});
+
+test('make it fit: then the lowest total, where a part with no price never makes a total lower', () => {
+  const p = (...of: Part[]) => fitPlatform([A1, A2, B1, ...of], pairs(['a', 'b']));
+  assert.deepEqual(fitIds(p(fitPart('b-dear', 2, 50.01), fitPart('b-cheap', 2, 50, { brand: 'Other' })), ['a-1', 'b-1'], 'a-2'), ['b-cheap']);
+  // One part without a price and a dear one, or two without a price, which would add up to nothing.
+  const both = fitPlatform([A1, fitPart('a-2', 0), B1, fitPart('c-1', 1), fitPart('b-none', 3, null), fitPart('c-none', 3, null), fitPart('b-unpriced', 4, null), fitPart('c-priced', 4, 900)],
+    (b) => [...(b.a?.attrs.k === 0 && b.b?.attrs.k === 1 ? [clash('a', 'b')] : []), ...pairs(['b', 'c'])(b)]);
+  assert.deepEqual(fitIds(both, ['a-1', 'b-1', 'c-1'], 'a-2'), ['b-unpriced', 'c-priced']);
+});
+
+test('make it fit: then parts that keep their brand, then the catalog\'s own order', () => {
+  const p = (...of: Part[]) => fitPlatform([A1, A2, B1, ...of], pairs(['a', 'b']));
+  const [other, same, third] = [fitPart('b-other', 2, 50, { brand: 'Other' }), fitPart('b-same', 2, 50), fitPart('b-third', 2, 50)];
+  assert.deepEqual(fitIds(p(other, same, third), ['a-1', 'b-1'], 'a-2'), ['b-same']);
+  assert.deepEqual(fitIds(p(third, other, same), ['a-1', 'b-1'], 'a-2'), ['b-third']);
+  // Totals are compared to the cent: 0.1 + 0.2 is no dearer than 0.3.
+  const cents = fitPlatform([fitPart('a-1', 1, 0), fitPart('a-2', 0, 0), B1, fitPart('c-1', 1), fitPart('b-x', 3, 0.1), fitPart('c-x', 3, 0.2), fitPart('b-y', 4, 0.3), fitPart('c-y', 4, 0, { brand: 'Other' })],
+    (b) => [...(b.a?.attrs.k === 0 && b.b?.attrs.k === 1 ? [clash('a', 'b')] : []), ...pairs(['b', 'c'])(b)]);
+  assert.deepEqual(fitIds(cents, ['a-1', 'b-1', 'c-1'], 'a-2'), ['b-x', 'c-x']);
+  // The platform's own slot order counts first, not the order a conflict names the slots in.
+  const either = fitPlatform([A1, A2, B1, fitPart('c-1', 1), fitPart('c-2', 2), fitPart('b-2', 2)], (b) => (b.a?.attrs.k === 2 && b.b?.attrs.k !== 2 && b.c?.attrs.k !== 2 ? [clash('c', 'b', 'a')] : []));
+  assert.deepEqual(fitIds(either, ['a-1', 'b-1', 'c-1'], 'a-2'), ['b-2']);
+  const matched = fitPlatform([A1, fitPart('a-2', 0), B1, fitPart('b-p', 3), fitPart('b-q', 4), fitPart('c-1', 1), fitPart('c-q', 4), fitPart('c-p', 3)],
+    (b) => (b.a?.attrs.k === 0 && (b.b?.attrs.k === 1 || b.b?.attrs.k !== b.c?.attrs.k) ? [clash('c', 'b', 'a')] : []));
+  assert.deepEqual(fitIds(matched, ['a-1', 'b-1', 'c-1'], 'a-2'), ['b-p', 'c-p']);
+});
+
+test('make it fit: past the limit on rule checks there is no answer, even when one was already found', () => {
+  // b-0 with c-0 is the first pair tried, so an answer turns up at once; the rest of that round is what runs over.
+  const many = (n: number) => fitPlatform([A1, fitPart('a-2', 0), B1, fitPart('c-1', 1), ...Array.from({ length: n }, (_, i) => fitPart(`b-n${i}`, 10 + i)), ...Array.from({ length: n }, (_, i) => fitPart(`c-n${i}`, 10 + i))],
+    (b) => [...(b.a?.attrs.k === 0 && b.b?.attrs.k === 1 ? [clash('a', 'b')] : []), ...pairs(['b', 'c'])(b)]);
+  const run = (n: number) => {
+    let checks = 0;
+    const p = many(n);
+    const ids = fitIds({ ...p, rules: (...a) => { checks += 1; return p.rules(...a); } }, ['a-1', 'b-1', 'c-1'], 'a-2');
+    return { ids, checks };
+  };
+  // Two checks to start with, one for each b, one for each pair of b and c.
+  assert.deepEqual(run(38), { ids: ['b-n0', 'c-n0'], checks: 2 + 38 + 38 * 38 });
+  assert.deepEqual(run(39), { ids: null, checks: FIT_MAX_CHECKS });
+  // The same two changes in either order are checked once, and a conflict nothing may clear ends the search straight away.
+  const count = (parts: Part[], rules: FitRule, chosen: string[], owned = {}) => {
+    let checks = 0;
+    return [fitIds(fitPlatform(parts, (...a) => { checks += 1; return rules(...a); }), chosen, 'a-2', owned), checks];
+  };
+  const parts = [A1, A2, B1, fitPart('b-2', 2), fitPart('c-1', 1), fitPart('c-2', 2)];
+  assert.deepEqual(count(parts, (b) => (b.a?.attrs.k === 2 && (b.b?.attrs.k !== 2 || b.c?.attrs.k !== 2) ? [clash('b', 'c', 'a')] : []), ['a-1', 'b-1', 'c-1']), [['b-2', 'c-2'], 2 + 2 + 1]);
+  assert.deepEqual(count(parts, pairs(['a', 'b'], ['a', 'c']), ['a-1', 'b-1', 'c-1'], { owned: new Set(['c']) }), [null, 2]);
+});
+
+test('make it fit: three changes is the most, and a chain of four gets no fix', () => {
+  const chain = (...slots: string[]) => fitPlatform(slots.flatMap((s) => [fitPart(`${s}-1`, 1), fitPart(`${s}-2`, 2)]), pairs(...slots.slice(1).map((s, i) => [slots[i], s] as [string, string])));
+  assert.deepEqual(fitIds(chain('a', 'b', 'c', 'd'), ['a-1', 'b-1', 'c-1', 'd-1'], 'a-2'), ['b-2', 'c-2', 'd-2']);
+  assert.equal(fitIds(chain('a', 'b', 'c', 'd', 'e'), ['a-1', 'b-1', 'c-1', 'd-1', 'e-1'], 'a-2'), null);
+});
+
+test('make it fit: an empty slot is filled only when a conflict names it, and clears conflicts the build already had', () => {
+  const needs: FitRule = (b) => (b.a?.attrs.k === 2 && b.b?.attrs.k !== 2 ? [clash('a', 'b')] : []);
+  const p = fitPlatform([A1, A2, B1, fitPart('b-2', 2), fitPart('c-1', 1)], needs);
+  assert.deepEqual(fitIds(p, ['a-1'], 'a-2'), ['b-2']);
+  assert.equal(findFit(p, { a: A1 }, {}, NOTHING_OWNED, A2)!.changes[0].from, undefined);
+  // c and d clash before the option goes in: that has to clear too.
+  const two = fitPlatform([A1, A2, B1, fitPart('b-2', 2), fitPart('c-1', 1), fitPart('d-1', 1), fitPart('d-2', 2)], pairs(['a', 'b'], ['c', 'd']));
+  assert.deepEqual(fitIds(two, ['a-1', 'b-1', 'c-1', 'd-2'], 'a-2'), ['b-2', 'd-1']);
+});
+
+test('make it fit: an option with no conflict of its own gets no fix, whatever else is wrong with the build', () => {
+  const parts = [A1, A2, fitPart('c-1', 1), fitPart('d-1', 1), fitPart('d-2', 2)];
+  assert.equal(fitIds(fitPlatform(parts, pairs(['c', 'd'])), ['a-1', 'c-1', 'd-2'], 'a-2'), null);
+  // Nor one whose conflict names only other parts, like a barrel too long for the rifle case: its card shows none.
+  assert.equal(fitIds(fitPlatform(parts, (b) => (b.a?.attrs.k === 2 && b.d?.attrs.k === 1 ? [clash('d')] : [])), ['a-1', 'd-1'], 'a-2'), null);
+});
+
+test('make it fit: a conflict nothing may clear ends the search, even where another change would have cleared it too', () => {
+  // Like a 3" Hellcat with a muzzle device: that conflict names only the pistol, though the barrel the Pro slide needs would clear it.
+  const p = fitPlatform([fitPart('pistol-1', 1, 100, { serialized: true }), fitPart('muzzle-1', 1), fitPart('slide-2', 2), fitPart('barrel-2', 2)],
+    (b) => [...(b.muzzle && !b.barrel ? [clash('muzzle', 'pistol')] : []), ...(b.slide && !b.barrel ? [clash('slide', 'barrel')] : [])]);
+  assert.deepEqual(fitIds(p, ['pistol-1'], 'slide-2'), ['barrel-2']);
+  assert.equal(fitIds(p, ['pistol-1', 'muzzle-1'], 'slide-2', { owned: new Set(['muzzle']) }), null);
+});
+
+test('make it fit: made-up barrels, slides and magazines keep their cartridge', () => {
+  const of = (id: string, k: number, price: number, attrs: Part['attrs']) => fitPart(id, k, price, { attrs });
+  const swap = (attrs: Part['attrs'], ...to: Part[]) => fitIds(fitPlatform([A1, A2, of('barrel-1', 1, 100, attrs), ...to], pairs(['a', 'barrel'])), ['a-1', 'barrel-1'], 'a-2');
+  const [blk, wylde, nato] = [of('barrel-blk', 2, 1, { caliber: '.300 BLK' }), of('barrel-wylde', 2, 500, { caliber: '.223 Wylde' }), of('barrel-nato', 2, 900, { caliber: '5.56' })];
+  assert.deepEqual(swap({ caliber: '5.56' }, blk, nato), ['barrel-nato'], 'the search goes on to one that keeps it');
+  assert.equal(swap({ caliber: '5.56' }, blk), null);
+  assert.deepEqual(swap({ caliber: '5.56' }, blk, wylde), ['barrel-wylde']);
+  assert.deepEqual(swap({ caliber: '.223 Wylde' }, blk, nato), ['barrel-nato']);
+  assert.equal(swap({ caliber: '6.5 Grendel' }, of('barrel-arc', 2, 1, { caliber: '6mm ARC' })), null, 'the same bolt, but not the same cartridge');
+  assert.equal(swap({ caliber: '5.56' }, of('barrel-unsaid', 2, 1, {})), null, 'one that doesn\'t say');
+  // A conversion barrel fits the 10mm slide and fires .40.
+  assert.equal(swap({ cal: '10mm', fires: '10mm' }, of('barrel-40', 2, 1, { cal: '10mm', fires: '40' })), null);
+  // The same goes for a slide or a magazine.
+  assert.equal(fitIds(fitPlatform([A1, A2, of('slide-1', 1, 1, { cal: '10mm' }), of('slide-2', 2, 1, { cal: '45' })], pairs(['a', 'slide'])), ['a-1', 'slide-1'], 'a-2'), null);
+  // An empty barrel slot is filled only by one that names no cartridge, on platforms with just the one.
+  const empty = (attrs: Part['attrs']) => fitIds(fitPlatform([A1, A2, of('barrel-2', 2, 1, attrs)], (b) => (b.a?.attrs.k === 2 && !b.barrel ? [clash('a', 'barrel')] : [])), ['a-1'], 'a-2');
+  assert.equal(empty({ caliber: '5.56' }), null);
+  assert.deepEqual(empty({}), ['barrel-2']);
+  // Picking a barrel picks the cartridge, so the rest may follow it.
+  const picked = fitPlatform([of('barrel-1', 1, 1, { cal: '10mm' }), of('barrel-2', 2, 1, { cal: '45' }), of('slide-1', 1, 1, { cal: '10mm' }), of('slide-2', 2, 1, { cal: '45' })], pairs(['barrel', 'slide']));
+  assert.deepEqual(fitIds(picked, ['barrel-1', 'slide-1'], 'barrel-2'), ['slide-2']);
+});
+
+test('make it fit: no handguard is offered that would move a light put on the rail by hand', () => {
+  const guard = (id: string, k: number, price: number, attrs: Part['attrs']) => fitPart(`handguard-${id}`, k, price, { attrs });
+  const light = fitPart('light-1', 1, 100, { attrs: { len: 3 } });
+  const [long, short, pic] = [guard('long', 2, 900, { length: 15 }), guard('short', 2, 1, { length: 7 }), guard('pic', 2, 1, { length: 15, interface: 'pic' })];
+  const swap = (place: Placement, ...to: Part[]) => fitIds(fitPlatform([A1, A2, light, guard('1', 1, 100, { length: 15 }), ...to], pairs(['a', 'handguard'])), ['a-1', 'light-1', 'handguard-1'], 'a-2', {}, place);
+  const out: Placement = { light: { side: 'right', at: 10 } };
+  assert.deepEqual(swap(out, short, long), ['handguard-long'], 'another one leaves it where it is');
+  assert.equal(swap(out, short), null, 'it would slide back');
+  assert.equal(swap(out, pic), null, 'it would snap to other slots');
+  assert.deepEqual(swap({}, short, long), ['handguard-short'], 'nobody put it there by hand');
+  assert.deepEqual(swap({ light: { side: 'right', at: 0.4 } }, short, long), ['handguard-short'], 'it stays put near the receiver');
+  assert.deepEqual(swap({ laser: { side: 'right', at: 10 } }, short, long), ['handguard-short'], 'a place left over from a part that isn\'t there');
+  // With no handguard yet the rail is drawn 15" long on an AR-10 and 13.5" on the others.
+  const add = (id: string) => fitIds(fitPlatform([A1, A2, light, long], (b) => (b.a?.attrs.k === 2 && !b.handguard ? [clash('a', 'handguard')] : []), { id }), ['a-1', 'light-1'], 'a-2', {}, { light: { side: 'right', at: 11.8 } });
+  assert.deepEqual(add('ar10'), ['handguard-long']);
+  assert.equal(add('ar15'), null);
+});
+
+test('make it fit: made-up parts that may not change, so there is no fix', () => {
+  const b2 = fitPart('b-2', 2);
+  const p = fitPlatform([A1, A2, B1, b2], pairs(['a', 'b']));
+  assert.deepEqual(fitIds(p, ['a-1', 'b-1'], 'a-2'), ['b-2']);
+  assert.equal(fitIds(p, ['a-1', 'b-1'], 'a-2', { owned: new Set(['b']) }), null);
+  const needs = fitPlatform([A1, A2, B1, b2], (b, _place, other) => (b.a?.attrs.k === 2 && b.b?.attrs.k !== 2 ? [clash('a', 'b')] : other?.has('a') ? [clash('a')] : []));
+  assert.equal(fitIds(needs, ['a-1'], 'a-2', { other: new Set(['b']) }), null);
+  // The option's own slot may be marked: picking the option replaces what was there.
+  assert.deepEqual(fitIds(p, ['a-1', 'b-1'], 'a-2', { owned: new Set(['a']) }), ['b-2']);
+  assert.deepEqual(fitIds(needs, ['b-1'], 'a-2', { other: new Set(['a']) }), ['b-2']);
+  // The rules are told about own parts and places all the way through.
+  const told = fitPlatform([A1, A2, B1, b2], (b, place, other) => [...pairs(['a', 'b'])(b), ...(b.b?.attrs.k === 2 && !(other?.has('d') && place?.light?.at === 2) ? [clash('b')] : [])]);
+  assert.deepEqual(fitIds(told, ['a-1', 'b-1'], 'a-2', { other: new Set(['d']) }, { light: { side: 'left', at: 2 } }), ['b-2']);
+  // The part already picked isn't an option, conflict or not.
+  assert.equal(fitIds(p, ['a-2', 'b-1'], 'a-2'), null);
+  assert.equal(fitIds(fitPlatform([A1, A2, fitPart('b-1', 1, 100, { serialized: true }), b2], pairs(['a', 'b'])), ['a-1', 'b-1'], 'a-2'), null);
+  assert.equal(fitIds(fitPlatform([A1, A2, B1, fitPart('b-2', 2, 100, { serialized: true })], pairs(['a', 'b'])), ['a-1', 'b-1'], 'a-2'), null);
+});
+
+test('make it fit: overlapping accessories are left to be dragged, but one that clashes with another part may be swapped', () => {
+  const rail = fitPlatform([fitPart('light-1', 1), fitPart('light-2', 2), fitPart('laser-1', 1), fitPart('laser-2', 2), fitPart('handguard-1', 1), fitPart('handguard-2', 2)], pairs(['light', 'laser'], ['handguard', 'light']));
+  assert.equal(fitIds(rail, ['light-1', 'laser-1'], 'light-2'), null);
+  assert.deepEqual(fitIds(rail, ['light-1', 'handguard-1'], 'handguard-2'), ['light-2']);
+  // Swapping the light would then overlap the laser, and that's a stop too.
+  assert.equal(fitIds(rail, ['light-1', 'laser-1', 'handguard-1'], 'handguard-2'), null);
+});
+
+test('make it fit: a stock is never swapped for a brace, or a brace for a stock', () => {
+  const of = (id: string, k: number, price: number) => fitPart(id, k, price, { attrs: { brace: id.includes('brace') } });
+  const p = (...more: Part[]) => fitPlatform([A1, A2, of('stock-1', 1, 100), of('stock-brace1', 1, 100), ...more], pairs(['a', 'stock']));
+  const [stock, brace] = [of('stock-2', 2, 900), of('stock-brace2', 2, 900)];
+  const [cheapStock, cheapBrace] = [of('stock-3', 2, 1), of('stock-brace3', 2, 1)];
+  assert.deepEqual(fitIds(p(cheapBrace, stock), ['a-1', 'stock-1'], 'a-2'), ['stock-2']);
+  assert.deepEqual(fitIds(p(cheapStock, brace), ['a-1', 'stock-brace1'], 'a-2'), ['stock-brace2']);
+  assert.equal(fitIds(p(cheapBrace), ['a-1', 'stock-1'], 'a-2'), null);
+  assert.equal(fitIds(p(cheapStock), ['a-1', 'stock-brace1'], 'a-2'), null);
+});
+
+test('make it fit: a fix never adds, removes or rewords a legal notice', () => {
+  const notice = (message: string, ...slots: string[]): Issue => ({ severity: 'warn', slots, message, legal: true });
+  const parts = (more: Partial<Part>) => [A1, A2, fitPart('b-1', 1, 100, { attrs: { law: 'one' } }), fitPart('b-2', 2, 1, more), fitPart('c-1', 1)];
+  // A notice about c that depends on b, so b itself isn't named by it.
+  const rules: FitRule = (b) => [...pairs(['a', 'b'])(b), ...(b.b?.attrs.law ? [notice(String(b.b.attrs.law), 'c')] : [])];
+  const from = ['a-1', 'b-1', 'c-1'];
+  assert.deepEqual(fitIds(fitPlatform(parts({ attrs: { law: 'one' } }), rules), from, 'a-2'), ['b-2'], 'the same notice before and after');
+  assert.equal(fitIds(fitPlatform(parts({}), rules), from, 'a-2'), null, 'removed');
+  assert.equal(fitIds(fitPlatform(parts({ attrs: { law: 'two' } }), rules), from, 'a-2'), null, 'reworded');
+  const plain = parts({ attrs: { law: 'one' } }).map((x) => (x.id === 'b-1' ? B1 : x));
+  assert.equal(fitIds(fitPlatform(plain, rules), from, 'a-2'), null, 'added');
+  // A part a notice names stays, and an option that brings one, or that one names, gets no fix.
+  const law = (when: (b: Build) => boolean, ...slots: string[]): FitRule => (b) => [...pairs(['a', 'b'])(b), ...(when(b) ? [notice('law', ...slots)] : [])];
+  const p = (rule: FitRule) => fitPlatform([A1, A2, B1, fitPart('b-2', 2), fitPart('c-1', 1)], rule);
+  assert.deepEqual(fitIds(p(law(() => true, 'c')), from, 'a-2'), ['b-2']);
+  assert.equal(fitIds(p(law(() => true, 'b')), from, 'a-2'), null, 'names the part that would change');
+  assert.equal(fitIds(p(law((b) => b.a?.attrs.k === 1, 'b')), from, 'a-2'), null, 'names it until the option goes in');
+  assert.equal(fitIds(p(law((b) => b.a?.attrs.k === 2, 'c')), from, 'a-2'), null, 'brought by the option');
+  assert.equal(fitIds(p(law(() => true, 'a')), from, 'a-2'), null, 'names the option');
 });
