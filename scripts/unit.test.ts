@@ -17257,3 +17257,42 @@ test('Compare: on phones the chooser\'s chips start under its heading and still 
   const wide = css.indexOf('\n.cmp-chooser .filters { margin: 6px 0 4px; }\n');
   assert.ok(wide >= 0 && wide < at, 'the wide rule, before the phone block');
 });
+
+/**
+ * Home's platform rows (2026-12-21, owner's choice): on desktop the rifles fill one row and the pistols run four to a row,
+ * all one size. Counted from the catalog, so a new platform that would sit alone in a row fails here and needs a new layout
+ * choice. It reads no prices.
+ */
+test('Home: no desktop row of platform tiles holds a single tile, and the phone and tablet columns are as they were', () => {
+  const { css, parse, declsOf } = appRules();
+  const span = (rules: ReturnType<typeof cssRules>, family: string) => {
+    const own = declsOf(rules, `.tile-grid.${family} .tile`);
+    assert.equal(own.length, 1, `${family}: one rule sets its width`);
+    return Number(own[0].match(/^grid-column: span (\d+)$/)![1]);
+  };
+  const head = '@media (max-width: 899px) {';
+  const at = css.indexOf(`\n${head}\n  .hero-row {`);
+  assert.ok(at >= 0, 'the block for 899px and below');
+  // Desktop: the rules outside every @media block, all of them before the narrow one, so that one wins below 900px.
+  assert.ok(css.indexOf('\n.tile-grid {') < at);
+  const top = parse(css.slice(css.indexOf('\n.tile-grid {'), css.indexOf('\n.tile {')));
+  const columns = Number(declsOf(top, '.tile-grid').find((d) => d.startsWith('grid-template-columns'))!.match(/^grid-template-columns: repeat\((\d+), minmax\(0, 1fr\)\)$/)![1]);
+  const rowsOf = (family: 'Rifle' | 'Pistol') => {
+    const perRow = columns / span(top, family.toLowerCase());
+    assert.ok(Number.isInteger(perRow), `${family}: a full row leaves no gap`);
+    let left = PLATFORMS.filter((p) => p.family === family).length;
+    const rows: number[] = [];
+    for (; left > 0; left -= perRow) rows.push(Math.min(left, perRow));
+    assert.ok(!rows.includes(1), `${family}: rows of ${rows.join(' + ')} leave a tile alone; pick a new layout`);
+    return { perRow, rows };
+  };
+  assert.deepEqual(rowsOf('Rifle'), { perRow: 3, rows: [3] });
+  assert.equal(rowsOf('Pistol').perRow, 4);
+  // 899px and below: two columns, a rifle across both and a pistol in each.
+  const narrow = parse(mediaBlock(css.slice(at), head)!);
+  assert.deepEqual(declsOf(narrow, '.tile-grid'), ['grid-template-columns: 1fr 1fr']);
+  assert.equal(span(narrow, 'rifle'), 2);
+  assert.equal(span(narrow, 'pistol'), 1);
+  // Nowhere else sets a tile's width.
+  for (const family of ['rifle', 'pistol']) assert.equal(css.split(`.tile-grid.${family} .tile {`).length - 1, 2, family);
+});
