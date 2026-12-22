@@ -83,8 +83,11 @@ a { color: var(--blue); }
 .site-main:focus { outline: none; }
 
 .site { min-height: 100vh; display: flex; flex-direction: column; }
-/* The pre-built home page (scripts/prerender-home.tsx) stays hidden when the address opens another page. */
-.app-route .site[data-prebuilt] { display: none; }
+/* When the address opens another page, only the pre-built home page's header shows until the app draws that page
+   (ROUTE_SCRIPT in src/config.ts). Its links to the app's own pages wait for the app: on a shared link the builder opens
+   whatever the hash says. The skip link is hidden too, as its #main would open Home. */
+.app-route .site[data-prebuilt] > :not(.site-header) { display: none; }
+.app-route .site[data-prebuilt] .nav-link[href^="#"] { pointer-events: none; }
 .site-main { flex: 1; padding-bottom: 48px; }
 .wrap { width: 100%; max-width: 1240px; margin: 0 auto; padding: 0 16px; }
 @media (min-width: 720px) { .wrap { padding: 0 28px; } }
