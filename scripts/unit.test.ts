@@ -17622,8 +17622,12 @@ test('make it fit: the limit on rule checks costs hardly any starter option its 
   assert.equal(FIT_MAX_CHECKS, 1500);
   // None reaches it today (710 at most, 2026-12-21). A few may as the catalog grows, which only means no offer on those.
   const runs = fromStarters();
-  const over = runs.filter((r) => r.checks >= FIT_MAX_CHECKS).map((r) => r.at);
-  assert.ok(over.length <= runs.length / 50, `${over.length} of ${runs.length} options run out of rule checks (${over.slice(0, 3).join('; ')}). The catalog has outgrown FIT_MAX_CHECKS in src/makeFit.ts: raise it, after timing a picker opening on a slowed-down phone.`);
+  // Counted for each platform, so a small one can't lose all of its fixes among the others.
+  for (const p of PLATFORMS) {
+    const own = runs.filter((r) => r.p === p);
+    const over = own.filter((r) => r.checks >= FIT_MAX_CHECKS).map((r) => r.at);
+    assert.ok(over.length <= own.length / 50, `${p.id}: ${over.length} of ${own.length} options run out of rule checks (${over.slice(0, 3).join('; ')}). The catalog has outgrown FIT_MAX_CHECKS in src/makeFit.ts: raise it, after timing a picker opening on a slowed-down phone.`);
+  }
 });
 
 test('make it fit: trying everything finds no smaller fix', () => {
@@ -17944,4 +17948,336 @@ test('make it fit: a fix never adds, removes or rewords a legal notice', () => {
   assert.equal(fitIds(p(law((b) => b.a?.attrs.k === 1, 'b')), from, 'a-2'), null, 'names it until the option goes in');
   assert.equal(fitIds(p(law((b) => b.a?.attrs.k === 2, 'c')), from, 'a-2'), null, 'brought by the option');
   assert.equal(fitIds(p(law(() => true, 'a')), from, 'a-2'), null, 'names the option');
+});
+
+// ---- Make it fit: the offer in the picker (src/FitOffer.tsx; owner decisions and wording 2026-12-21) ----
+import * as Offering from '../src/FitOffer';
+
+const plainText = (html: string) => strip(html).replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, '&');
+const selOf = (b: Build): Selection => Object.fromEntries(Object.entries(b).filter(([, x]) => x).map(([s, x]) => [s, x!.id]));
+const ownedBy = (owned: string[] = [], other: string[] = []) => ({ owned: new Set(owned), other: new Set(other) });
+/** The opened offer for a made-up build, as text by line and as its tree. */
+const offerFor = (p: Platform, build: Build, option: Part, owned = ownedBy()) => {
+  const fit = findFit(p, build, {}, owned, option)!;
+  assert.ok(fit, 'a fix');
+  const applied: Fit[] = [];
+  const props = { platform: p, build, owned, option, fit, nameId: 'option-title-x', onApply: (f: Fit) => { applied.push(f); } };
+  const html = renderToStaticMarkup(createElement(Offering.FitDetails, props));
+  const lines = [...strip(html).matchAll(/<(p|li|button)\b[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => plainText(m[2]));
+  return { fit, applied, props, html, lines, tree: treeAfter(Offering.FitDetails, props) };
+};
+const NAMES: Record<string, string> = { a: 'Barrel', b: 'Gas tube', c: 'Recoil spring', sights: 'Iron sights', mag: 'Magazine' };
+const named = (p: Platform): Platform => ({ ...p, slots: p.slots.map((s) => ({ ...s, name: NAMES[s.id] ?? s.name })) });
+const B2 = (offer: Offer | number | null, more: Partial<Part> = {}) => fitPart('b-2', 2, offer, more);
+const CAVEAT = 'Checked against our fit rules only. Confirm fit with the makers before you buy.';
+
+test('make it fit offer: the approved words, one part and more', () => {
+  assert.deepEqual([1, 2, 3].map(Offering.clearLabel), ['Clear Conflicts by Changing 1 Other Part', 'Clear Conflicts by Changing 2 Other Parts', 'Clear Conflicts by Changing 3 Other Parts']);
+  assert.deepEqual([Drafts.changedText('Barrel', 1), Drafts.changedText('Gas tube', 2)], ['Changed the barrel and 1 other part.', 'Changed the gas tube and 2 other parts.']);
+  assert.equal(Offering.MAKE_CHANGES_LABEL, 'Make These Changes');
+  assert.equal(Offering.FIT_RULES_NOTE, CAVEAT);
+  const total = Offering.newTotalText;
+  assert.equal(total(853.4, 41, false), 'New total $853.40, $41.00 more than now');
+  assert.equal(total(771.4, -41, false), 'New total $771.40, $41.00 less than now');
+  assert.equal(total(812.4, 0, false), 'New total $812.40, same as now');
+  assert.equal(total(812.4, null, false), 'New total $812.40');
+  assert.deepEqual([[41], [-41], [0], [null]].map(([n]) => total(853.4, n, true)), ['New total to buy $853.40, $41.00 more than now', 'New total to buy $853.40, $41.00 less than now', 'New total to buy $853.40, same as now', 'New total to buy $853.40']);
+  assert.equal(Offering.modelText('G17 slide on a G19 frame'), 'Model: G17 slide on a G19 frame');
+  assert.equal(Offering.headsUpText(['Overgassed', 'Much louder beside you']), 'Heads Up: Overgassed, Much louder beside you');
+  const slot = (name: string) => ({ id: 'x', name }) as Platform['slots'][number];
+  assert.equal(Offering.ownPartText(slot('Barrel')), "Your own barrel isn't in our list, so its fit isn't checked.");
+  // A plural slot takes the words its row in the parts list already has.
+  assert.equal(Offering.ownPartText(slot('Iron sights')), "Your own iron sights (not in our list, so its fit isn't checked)");
+  // Each is marked as the owner's wording.
+  for (const [file, names] of [['src/FitOffer.tsx', ['clearLabel', 'MAKE_CHANGES_LABEL', 'FIT_RULES_NOTE', 'newTotalText', 'modelText', 'headsUpText', 'ownPartText']], ['src/draft.ts', ['changedText']]] as const) {
+    const src = readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+    for (const name of names) assert.match(src, new RegExp(`/\\*\\* Owner-approved wording \\(2026-12-21\\)\\.[^\\n]*\\*/\\nexport const ${name} = `), name);
+  }
+});
+
+test('make it fit offer: each part out and in, with its price and its label, then the total and its notes', () => {
+  const run = (to: Part, from: Part = B1) => offerFor(named(fitPlatform([A1, fitPart('a-2', 2, 140), from, to], pairs(['a', 'b']))), { a: A1, b: from }, fitPart('a-2', 2, 140));
+  const at = (offer: Offer | number | null) => run(B2(offer)).lines;
+  assert.deepEqual(at(105), ['Barrel: swap Acme a-1 ($100.00) for Acme a-2 ($140.00)', 'Gas tube: swap Acme b-1 ($100.00) for Acme b-2 ($105.00)', 'New total $245.00, $45.00 more than now', CAVEAT, 'Make These Changes']);
+  assert.equal(at(60)[2], 'New total $200.00, same as now');
+  assert.equal(at(50)[2], 'New total $190.00, $10.00 less than now');
+  // The labels the site has for prices, and the notes beside a total.
+  const estimate = at({ retailer: 'PSA', price: 20, inStock: true });
+  assert.equal(estimate[1], 'Gas tube: swap Acme b-1 ($100.00) for Acme b-2 ($20.00, Estimate)');
+  assert.deepEqual(estimate.slice(2, 4), ['New total $160.00, $40.00 less than now', '1 price is an estimate']);
+  assert.equal(at(readPrice(20, { inStock: false }))[1], 'Gas tube: swap Acme b-1 ($100.00) for Acme b-2 ($20.00, Out of Stock)');
+  assert.equal(at({ retailer: 'PSA', price: 20, inStock: true, basis: 'list', asOf: '2026-10-09' })[1], 'Gas tube: swap Acme b-1 ($100.00) for Acme b-2 ($20.00, List Price Oct 9)');
+  assert.equal(at(readPrice(20, { basis: 'from' }))[1], 'Gas tube: swap Acme b-1 ($100.00) for Acme b-2 (From $20.00)');
+  // No price, going in or out: nothing to compare the total with.
+  const none = at(null);
+  assert.equal(none[1], 'Gas tube: swap Acme b-1 ($100.00) for Acme b-2 (—)');
+  assert.deepEqual(none.slice(2, 4), ['New total $140.00', '1 part has no price']);
+  assert.deepEqual(run(B2(20), fitPart('b-1', 1, null)).lines.slice(1, 4), ['Gas tube: swap Acme b-1 (—) for Acme b-2 ($20.00)', 'New total $160.00', CAVEAT]);
+  // A serialized option says FFL, and an empty slot is filled.
+  const lower = fitPart('a-2', 2, 140, { serialized: true });
+  const p = named(fitPlatform([A1, lower, B2(105)], (b) => (b.a?.attrs.k === 2 && !b.b ? [clash('a', 'b')] : [])));
+  assert.deepEqual(offerFor(p, { a: A1 }, lower).lines.slice(0, 2), ['Barrel: swap Acme a-1 ($100.00) for Acme a-2 FFL ($140.00)', 'Gas tube: add Acme b-2 ($105.00)']);
+  assert.deepEqual(offerFor(p, {}, lower).lines[0], 'Barrel: add Acme a-2 FFL ($140.00)');
+});
+
+test('make it fit offer: with owned parts it is the total to buy, and the option\'s own slot loses its mark as Add to Build does', () => {
+  const parts = [A1, A2, B1, B2(105), fitPart('c-1', 1, 40), fitPart('sights-1', 1)];
+  const p = named(fitPlatform(parts, pairs(['a', 'b'])));
+  const b: Build = { a: A1, b: B1, c: parts[4] };
+  assert.equal(offerFor(p, b, A2, ownedBy(['c'])).lines[2], 'New total to buy $205.00, $5.00 more than now');
+  // The part going out was owned, so it was never in the total; with no other mark left it is a plain total again.
+  const own = offerFor(p, b, A2, ownedBy(['a'])).lines;
+  assert.equal(own[0], 'Barrel: swap Acme a-1 (You Own It) for Acme a-2 ($100.00)');
+  assert.equal(own[2], 'New total $245.00, $105.00 more than now');
+  // The builder's own unlisted part, in the option's slot and in others.
+  const unlisted = offerFor(p, { b: B1 }, A2, ownedBy([], ['a', 'c', 'sights'])).lines;
+  assert.equal(unlisted[0], 'Barrel: swap Your own barrel (You Own It) for Acme a-2 ($100.00)');
+  assert.deepEqual(unlisted.slice(3, 5), ["Your own recoil spring isn't in our list, so its fit isn't checked.", "Your own iron sights (not in our list, so its fit isn't checked)"]);
+  assert.ok(!unlisted.some((l) => l.startsWith("Your own barrel isn't")));
+});
+
+test('make it fit offer: new Checks, law notes, Heads Up titles, the model and the Legal notice all come before the button', () => {
+  const warn = (message: string, legal?: true): Issue => ({ severity: 'warn', slots: ['c'], message, ...(legal && { legal }) });
+  const mags = [fitPart('mag-1', 1, 10, { specs: ['10 rd'] }), fitPart('mag-2', 2, 10, { specs: ['33 rd'] })];
+  const p = named(fitPlatform([A1, A2, ...mags, fitPart('c-1', 1)],
+    (b) => [...pairs(['a', 'mag'])(b), warn('Old check.'), warn('A law, word for word.', true), ...(b.mag?.attrs.k === 2 ? [warn('New check.')] : [])],
+    { modelOf: (b) => ({ name: `Model ${b.mag?.attrs.k}` }) }));
+  const { lines, tree, applied, fit } = offerFor(p, { a: A1, mag: mags[0] }, A2);
+  const law = 'NoteCheck your state. Some states restrict threaded pistol barrels or magazines over 10 rounds. Check current law where you live.33-round magazine';
+  assert.deepEqual(lines.slice(2), ['New total $110.00, same as now', 'CheckNew check.', law, 'Model: Model 2', 'Legal notice', 'A law, word for word.', CAVEAT, 'Make These Changes']);
+  assert.deepEqual(tree.filter((e) => e.type === LegalNotice).map((e) => e.props), [{ issues: fit.issues }], 'the site\'s own notice, in full');
+  // One button, described by the option's name, which hands back the very fix that was shown.
+  const buttons = tree.filter((e) => e.type === 'button');
+  assert.equal(buttons.length, 1);
+  assert.equal(buttons[0].props['aria-describedby'], 'option-title-x');
+  buttons[0].props.onClick();
+  assert.deepEqual(applied, [fit]);
+});
+
+test('make it fit offer: on the real catalog, the totals, Checks, law notes, titles and notices are the ones the builder will show', () => {
+  let law = 0;
+  let heads = 0;
+  let checks = 0;
+  let notices = 0;
+  for (const { at, p, b, option, fit } of [...fromStarters(), ...withNotices()].filter((r) => r.fit)) {
+    const props = { platform: p, build: b, owned: NOTHING_OWNED, option, fit: fit!, nameId: 'x', onApply: noop };
+    const text = plainText(renderToStaticMarkup(createElement(Offering.FitDetails, props)));
+    const before = text.slice(0, text.indexOf('Make These Changes'));
+    const cents = Math.round(totalOf(p, fit!.build) * 100) - Math.round(totalOf(p, b) * 100);
+    const priced = !unpricedOf(p, fit!.build) && !unpricedOf(p, b);
+    assert.ok(before.includes(Offering.newTotalText(totalOf(p, fit!.build), priced ? cents / 100 : null, false)), `${at}: total`);
+    for (const c of [{ to: option }, ...fit!.changes]) assert.ok(before.includes(`${c.to.brand} ${c.to.name}`), at);
+    for (const i of fit!.newChecks) { checks += 1; assert.ok(before.includes(i.message), `${at}: ${i.message}`); }
+    for (const i of fit!.issues.filter((x) => x.legal)) { notices += 1; assert.ok(before.includes(`Legal notice`) && before.includes(i.message), at); }
+    const had = awarenessFor(p, b);
+    for (const a of awarenessFor(p, fit!.build)) {
+      if (had.some((h) => isDeepStrictEqual(h, a))) continue;
+      // Anything about the law is said whole; a title alone would be a legal statement without its caveat.
+      if (/\blaw\b/i.test(a.message)) { law += 1; assert.ok(before.includes(`${a.title}. ${a.message}${a.basis}`), `${at}: ${a.title}`); }
+      else if (!had.some((h) => h.title === a.title)) { heads += 1; assert.ok(before.includes('Heads Up: ') && before.includes(a.title), `${at}: ${a.title}`); }
+    }
+    assert.ok(before.endsWith(CAVEAT), at);
+    assert.doesNotMatch(text, /compatible|undefined|NaN/i, at);
+  }
+  assert.ok(law && heads && checks && notices, 'each is covered');
+});
+
+test('make it fit offer: a closed row with aria-expanded that opens in the card, and nothing on a card without one', () => {
+  const { props } = offerFor(named(fitPlatform([A1, A2, B1, B2(105)], pairs(['a', 'b']))), { a: A1, b: B1 }, A2);
+  assert.equal(strip(renderToStaticMarkup(createElement(Offering.FitRow, props))),
+    '<button type="button" class="compare fit-row" aria-expanded="false" aria-describedby="option-title-x"><span>Clear Conflicts by Changing 1 Other Part</span><span class="chev" aria-hidden="true">+</span></button>');
+  const press = (tree: ReactElement[]) => tree.find((e) => e.type === 'button')!.props.onClick();
+  const open = treeAfter(Offering.FitRow, props, [press]);
+  assert.equal(open.find((e) => e.type === 'button')!.props['aria-expanded'], true);
+  assert.equal(open.filter((e) => e.type === Offering.FitDetails).length, 1);
+  assert.equal(treeAfter(Offering.FitRow, props, [press, press]).filter((e) => e.type === Offering.FitDetails).length, 0);
+  // In the option: under the buttons and the conflict's words, above the retailers. Without one, the card is as it was.
+  const card = { part: part(ar15, 'ar-mz-vg6'), issues: [clash('muzzle')], sev: 'error' as const, selected: false, owned: false, onChoose: noop, onBuyClick: noop };
+  const plain = renderToStaticMarkup(createElement(Candidate, card));
+  const clear = createElement('i', null, 'offer');
+  const withOffer = renderToStaticMarkup(createElement(Candidate, { ...card, clear }));
+  assert.equal(withOffer.replace('<i>offer</i>', ''), plain);
+  assert.ok(withOffer.includes('</div></div><i>offer</i><button class="compare"'));
+  assert.ok(plain.includes('muzzle differ') && plain.includes('Add to Build') && plain.includes('I Own This'));
+});
+
+/** A clock that runs only when told to. Each search takes `cost` of its milliseconds. */
+function fitClock() {
+  const clock = { time: 0, draw: [] as (() => void)[], later: [] as (() => void)[] };
+  const add = (list: (() => void)[]) => (run: () => void) => { list.push(run); return () => { const i = list.indexOf(run); if (i >= 0) list.splice(i, 1); }; };
+  return { clock, hands: { now: () => clock.time, afterDraw: add(clock.draw), later: add(clock.later) } };
+}
+
+test('make it fit offer: the search waits for the first draw, goes in list order in short slices, and stops when the picker closes', () => {
+  assert.equal(Offering.FIT_SLICE_MS, 8);
+  const { clock, hands } = fitClock();
+  const searched: string[] = [];
+  const told: string[] = [];
+  const options = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => fitPart(id, 1));
+  const queue = Offering.createFitQueue((o) => { clock.time += 3; searched.push(o.id); return null; }, hands);
+  for (const o of options) queue.watch(o.id, () => told.push(`${o.id} after ${searched.length}`));
+  const stop = queue.run(options);
+  assert.deepEqual([searched, clock.later.length], [[], 0], 'nothing before the draw');
+  clock.draw.shift()!();
+  assert.deepEqual(searched, ['a', 'b', 'c'], 'one slice');
+  assert.deepEqual(told, ['a after 3', 'b after 3', 'c after 3'], 'told together, once the slice is done');
+  assert.equal(clock.later.length, 1);
+  // The list is put in another order: the old run stops, and answered parts aren't searched again.
+  stop();
+  assert.equal(clock.later.length, 0);
+  const again = queue.run([...options].reverse());
+  clock.draw.shift()!();
+  assert.deepEqual(searched, ['a', 'b', 'c', 'f', 'e', 'd']);
+  assert.equal(clock.later.length, 0, 'and it ends');
+  again();
+  queue.run(options)();
+  assert.deepEqual([clock.draw.length, searched.length], [0, 6]);
+  // Closed before it has drawn: no search at all. One slow search is still only one to a slice.
+  const slow = Offering.createFitQueue((o) => { clock.time += 50; searched.push(o.id); return null; }, hands);
+  slow.run(options)();
+  assert.equal(clock.draw.length, 0);
+  slow.run(options);
+  clock.draw.shift()!();
+  assert.equal(searched.length, 7);
+});
+
+test('make it fit offer: a card keeps the row\'s room free until its answer, so a late row moves nothing', () => {
+  const { props } = offerFor(named(fitPlatform([A1, A2, B1, B2(105)], pairs(['a', 'b']))), { a: A1, b: B1 }, A2);
+  const { hands, clock } = fitClock();
+  const show = (queue: Offering.FitQueue) => renderToStaticMarkup(createElement(Offering.FitOffer, { queue, view: 'fit', ...props }));
+  for (const [found, after] of [[props.fit, /^<button [^>]*class="compare fit-row"/], [null, /^$/]] as const) {
+    const queue = Offering.createFitQueue(() => found, hands);
+    assert.equal(show(queue), '<div class="fit-room"></div>', 'the room, with no words');
+    queue.run([A2]);
+    clock.draw.shift()!();
+    assert.match(show(queue), after);
+  }
+  // The room and the row are one height, and only a room well under the drawer's bottom edge closes up.
+  const css = readFileSync('src/styles.css', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(css.includes('\n.compare.fit-row, .fit-room { min-height: 44px; }\n'));
+  assert.ok(css.includes('\n.compare.fit-row { padding-top: 4px; padding-bottom: 4px; line-height: 1.25; }\n'));
+  const at = (top: number, drawer: unknown = { getBoundingClientRect: () => ({ bottom: 800 }) }) => Offering.outOfSight({ closest: () => drawer, getBoundingClientRect: () => ({ top }) } as never);
+  assert.deepEqual([at(-200), at(500), at(810), at(1100), at(1101)], [false, false, false, false, true]);
+  assert.equal(at(2000, null), false);
+  assert.equal(Offering.outOfSight(null), false);
+  assert.ok(readFileSync('src/FitOffer.tsx', 'utf8').includes('if (!fit && !outOfSight(room.current)) setKeptFor(seen.current);'));
+});
+
+/** The picker's options for a builder page's slot, drawn as plateOptionIssues does. */
+function pickerOptions(pid: string, sel: Selection, slot: string, more: Record<string, unknown> = {}) {
+  const picker = pickerIn(treeAfter(Builder.BuilderPage, undoPage(pid, sel).page, [openRow(slot)]))!;
+  const g = globalThis as { document?: unknown };
+  const had = Object.getOwnPropertyDescriptor(g, 'document');
+  g.document = { nodeType: 9, body: { nodeType: 1 }, activeElement: null, getElementById: () => null };
+  try {
+    return treeAfter((p: typeof picker.props) => (Picking.Picker(p) as unknown as { children: unknown }).children, { ...picker.props, ...more }).filter((e) => e.type === Picking.Candidate);
+  } finally {
+    if (had) Object.defineProperty(g, 'document', had); else delete g.document;
+  }
+}
+
+test('make it fit offer: the picker searches only options that conflict, never the part already in the build', () => {
+  const sel = { ...baseSelection(ar15), gasblock: 'x' };
+  sel.gasblock = listedParts(ar15, 'gasblock').find((x) => conflictsIn(candidateIssues(ar15, toBuild(ar15, baseSelection(ar15)), x)).length)!.id;
+  const options = pickerOptions('ar15', sel, 'gasblock');
+  const of = (e: ReactElement) => ({ clashes: e.props.sev === 'error', selected: e.props.selected, offer: e.props.clear?.type === Offering.FitOffer });
+  assert.ok(options.some((e) => of(e).clashes && of(e).selected) && options.some((e) => !of(e).clashes), 'both kinds are listed');
+  const barrels = pickerOptions('ar15', baseSelection(ar15), 'barrel');
+  assert.ok(barrels.some((e) => of(e).offer));
+  for (const e of [...options, ...barrels]) assert.equal(of(e).offer, of(e).clashes && !of(e).selected, e.props.part.id);
+  for (const e of barrels.filter((x) => of(x).offer)) assert.equal(e.props.clear.props.nameId, titleId('option', e.props.part.id));
+  assert.ok(pickerOptions('ar15', baseSelection(ar15), 'barrel', { onFit: undefined }).every((e) => e.props.clear === undefined));
+  // A new build is a new queue and a new card row (its key), so no answer outlives the build it was for. The owned mark
+  // on the picker's own slot, which can change while it's open, keeps both.
+  const keyOf = (s: Selection) => pickerOptions('ar15', s, 'barrel').find((e) => of(e).offer)!.props.clear.key;
+  const base = baseSelection(ar15);
+  assert.equal(keyOf({ ...base, '+barrel': 'own' }), keyOf(base));
+  for (const other of [{ ...base, '+gastube': 'own' }, { ...base, light: 'r-light-hlx' }, { ...base, light: 'r-light-hlx', '@light': 'r45' }]) assert.notEqual(keyOf(other), keyOf(base));
+  assert.notEqual(keyOf({ ...base, light: 'r-light-hlx', '@light': 'r45' }), keyOf({ ...base, light: 'r-light-hlx', '@light': 'r20' }));
+  // Closing the picker, or a change of build or list, stops the search: it's the effect's own clean-up.
+  assert.match(readFileSync('src/Picker.tsx', 'utf8'), /  useEffect\(\(\) => fits\?\.run\(candidates\.filter\([^\n]*\), \[fits, view\]\);/);
+});
+
+/** A starter option with a fix of at least two other parts, as a selection with an owned mark on its slot and a light put on the rail. */
+const fitCase = () => {
+  const run = fromStarters().find((r) => r.p.id === 'ar15' && r.option.slot === 'barrel' && r.fit && r.fit.changes.length > 1)!;
+  const sel: Selection = { ...selOf(run.b), light: 'r-light-hlx', '@light': 'r20', '+barrel': 'own', '+lower': 'own' };
+  const fit = findFit(ar15, toBuild(ar15, sel), placementOf(sel), ownedOf(sel), run.option)!;
+  assert.ok(fit && fit.changes.length > 1);
+  return { option: run.option, sel, fit };
+};
+
+test('make it fit offer: Make These Changes is one write, one Undo and a closed picker, and Undo puts every slot back', () => {
+  const { option, sel, fit } = fitCase();
+  const writes: Selection[] = [];
+  const offers: [string, string[], Selection][] = [];
+  const page = { ...undoPage('ar15', sel).page, setSelection: (s: Selection) => writes.push(s), onFitUndo: (said: string, slots: string[], before: Selection) => offers.push([said, slots, before]) };
+  const tree = treeAfter(Builder.BuilderPage, page, [openRow('barrel'), (t) => pickerIn(t)!.props.onFit(option, fit)]);
+  assert.equal(pickerIn(tree), undefined, 'closed');
+  assert.equal(writes.length, 1);
+  const [after] = writes;
+  const expected: Selection = { ...sel, barrel: option.id, ...Object.fromEntries(fit.changes.map((c) => [c.slot, c.to.id])) };
+  delete expected['+barrel'];
+  assert.deepEqual(after, expected);
+  assert.deepEqual(conflictsIn(issuesFor(ar15, toBuild(ar15, after), placementOf(after))), []);
+  assert.deepEqual(offers, [[`Changed the barrel and ${fit.changes.length} other parts.`, ['barrel', ...fit.changes.map((c) => c.slot)], sel]]);
+  // Undo: exactly what there was, and a later change elsewhere stays.
+  const [, slots, before] = offers[0];
+  assert.deepEqual(Drafts.slotsPutBack(after, before, slots), sel);
+  assert.deepEqual(Drafts.slotsPutBack({ ...after, optic: 'later' }, before, slots), { ...sel, optic: 'later' });
+  // A slot the fix filled is emptied again, and a dragged light that was itself swapped gets its place back.
+  assert.deepEqual(Drafts.slotsPutBack({ a: '2', light: 'new', '@light': 'r20' }, { light: 'old', '@light': 'r45', '+light': 'own' }, ['a', 'light']), { light: 'old', '@light': 'r45', '+light': 'own' });
+  const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(app.includes(`  const fitUndo = (said: string, pid: string, slots: string[], before: Selection): Toast => ({ text: said, back: rowOpenId(slots[0]), undo: () => { setSelections((s) => ({ ...s, [pid]: slotsPutBack(s[pid] ?? {}, before, slots) })); setToast(null); focusLater([rowOpenId(slots[0])]); } });\n`));
+  assert.ok(app.includes('onFitUndo={(said, slots, before) => setToast(fitUndo(said, platformId, slots, before))}'));
+});
+
+test('make it fit offer: a fix for another build is never applied', () => {
+  const { option, sel, fit } = fitCase();
+  const other = listedParts(ar15, 'grip').find((x) => x.id !== sel.grip)!;
+  const changed = fit.changes[0].slot;
+  const stale: [string, Selection][] = [['another part changed', { ...sel, grip: other.id }], ['a part went', Object.fromEntries(Object.entries(sel).filter(([k]) => k !== 'grip'))],
+    ['a part it changes is now owned', { ...sel, [`+${changed}`]: 'own' }]];
+  assert.ok(Drafts.applyFit(ar15, sel, option, fit));
+  for (const [what, now] of stale) {
+    assert.equal(Drafts.applyFit(ar15, now, option, fit), null, what);
+    const { page, writes, offers } = undoPage('ar15', now);
+    const tree = treeAfter(Builder.BuilderPage, { ...page, onFitUndo: () => assert.fail(what) }, [openRow('barrel'), (t) => pickerIn(t)!.props.onFit(option, fit)]);
+    assert.deepEqual([writes, offers], [[], []], what);
+    assert.ok(pickerIn(tree), 'the picker stays');
+  }
+  // Nor one that would now leave a conflict, here from where a light sits on the rail.
+  const p = fitPlatform([A1, A2, B1, B2(1)], (b, place) => [...pairs(['a', 'b'])(b), ...(b.b?.attrs.k === 2 && place?.light ? [clash('b')] : [])]);
+  const small = findFit(p, { a: A1, b: B1 }, {}, NOTHING_OWNED, A2)!;
+  assert.deepEqual(Drafts.applyFit(p, { a: 'a-1', b: 'b-1' }, A2, small), { a: 'a-2', b: 'b-2' });
+  assert.equal(Drafts.applyFit(p, { a: 'a-1', b: 'b-1', '@light': 'r20' }, A2, small), null);
+});
+
+test('make it fit offer: the unsaved marker, build link and Community build follow it as they do one changed part', () => {
+  const { option, sel, fit } = fitCase();
+  const saved: SavedBuild = { ...rangeBuild(sel) };
+  const after = Drafts.applyFit(ar15, sel, option, fit)!;
+  assert.equal(Drafts.unsavedEdits(saved, after), true);
+  assert.equal(Drafts.unsavedEdits(saved, Drafts.slotsPutBack(after, sel, ['barrel', ...fit.changes.map((c) => c.slot)])), false);
+  assert.ok(Drafts.sameSelection(selectionFromParts('ar15', selectionTokens(after)), after), 'its link opens the same build');
+  // It goes through the page's one way to write a selection, which also drops the Community build.
+  assert.ok(readFileSync('src/App.tsx', 'utf8').includes('setSelection={(sel) => { setSelections((s) => ({ ...s, [platformId]: sel })); setCommunityOpen(null); }}'));
+});
+
+test('an Undo toast that goes with the focus in it hands it back, or on to its row when the pressed button is gone', () => {
+  const run = (active: 'body' | 'other' | null, connected: boolean | null, back?: string) => {
+    const got: string[] = [];
+    const el = (name: string, isConnected = true) => ({ isConnected, focus: (o: unknown) => { assert.deepEqual(o, { preventScroll: true }); got.push(name); } });
+    const body = {};
+    Ui.focusAfterToast({ body, activeElement: active === 'body' ? body : active && {}, getElementById: (id: string) => (id === 'row-open-barrel' ? el('row') : null) } as never, connected === null ? null : el('pressed', connected) as never, back);
+    return got;
+  };
+  assert.deepEqual(run('body', true, 'row-open-barrel'), ['pressed']);
+  assert.deepEqual(run('body', false, 'row-open-barrel'), ['row']);
+  assert.deepEqual(run(null, null, 'row-open-barrel'), ['row']);
+  assert.deepEqual(run('body', false), [], 'other Undo toasts are as they were');
+  assert.deepEqual(run('body', false, 'gone'), []);
+  assert.deepEqual(run('other', false, 'row-open-barrel'), [], 'the visitor has moved on');
+  // After applying, a picker whose opener is gone, or that a browser never focused, leaves the focus on the option's row.
+  assert.ok(readFileSync('src/BuilderPage.tsx', 'utf8').includes('if (!document.activeElement || document.activeElement === document.body) row?.focus({ preventScroll: true });'));
 });
