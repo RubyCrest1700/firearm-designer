@@ -17402,3 +17402,22 @@ test('on the app\'s other addresses only the pre-built page\'s header shows, and
   assert.ok(home.includes('</header><main id="main" class="site-main">'));
   assert.ok(home.includes('</main><footer class="site-footer">'));
 });
+
+test('Home is pre-built with the mark the styles and the page\'s script look for', () => {
+  const source = readFileSync('scripts/prerender-home.tsx', 'utf8').replace(/\r\n/g, '\n');
+  const [, from, to] = source.match(/\nconst html = renderToString\(<App \/>\)\.replace\('([^'\n]+)', '([^'\n]+)'\);\n/)!;
+  assert.ok(appAt('').startsWith(from), 'the element it marks is the page itself');
+  assert.equal(to, '<div class="site" data-prebuilt="">');
+  assert.ok(ROUTE_SCRIPT.includes(HOME_MARK));
+  assert.ok(appRules().css.includes('.app-route .site[data-prebuilt] > '));
+});
+
+test('React takes over the pre-built page only at Home\'s own addresses, and draws every other page afresh', () => {
+  const main = readFileSync('src/main.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(main.endsWith([
+    '\nif (root.querySelector(\'[data-prebuilt]\') && !document.documentElement.classList.contains(\'app-route\')) hydrateRoot(root, app, { onRecoverableError: () => {} });',
+    'else createRoot(root).render(app);\n',
+  ].join('\n')));
+  // Each is called in that one place (the import names both without a bracket).
+  for (const call of ['hydrateRoot(', 'createRoot(']) assert.equal(main.split(call).length - 1, 1, call);
+});
