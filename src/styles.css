@@ -858,7 +858,8 @@ a.link { text-decoration: none; }
 .own-other { margin-top: 18px; padding: 14px; border: 1px dashed var(--line-2); border-radius: var(--radius); display: grid; gap: 8px; font-size: 13.5px; }
 .own-other p { margin: 0; }
 .own-other-row { display: flex; gap: 8px; flex-wrap: wrap; }
-.own-other select, .cmp-select { flex: 1 1 180px; padding: 9px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
+.own-other select { flex: 1 1 180px; }
+.own-other select, .cmp-select { padding: 9px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
 .finder-search input { width: 100%; padding: 12px 14px; font-size: 16px; border: 1.5px solid var(--line-2); border-radius: 10px; background: var(--surface); color: var(--ink); }
 .finder-tip { font-size: 12.5px; color: var(--muted); margin: 6px 0 12px; }
 .finder-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -911,6 +912,8 @@ a.link { text-decoration: none; }
   .cmp-grid > .cmp-label { grid-column: 1 / -1; }
   .cmp-heads > .cmp-label { display: none; }
   .cmp-head, .cmp-chooser { padding: 12px; }
+  /* The chips' strip reaches the card's edges, and its first chip lines up with the heading. */
+  .cmp-chooser .filters { margin: 6px -12px 4px; padding: 2px 12px; }
   .cmp-head .thumb { margin: 4px -12px; }
   .cmp-head .build-card-actions { flex-direction: column; align-items: stretch; }
   .cmp-cell { font-size: 13px; }
