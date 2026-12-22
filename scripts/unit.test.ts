@@ -17952,6 +17952,7 @@ test('make it fit: a fix never adds, removes or rewords a legal notice', () => {
 
 // ---- Make it fit: the offer in the picker (src/FitOffer.tsx; owner decisions and wording 2026-12-21) ----
 import * as Offering from '../src/FitOffer';
+import * as Fitting from '../src/FitDetails';
 
 const plainText = (html: string) => strip(html).replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, '&');
 const selOf = (b: Build): Selection => Object.fromEntries(Object.entries(b).filter(([, x]) => x).map(([s, x]) => [s, x!.id]));
@@ -17962,9 +17963,9 @@ const offerFor = (p: Platform, build: Build, option: Part, owned = ownedBy()) =>
   assert.ok(fit, 'a fix');
   const applied: Fit[] = [];
   const props = { platform: p, build, owned, option, fit, nameId: 'option-title-x', onApply: (f: Fit) => { applied.push(f); } };
-  const html = renderToStaticMarkup(createElement(Offering.FitDetails, props));
+  const html = renderToStaticMarkup(createElement(Fitting.FitDetails, props));
   const lines = [...strip(html).matchAll(/<(p|li|button)\b[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => plainText(m[2]));
-  return { fit, applied, props, html, lines, tree: treeAfter(Offering.FitDetails, props) };
+  return { fit, applied, props, html, lines, tree: treeAfter(Fitting.FitDetails, props) };
 };
 const NAMES: Record<string, string> = { a: 'Barrel', b: 'Gas tube', c: 'Recoil spring', sights: 'Iron sights', mag: 'Magazine' };
 const named = (p: Platform): Platform => ({ ...p, slots: p.slots.map((s) => ({ ...s, name: NAMES[s.id] ?? s.name })) });
@@ -17972,24 +17973,24 @@ const B2 = (offer: Offer | number | null, more: Partial<Part> = {}) => fitPart('
 const CAVEAT = 'Checked against our fit rules only. Confirm fit with the makers before you buy.';
 
 test('make it fit offer: the approved words, one part and more', () => {
-  assert.deepEqual([1, 2, 3].map(Offering.clearLabel), ['Clear Conflicts by Changing 1 Other Part', 'Clear Conflicts by Changing 2 Other Parts', 'Clear Conflicts by Changing 3 Other Parts']);
+  assert.deepEqual([1, 2, 3].map(Fitting.clearLabel), ['Clear Conflicts by Changing 1 Other Part', 'Clear Conflicts by Changing 2 Other Parts', 'Clear Conflicts by Changing 3 Other Parts']);
   assert.deepEqual([Drafts.changedText('Barrel', 1), Drafts.changedText('Gas tube', 2)], ['Changed the barrel and 1 other part.', 'Changed the gas tube and 2 other parts.']);
-  assert.equal(Offering.MAKE_CHANGES_LABEL, 'Make These Changes');
-  assert.equal(Offering.FIT_RULES_NOTE, CAVEAT);
-  const total = Offering.newTotalText;
+  assert.equal(Fitting.MAKE_CHANGES_LABEL, 'Make These Changes');
+  assert.equal(Fitting.FIT_RULES_NOTE, CAVEAT);
+  const total = Fitting.newTotalText;
   assert.equal(total(853.4, 41, false), 'New total $853.40, $41.00 more than now');
   assert.equal(total(771.4, -41, false), 'New total $771.40, $41.00 less than now');
   assert.equal(total(812.4, 0, false), 'New total $812.40, same as now');
   assert.equal(total(812.4, null, false), 'New total $812.40');
   assert.deepEqual([[41], [-41], [0], [null]].map(([n]) => total(853.4, n, true)), ['New total to buy $853.40, $41.00 more than now', 'New total to buy $853.40, $41.00 less than now', 'New total to buy $853.40, same as now', 'New total to buy $853.40']);
-  assert.equal(Offering.modelText('G17 slide on a G19 frame'), 'Model: G17 slide on a G19 frame');
-  assert.equal(Offering.headsUpText(['Overgassed', 'Much louder beside you']), 'Heads Up: Overgassed, Much louder beside you');
+  assert.equal(Fitting.modelText('G17 slide on a G19 frame'), 'Model: G17 slide on a G19 frame');
+  assert.equal(Fitting.headsUpText(['Overgassed', 'Much louder beside you']), 'Heads Up: Overgassed, Much louder beside you');
   const slot = (name: string) => ({ id: 'x', name }) as Platform['slots'][number];
-  assert.equal(Offering.ownPartText(slot('Barrel')), "Your own barrel isn't in our list, so its fit isn't checked.");
+  assert.equal(Fitting.ownPartText(slot('Barrel')), "Your own barrel isn't in our list, so its fit isn't checked.");
   // A plural slot takes the words its row in the parts list already has.
-  assert.equal(Offering.ownPartText(slot('Iron sights')), "Your own iron sights (not in our list, so its fit isn't checked)");
+  assert.equal(Fitting.ownPartText(slot('Iron sights')), "Your own iron sights (not in our list, so its fit isn't checked)");
   // Each is marked as the owner's wording.
-  for (const [file, names] of [['src/FitOffer.tsx', ['clearLabel', 'MAKE_CHANGES_LABEL', 'FIT_RULES_NOTE', 'newTotalText', 'modelText', 'headsUpText', 'ownPartText']], ['src/draft.ts', ['changedText']]] as const) {
+  for (const [file, names] of [['src/FitDetails.tsx', ['clearLabel', 'MAKE_CHANGES_LABEL', 'FIT_RULES_NOTE', 'newTotalText', 'modelText', 'headsUpText', 'ownPartText']], ['src/draft.ts', ['changedText']]] as const) {
     const src = readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
     for (const name of names) assert.match(src, new RegExp(`/\\*\\* Owner-approved wording \\(2026-12-21\\)\\.[^\\n]*\\*/\\nexport const ${name} = `), name);
   }
@@ -18061,11 +18062,11 @@ test('make it fit offer: on the real catalog, the totals, Checks, law notes, tit
   let notices = 0;
   for (const { at, p, b, option, fit } of [...fromStarters(), ...withNotices()].filter((r) => r.fit)) {
     const props = { platform: p, build: b, owned: NOTHING_OWNED, option, fit: fit!, nameId: 'x', onApply: noop };
-    const text = plainText(renderToStaticMarkup(createElement(Offering.FitDetails, props)));
+    const text = plainText(renderToStaticMarkup(createElement(Fitting.FitDetails, props)));
     const before = text.slice(0, text.indexOf('Make These Changes'));
     const cents = Math.round(totalOf(p, fit!.build) * 100) - Math.round(totalOf(p, b) * 100);
     const priced = !unpricedOf(p, fit!.build) && !unpricedOf(p, b);
-    assert.ok(before.includes(Offering.newTotalText(totalOf(p, fit!.build), priced ? cents / 100 : null, false)), `${at}: total`);
+    assert.ok(before.includes(Fitting.newTotalText(totalOf(p, fit!.build), priced ? cents / 100 : null, false)), `${at}: total`);
     for (const c of [{ to: option }, ...fit!.changes]) assert.ok(before.includes(`${c.to.brand} ${c.to.name}`), at);
     for (const i of fit!.newChecks) { checks += 1; assert.ok(before.includes(i.message), `${at}: ${i.message}`); }
     for (const i of fit!.issues.filter((x) => x.legal)) { notices += 1; assert.ok(before.includes(`Legal notice`) && before.includes(i.message), at); }
@@ -18084,13 +18085,13 @@ test('make it fit offer: on the real catalog, the totals, Checks, law notes, tit
 
 test('make it fit offer: a closed row with aria-expanded that opens in the card, and nothing on a card without one', () => {
   const { props } = offerFor(named(fitPlatform([A1, A2, B1, B2(105)], pairs(['a', 'b']))), { a: A1, b: B1 }, A2);
-  assert.equal(strip(renderToStaticMarkup(createElement(Offering.FitRow, props))),
+  assert.equal(strip(renderToStaticMarkup(createElement(Fitting.FitRow, props))),
     '<button type="button" class="compare fit-row" aria-expanded="false" aria-describedby="option-title-x"><span>Clear Conflicts by Changing 1 Other Part</span><span class="chev" aria-hidden="true">+</span></button>');
   const press = (tree: ReactElement[]) => tree.find((e) => e.type === 'button')!.props.onClick();
-  const open = treeAfter(Offering.FitRow, props, [press]);
+  const open = treeAfter(Fitting.FitRow, props, [press]);
   assert.equal(open.find((e) => e.type === 'button')!.props['aria-expanded'], true);
-  assert.equal(open.filter((e) => e.type === Offering.FitDetails).length, 1);
-  assert.equal(treeAfter(Offering.FitRow, props, [press, press]).filter((e) => e.type === Offering.FitDetails).length, 0);
+  assert.equal(open.filter((e) => e.type === Fitting.FitDetails).length, 1);
+  assert.equal(treeAfter(Fitting.FitRow, props, [press, press]).filter((e) => e.type === Fitting.FitDetails).length, 0);
   // In the option: under the buttons and the conflict's words, above the retailers. Without one, the card is as it was.
   const card = { part: part(ar15, 'ar-mz-vg6'), issues: [clash('muzzle')], sev: 'error' as const, selected: false, owned: false, onChoose: noop, onBuyClick: noop };
   const plain = renderToStaticMarkup(createElement(Candidate, card));
@@ -18141,7 +18142,8 @@ test('make it fit offer: the search waits for the first draw, goes in list order
   assert.equal(searched.length, 7);
 });
 
-test('make it fit offer: a card keeps the row\'s room free until its answer, so a late row moves nothing', () => {
+test('make it fit offer: a card keeps the row\'s room free until its answer, so a late row moves nothing', async () => {
+  assert.ok(await Offering.loadFitCode());
   const { props } = offerFor(named(fitPlatform([A1, A2, B1, B2(105)], pairs(['a', 'b']))), { a: A1, b: B1 }, A2);
   const { hands, clock } = fitClock();
   const show = (queue: Offering.FitQueue) => renderToStaticMarkup(createElement(Offering.FitOffer, { queue, view: 'fit', ...props }));
@@ -18230,6 +18232,36 @@ test('make it fit offer: Make These Changes is one write, one Undo and a closed 
   const app = readFileSync('src/App.tsx', 'utf8').replace(/\r\n/g, '\n');
   assert.ok(app.includes(`  const fitUndo = (said: string, pid: string, slots: string[], before: Selection): Toast => ({ text: said, back: rowOpenId(slots[0]), undo: () => { setSelections((s) => ({ ...s, [pid]: slotsPutBack(s[pid] ?? {}, before, slots) })); setToast(null); focusLater([rowOpenId(slots[0])]); } });\n`));
   assert.ok(app.includes('onFitUndo={(said, slots, before) => setToast(fitUndo(said, platformId, slots, before))}'));
+});
+
+test('make it fit offer: its code is a file of its own, downloaded after a picker has drawn, not with the page', async () => {
+  // Nothing the page loads names it, or the search, except as a type.
+  const files = readdirSync('src', { recursive: true, encoding: 'utf8' }).map((f) => f.replace(/\\/g, '/')).filter((f) => /\.tsx?$/.test(f) && f !== 'FitDetails.tsx');
+  for (const f of files) assert.doesNotMatch(readFileSync(`src/${f}`, 'utf8'), /^(import|export) (?!type )[^\n]*from '\.{1,2}\/(FitDetails|makeFit)'/m, f);
+  assert.deepEqual(files.filter((f) => /import\('\.\/FitDetails'\)\)/.test(readFileSync(`src/${f}`, 'utf8'))), ['FitOffer.tsx']);
+  const g = globalThis as unknown as Record<string, unknown>;
+  const had = [g.requestAnimationFrame, g.cancelAnimationFrame];
+  const frames: (() => void)[] = [];
+  g.requestAnimationFrame = (run: () => void) => frames.push(run);
+  g.cancelAnimationFrame = noop;
+  const settle = () => new Promise((done) => setTimeout(done, 30));
+  try {
+    const searched: string[] = [];
+    const run = () => Offering.createFitQueue((o) => { searched.push(o.id); return null; }).run([A1, A2]);
+    run();
+    await settle();
+    assert.deepEqual([searched, frames.length], [[], 1], 'not before the page draws');
+    frames.shift()!();
+    assert.deepEqual(searched, [], 'nor in the same frame');
+    await settle();
+    assert.deepEqual(searched, ['a-1', 'a-2']);
+    // Closed while the file is on its way: nothing is searched when it comes.
+    const stop = run();
+    frames.shift()!();
+    stop();
+    await settle();
+    assert.equal(searched.length, 2);
+  } finally { [g.requestAnimationFrame, g.cancelAnimationFrame] = had; }
 });
 
 test('make it fit offer: a fix for another build is never applied', () => {
