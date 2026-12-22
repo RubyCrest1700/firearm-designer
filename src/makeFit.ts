@@ -20,7 +20,7 @@ export interface Fit {
   issues: Issue[];
   /** The Checks among them that the build doesn't show today. */
   newChecks: Issue[];
-  /** The Heads Ups among them that the build doesn't show today, without the legal ones, which have their own notice. */
+  /** The Heads Ups among them that the build doesn't show today. No legal issue is in either list: a fix never brings one. */
   newNotes: Issue[];
 }
 
@@ -154,7 +154,7 @@ export function findFit(platform: Platform, build: Build, place: Placement, owne
       const changes: FitChange[] = platform.slots.filter((s) => a.changed.includes(s.id)).map((s) => ({ slot: s.id, from: build[s.id], to: a.build[s.id]! }));
       const added = a.issues.filter((i) => !before.has(keyOf(i)));
       const newChecks = added.filter((i) => i.severity === 'warn');
-      const newNotes = added.filter((i) => i.severity === 'info' && !i.legal);
+      const newNotes = added.filter((i) => i.severity === 'info');
       const model = platform.modelOf?.(a.build);
       const listedAt = madeFor.indexOf(model?.id ?? '');
       const stock = changes.map((c) => availability(c.to));
