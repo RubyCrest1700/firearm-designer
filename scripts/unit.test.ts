@@ -837,6 +837,20 @@ test('the P320 Compact slide has no Gritr link or estimate', () => {
   assert.deepEqual((INLINE_OFFERS['p-slide-compact'] ?? []).filter(([retailer]) => retailer === 'GRITR'), []);
 });
 
+// KYGunCo's link for the P320 XFull slide was a P365XL slide (8900987), a different product (removed 2026-12-22). Its
+// stored price and the history point it left went too: the site shows a stored price even once its link is gone.
+test('the P320 XFull slide has no KYGunCo link, price or price history, and still has a price to show', () => {
+  assert.ok(RAW_LINKS['p-slide-xfull']?.GRITR);
+  assert.equal(RAW_LINKS['p-slide-xfull']?.KYG, undefined);
+  assert.deepEqual((INLINE_OFFERS['p-slide-xfull'] ?? []).filter(([retailer]) => retailer === 'KYG'), []);
+  const stored = (PRICES_JSON as unknown as { offers: Record<string, Record<string, unknown>> }).offers['p-slide-xfull'] ?? {};
+  assert.equal(stored.KYG, undefined);
+  const points = (history as unknown as { parts: Record<string, [string, number][]> }).parts['p-slide-xfull'] ?? [];
+  assert.deepEqual(points.filter(([day]) => day < '2026-12-22'), [], 'every earlier point was the P365XL slide');
+  const slide = PLATFORMS.find((p) => p.id === 'p320')!.parts.find((p) => p.id === 'p-slide-xfull')!;
+  assert.ok(bestOffer(slide), 'the Premium P320 starter still totals it');
+});
+
 /* ------------------------------------------------------------------ saved builds */
 
 const storage = new Map<string, string>();
