@@ -1,5 +1,5 @@
 import type { Build, Issue, Platform } from '../types';
-import { parts, pick, sightHeightIssues } from './helpers';
+import { STRIPPED_SLIDE_ISSUE, parts, pick, sightHeightIssues } from './helpers';
 import { holsters, pistolAddonRules, pistolAddonSlots, pistolCases, pistolLights } from './addons';
 
 /** Grip length: standard (micro) < XL. Magazines are sized to a grip. */
@@ -111,7 +111,7 @@ function rules(b: Build): Issue[] {
   else if (slide && optic && slide.attrs.cut !== optic.attrs.footprint)
     out.push({ severity: 'warn', slots: ['slide', 'optic'], message: `The slide is cut for ${String(slide.attrs.cut).toUpperCase()} and this optic uses the ${String(optic.attrs.footprint).toUpperCase()} footprint. You need an adapter plate.` });
   if (slide?.attrs.stripped)
-    out.push({ severity: 'info', slots: ['slide'], message: 'This slide comes stripped. Move the striker, extractor and other slide parts over from a factory slide, and add sights.' });
+    out.push(STRIPPED_SLIDE_ISSUE);
   if (grip && slide && grip.attrs.len === 'xl' && slide.attrs.len === 'std')
     out.push({ severity: 'info', slots: ['grip', 'slide'], message: 'XL grip with the short slide is the P365X layout: full grip, shorter slide.' });
   if (mag && grip) {

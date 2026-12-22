@@ -121,6 +121,9 @@ export function shortBarrelStockIssue(barrel?: Part, stock?: Part): Issue | unde
   return { severity: 'warn', slots: ['barrel', 'stock'], message: SBR_MESSAGE, legal: true };
 }
 
+/** For a slide with `stripped` in its attrs. Used by the P320 and P365. */
+export const STRIPPED_SLIDE_ISSUE: Issue = { severity: 'info', slots: ['slide'], message: 'This slide comes stripped. Move the striker, extractor and other slide parts over from a factory slide, and add sights.', stripped: true };
+
 /** An AR gas system length for a sentence: "carbine-length", but "midlength" already says it. */
 export const gasLength = (len: unknown) => (len === 'midlength' ? 'midlength' : `${len}-length`);
 

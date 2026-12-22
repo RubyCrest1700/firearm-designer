@@ -1,5 +1,5 @@
 import type { Build, Issue, Platform } from '../types';
-import { parts, pick, sightHeightIssues } from './helpers';
+import { STRIPPED_SLIDE_ISSUE, parts, pick, sightHeightIssues } from './helpers';
 import { holsters, pistolAddonRules, pistolAddonSlots, pistolCases, pistolLights } from './addons';
 
 /** Slide and dust-cover lengths, shortest to longest. */
@@ -125,8 +125,6 @@ const allParts = [
   ]),
 ];
 
-const STRIPPED_NOTE: Issue = { severity: 'info', slots: ['slide'], message: 'This slide comes stripped. Move the striker, extractor and other slide parts over from a factory slide, and add sights.' };
-
 function rules(b: Build): Issue[] {
   const out: Issue[] = [];
   const { grip, slide, barrel, spring, optic, mag } = b;
@@ -159,7 +157,7 @@ function rules(b: Build): Issue[] {
     else if (slide.attrs.cut !== optic.attrs.footprint)
       out.push({ severity: 'warn', slots: ['slide', 'optic'], message: 'This optic uses the RMR footprint. Sig optic-ready slides need an RMR adapter plate (about $40).' });
   }
-  if (slide?.attrs.stripped) out.push(STRIPPED_NOTE);
+  if (slide?.attrs.stripped) out.push(STRIPPED_SLIDE_ISSUE);
   if (mag && slide && mag.attrs.caliber !== slide.attrs.caliber)
     out.push({ severity: 'error', slots: ['mag', 'slide'], message: `${mag.attrs.caliber} magazines won't feed a ${slide.attrs.caliber} slide.` });
   if (mag && grip) {

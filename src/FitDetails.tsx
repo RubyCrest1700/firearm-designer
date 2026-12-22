@@ -75,6 +75,7 @@ export function FitDetails({ platform, build, owned, option, fit, nameId, onAppl
   const law = aware.filter((a) => /\blaw\b/.test(a.message) && !had.some((h) => h.message === a.message && h.basis === a.basis));
   const titles = aware.filter((a) => !/\blaw\b/.test(a.message) && !had.some((h) => h.title === a.title)).map((a) => a.title);
   const model = platform.modelOf?.(fit.build)?.name;
+  const news = [...fit.newChecks, ...fit.newNotes];
   const slotOf = (id: string) => platform.slots.find((s) => s.id === id)!;
   return (
     <div className="fit-details">
@@ -86,9 +87,9 @@ export function FitDetails({ platform, build, owned, option, fit, nameId, onAppl
       </ul>
       <p><b>{newTotalText(total, more, left.owned.size + left.other.size > 0)}</b></p>
       {notes.map((n) => <p key={n} className="dim">{n}</p>)}
-      {fit.newChecks.length + law.length > 0 && (
+      {news.length + law.length > 0 && (
         <ul className="issues">
-          {fit.newChecks.map((i, n) => <li key={n} className={issueClass('issue', i)}><span className="issue-tag">{issueLabel(i)}</span><span>{i.message}</span></li>)}
+          {news.map((i, n) => <li key={n} className={issueClass('issue', i)}><span className="issue-tag">{issueLabel(i)}</span><span>{i.message}</span></li>)}
           {law.map((a) => (
             <li key={a.message} className={'issue aware ' + a.level}>
               <span className="issue-tag">{a.level === 'caution' ? 'Caution' : 'Note'}</span>

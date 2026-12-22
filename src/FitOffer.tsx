@@ -13,19 +13,28 @@ export const loadFitCode = () => (loading ??= loadWithRetry(() => import('./FitD
 export const findFit: FitCode['findFit'] = (...of) => loaded!.findFit(...of);
 
 /** What runs the searches, so the tests can hand in a stand-in. `afterDraw` and `later` each return what cancels them. */
-export interface FitClock { now: () => number; afterDraw: (run: () => void) => () => void; later: (run: () => void) => () => void }
-const pageClock: FitClock = {
-  now: () => performance.now(),
-  // The frame's own callback runs before it is painted, so the work waits for the task after it, and for its code.
-  afterDraw: (run) => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const start = () => { if (!stopped) timer = setTimeout(run); };
-    const frame = requestAnimationFrame(() => { timer = setTimeout(() => void loadFitCode().then((code) => code && start())); });
-    return () => { stopped = true; cancelAnimationFrame(frame); clearTimeout(timer); };
-  },
-  later: (run) => { const timer = setTimeout(run); return () => clearTimeout(timer); },
-};
+export interface FitClock {
+  now: () => number; afterDraw: (run: () => void) => () => void; later: (run: () => void) => () => void;
+  /** Whether the last download of the search failed. True until one works. */
+  failed: () => boolean;
+}
+export function createPageClock(load: () => Promise<unknown>): FitClock {
+  let failed = false;
+  return {
+    now: () => performance.now(),
+    failed: () => failed,
+    // The frame's own callback runs before it is painted, so the work waits for the task after it, and for its code.
+    afterDraw: (run) => {
+      let stopped = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const start = (code: unknown) => { failed = !code; if (code && !stopped) timer = setTimeout(run); };
+      const frame = requestAnimationFrame(() => { timer = setTimeout(() => void load().then(start)); });
+      return () => { stopped = true; cancelAnimationFrame(frame); clearTimeout(timer); };
+    },
+    later: (run) => { const timer = setTimeout(run); return () => clearTimeout(timer); },
+  };
+}
+const pageClock = createPageClock(loadFitCode);
 /** How long the searches run before they let the page draw and answer a press. */
 export const FIT_SLICE_MS = 8;
 
@@ -37,6 +46,8 @@ export interface FitQueue {
   watch: (id: string, tell: (fit: Fit | null) => void) => () => void;
   /** Searches these parts in order, skipping those answered, from after the next draw. Returns what stops it. */
   run: (parts: readonly Part[]) => () => void;
+  /** Whether the search can't be downloaded, so no answer is on its way. */
+  failed: () => boolean;
 }
 
 export function createFitQueue(find: (option: Part) => Fit | null, clock: FitClock = pageClock): FitQueue {
@@ -44,6 +55,7 @@ export function createFitQueue(find: (option: Part) => Fit | null, clock: FitClo
   const watchers = new Map<string, (fit: Fit | null) => void>();
   return {
     answers,
+    failed: clock.failed,
     watch: (id, tell) => { watchers.set(id, tell); return () => { if (watchers.get(id) === tell) watchers.delete(id); }; },
     run: (parts) => {
       const left = parts.filter((p) => !answers.has(p.id));
@@ -77,18 +89,20 @@ export const outOfSight = (room: Pick<HTMLElement, 'closest' | 'getBoundingClien
  * The offer at the bottom of a conflicting option, once the search has found one. Until then the card holds an empty
  * room of the row's own height, so the row arrives without moving anything, in any browser. When there's no fix the room
  * closes only where the visitor can't see it, below the screen; elsewhere it stays until they change the list (`view`).
+ * A change of list moves the cards anyway, so that's when a card catches up: a room that isn't needed closes for good, and
+ * so do those waiting on a search that can't be downloaded. A row that comes to a card without a room waits for the next.
  */
 export function FitOffer({ queue, view, option, ...row }: { queue: FitQueue; view: string } & Omit<FitRowProps, 'fit'>) {
-  const [answer, setAnswer] = useState(() => queue.answers.get(option.id));
-  /** The list as it was when this card had to keep its empty room. */
-  const [keptFor, setKeptFor] = useState<string | null>(null);
+  const upToDate = () => {
+    const answer = queue.answers.get(option.id);
+    return { view, shows: answer !== undefined ? answer : queue.failed() ? null : ('room' as const) };
+  };
+  const [card, setCard] = useState<{ view: string; shows: Fit | 'room' | null }>(upToDate);
+  if (card.view !== view) setCard(upToDate());
   const room = useRef<HTMLDivElement>(null);
-  const seen = useRef(view);
-  seen.current = view;
   useEffect(() => queue.watch(option.id, (fit) => {
-    if (!fit && !outOfSight(room.current)) setKeptFor(seen.current);
-    setAnswer(fit);
+    if (fit || outOfSight(room.current)) setCard((c) => (c.shows === 'room' ? { ...c, shows: fit } : c));
   }), [queue, option.id]);
-  if (answer && loaded) return <loaded.FitRow option={option} fit={answer} {...row} />;
-  return answer === undefined || keptFor === view ? <div className="fit-room" ref={room} /> : null;
+  if (card.shows === 'room') return <div className="fit-room" ref={room} />;
+  return card.shows && loaded && <loaded.FitRow option={option} fit={card.shows} {...row} />;
 }
