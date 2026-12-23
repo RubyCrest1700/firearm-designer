@@ -2453,7 +2453,7 @@ test('a 5xx is retried once with the same Idempotency-Key and counted as sent on
   assert.deepEqual(await withFetch(net.fetch, () => runAlerts(e, T0)), { sent: 1, deferred: 0, failed: 0, watched: 1 });
   assert.equal(net.sends.length, 2);
   assert.equal(net.accepted.length, 1);
-  assert.match(net.sends[0].key, /^alert-[a-f0-9]{32}-2026-11-12$/);
+  assert.match(net.sends[0].key, /^alert-[a-f0-9]{32}-2026-11-12T11$/);
   assert.equal(net.sends[1].key, net.sends[0].key);
   assert.deepEqual(net.sends[1].message, net.sends[0].message);
   assert.deepEqual(await rowOf(e, 'x'), { seen: CLAIMED, sent: T0 });
@@ -2483,7 +2483,7 @@ test('after an unclear first try only an accepted retry settles it; a 409 is nev
   assert.deepEqual(await withFetch(net.fetch, () => runAlerts(e, T0)), { sent: 0, deferred: 0, failed: 0, unconfirmed: 1, watched: 1 });
   assert.equal(net.sends.length, 2);
   assert.deepEqual(await rowOf(e, 'x'), { seen: CLAIMED, sent: T0 });
-  // 409: Resend has already had a request with this key today.
+  // 409: Resend has already had a request with this key.
   const f = liveEnv();
   await addRow(f, 'x', 'x@example.com', { created: T0 - DAY });
   await addRow(f, 'y', 'y@example.com', { created: T0 - DAY + 1 });
@@ -2661,13 +2661,14 @@ test('putting a refused address back leaves alone a row that changed after the c
   assert.deepEqual(await rowOf(e, 'g0'), { seen: CLAIMED, sent: T0 });
 });
 
-test('the Idempotency-Key names the address\'s alert and the UTC day, and never holds the token', async () => {
+test('the Idempotency-Key names the address\'s alert and the UTC day and hour, and never holds the token', async () => {
   const token = tokenFor('a');
   const key = await alertKey(token, T0);
-  assert.equal(key, `alert-${createHash('sha256').update(token).digest('hex').slice(0, 32)}-2026-11-12`);
+  assert.equal(key, `alert-${createHash('sha256').update(token).digest('hex').slice(0, 32)}-2026-11-12T11`);
   assert.ok(!key.includes(token));
-  assert.equal(await alertKey(token, Date.UTC(2026, 10, 12, 23, 59, 59, 999)), key, 'the same all day');
-  assert.notEqual(await alertKey(token, Date.UTC(2026, 10, 13)), key, 'another UTC day');
+  assert.equal(await alertKey(token, Date.UTC(2026, 10, 12, 11, 59, 59, 999)), key, 'the same all hour');
+  assert.notEqual(await alertKey(token, Date.UTC(2026, 10, 12, 12)), key, 'another hour');
+  assert.notEqual(await alertKey(token, Date.UTC(2026, 10, 13, 11)), key, 'the same hour of another UTC day');
   assert.notEqual(await alertKey(tokenFor('b'), T0), key, 'another address');
   // In a run: one key per address, built from its smallest token, on the request and through the test hook alike.
   for (const viaFetch of [true, false]) {
@@ -3699,7 +3700,7 @@ const alertRun = async (e, now, index, options) => {
   noSecrets(lines);
   return { result, lines, queries, sends: net.sends, accepted: net.accepted.map((s) => s.to) };
 };
-const dayOf = (send) => send.key.slice(-10);
+const dayOf = (send) => send.key.match(/-(\d{4}-\d\d-\d\d)T\d\d$/)[1];
 
 test('three runs in a day on unchanged prices send one email', async () => {
   const e = liveEnv();
@@ -3834,9 +3835,79 @@ test('addresses put off without being tried keep their place and go in a later r
     const second = await alertRun(e, AT_20, LISTED(120));
     assert.deepEqual(second.result, { sent: 2, deferred: 0, failed: 0, watched: 3 });
     assert.deepEqual(second.accepted, ['p1@example.com', 'p2@example.com']);
-    assert.equal(second.sends[0].key, first.sends[1].key, 'the same key all day');
+    assert.notEqual(second.sends[0].key, first.sends[1].key, 'a key of its own for each run');
     assert.equal((await alertRun(e, AT_22, LISTED(120))).sends.length, 0);
   }
+});
+
+/**
+ * A Resend that remembers every key it has seen, whatever it answered, 429s included (its documentation doesn't say
+ * whether it does): the same key and body gets the first answer again, the same key with another body a 409.
+ */
+const rememberingResend = (answer) => {
+  const known = new Map();
+  return (send, n) => {
+    const body = JSON.stringify(send.message);
+    const had = known.get(send.key);
+    if (had) return had.body === body ? had.out : 409;
+    const out = answer(send, n);
+    known.set(send.key, { body, out });
+    return out;
+  };
+};
+
+test('an address turned away by a 429 at 17:00 is emailed at 20:00 even if Resend remembers the 17:00 key, whether or not its prices have moved again', async () => {
+  for (const turnedAway of [QUOTA_429(), RATE_429(1)]) {
+    for (const [index, line] of [[LISTED(90), '$150.00 -> $90.00'], [LISTED(120), '$150.00 -> $120.00']]) {
+      const e = liveEnv();
+      await addRow(e, 'x', 'x@example.com', { created: T0 - DAY });
+      const resend = rememberingResend((_send, n) => (n === 0 && !e.later ? turnedAway : 200));
+      const first = await alertRun(e, AT_17, LISTED(120), { resend });
+      assert.deepEqual(first.result, { sent: 0, deferred: 0, failed: 1, watched: 1 });
+      for (const s of first.sends) assert.equal(s.key, first.sends[0].key, 'a retry in the run repeats its key');
+      assert.deepEqual(await rowOf(e, 'x'), { seen: ALL_SEEN, sent: null });
+      e.later = true;
+      const second = await alertRun(e, AT_20, index, { resend });
+      assert.deepEqual(second.result, { sent: 1, deferred: 0, failed: 0, watched: 1 }, line);
+      assert.equal(second.sends.length, 1);
+      assert.ok(second.sends[0].message.text.includes(`  Apex trigger: ${line}\n`), second.sends[0].message.text);
+      assert.equal((await alertRun(e, AT_22, index, { resend })).sends.length, 0);
+    }
+  }
+});
+
+test('a run that goes past the hour still retries with the key it started with', async () => {
+  const e = liveEnv();
+  await addRow(e, 'x', 'x@example.com', { created: AT_17 - DAY });
+  const real = Date.now;
+  let clock = AT_17 + 3_599_000;
+  Date.now = () => clock;
+  try {
+    // The first request takes long enough for the hour to turn, then fails unclearly.
+    const net = network(LISTED(120), { resend: (_send, n) => { clock += 10_000; return n === 0 ? 503 : 200; } });
+    assert.equal(countsIn(await cron(e, ALERT_CRON, net.fetch), 'Price alerts').sent, 1);
+    assert.equal(net.sends.length, 2);
+    assert.match(net.sends[0].key, /-2026-11-12T17$/);
+    assert.equal(net.sends[1].key, net.sends[0].key);
+  } finally {
+    Date.now = real;
+  }
+});
+
+test('an address emailed at 17:00 still gets a first price stored at 20:00 for a part that has just gone live', async () => {
+  const e = liveEnv();
+  await addRow(e, 'x', 'x@example.com', { created: T0 - DAY, seen: { [FRAME]: 200, [SLIDE]: 300 } });
+  // 17:00: the slide's drop is emailed; the apex is only an estimate, so nothing is stored for it.
+  assert.equal((await alertRun(e, AT_17, LISTED(150, 240, [APEX_ID]))).result.sent, 1);
+  assert.deepEqual(await rowOf(e, 'x'), { seen: { [FRAME]: 200, [SLIDE]: 240 }, sent: AT_17 });
+  // 20:00: live now. Its price is stored quietly, and the try at 17:00 stays on record.
+  const later = await alertRun(e, AT_20, LISTED(150, 240));
+  assert.deepEqual(later.result, { sent: 0, deferred: 0, failed: 0, watched: 1 });
+  assert.equal(later.sends.length, 0);
+  assert.deepEqual(await rowOf(e, 'x'), { seen: { [FRAME]: 200, [APEX]: 150, [SLIDE]: 240 }, sent: AT_17 });
+  // So a real drop from it is told the next day.
+  const next = await alertRun(e, NEXT_17, LISTED(120, 240));
+  assert.ok(next.sends[0].message.text.includes('  Apex trigger: $150.00 -> $120.00\n'));
 });
 
 test('a price index that can\'t be read at 17:00 costs nothing: the email goes at 20:00', async () => {
