@@ -482,11 +482,12 @@ test('emails confirmed signups when prices move, once, then stays quiet', async 
   assert.match(mail.html, /MOS slide[\s\S]*↑ \$340\.00/);
   assert.match(mail.text, /dropinbuilds\.com\/\?b=glock9~/);
   // Same prices the next day: no email. Moves under $20 or 10%: no email.
-  await withIndex(ALERT_INDEX(120, 340), () => runAlerts(e));
-  await withIndex(ALERT_INDEX(110, 355), () => runAlerts(e));
+  const nextDay = Date.now() + DAY;
+  await withIndex(ALERT_INDEX(120, 340), () => runAlerts(e, nextDay));
+  await withIndex(ALERT_INDEX(110, 355), () => runAlerts(e, nextDay));
   assert.equal(e.outbox.length, 2);
   // ...but small moves add up: the apex is now $20 under what we last reported
-  await withIndex(ALERT_INDEX(100, 340), () => runAlerts(e));
+  await withIndex(ALERT_INDEX(100, 340), () => runAlerts(e, nextDay));
   assert.equal(e.outbox.length, 3);
   assert.match(e.outbox[2].html, /Apex trigger[\s\S]*\$120\.00[\s\S]*↓ \$100\.00/);
 });
@@ -1244,8 +1245,8 @@ test('the first daily run after the retailer pause re-baselines prices quietly, 
   assert.deepEqual(next, { sent: 1, deferred: 0, failed: 0, watched: 1 });
   assert.match(e.outbox.at(-1).html, /Apex trigger[\s\S]*\$180\.00[\s\S]*↓ \$150\.00/);
   assert.doesNotMatch(e.outbox.at(-1).html, /MOS slide/);
-  // And it never re-baselines again: a further move is reported, not swallowed.
-  const again = await withIndex(ALERT_INDEX(120, 360), () => runAlerts(e));
+  // And it never re-baselines again: a further move is reported the next day, not swallowed.
+  const again = await withIndex(ALERT_INDEX(120, 360), () => runAlerts(e, Date.now() + DAY));
   assert.deepEqual(again, { sent: 1, deferred: 0, failed: 0, watched: 1 });
   assert.equal((await seenOf(token))['glock9/g-fcg-apex5'], 120);
 });
@@ -1941,7 +1942,7 @@ test('a held price survives an email about something else, and a real move later
   await addAlert(e, 1, ALL_SEEN);
   assert.equal((await withIndex(LISTED(100, 200, [APEX_ID]), () => runAlerts(e))).sent, 1);
   assert.deepEqual(await seenAt(e, 1), { [FRAME]: 200, [APEX]: 150, [SLIDE]: 200 });
-  assert.equal((await withIndex(LISTED(120, 200), () => runAlerts(e))).sent, 1);
+  assert.equal((await withIndex(LISTED(120, 200), () => runAlerts(e, Date.now() + DAY))).sent, 1);
   assert.ok(e.outbox[1].text.includes('  Apex trigger: $150.00 -> $120.00\n'));
   assert.equal((await seenAt(e, 1))[APEX], 120);
 });
@@ -2028,7 +2029,7 @@ test('a failed quiet batch leaves its rows as they were, keeps the emails counte
   assert.equal(lines.length, 1);
   assert.match(lines[0], /batch failed/);
   assert.doesNotMatch(lines[0], /@/);
-  await withIndex(LISTED(120, 300), () => runAlerts(e));
+  await withIndex(LISTED(120, 300), () => runAlerts(e, Date.now() + DAY));
   assert.equal(await countWritten(e), 41);
   assert.equal(e.outbox.length, 1);
 });
@@ -2134,7 +2135,7 @@ test('a held price survives its part leaving the index, and the drop emails when
   // So does a PUT made while it's gone.
   await withIndex(WITHOUT(APEX_ID, 150, 200), () => call(e, 'PUT', `/api/alerts/${tokenOf(1)}`, { builds: [G19] }));
   assert.deepEqual(await seenAt(e, 1), { [FRAME]: 200, [APEX]: 150, [SLIDE]: 200 });
-  assert.equal((await withIndex(LISTED(120, 200), () => runAlerts(e))).sent, 1);
+  assert.equal((await withIndex(LISTED(120, 200), () => runAlerts(e, Date.now() + DAY))).sent, 1);
   assert.ok(e.outbox[1].text.includes('  Apex trigger: $150.00 -> $120.00\n'));
   assert.equal((await seenAt(e, 1))[APEX], 120);
 });
@@ -2271,6 +2272,9 @@ const cron = async (e, value, fake) => {
   const { lines } = await captureLogs(() => withFetch(fake, () => worker.scheduled(value === undefined ? {} : { cron: value }, e, { waitUntil: () => {} })));
   return lines;
 };
+/** The two cron values in wrangler.toml, exactly as written there: Cloudflare hands the handler that string. */
+const ALERT_CRON = '0 17,20,22 * * *';
+const OTHER_CRON = '30 11 * * *';
 const countsIn = (lines, job) => JSON.parse(lines.find((l) => l.startsWith(`${job} {`)).slice(job.length + 1));
 
 test('a full day stays inside the free plan: 30 alert emails in one run, the digest and the cleanup in the other', async (t) => {
@@ -2282,12 +2286,12 @@ test('a full day stays inside the free plan: 30 alert emails in one run, the dig
   await seedRetention(e, now);
   const index = LISTED(120, 300);
 
-  // 11:00 UTC: price alerts only.
+  // 17:00, 20:00 and 22:00 UTC: price alerts only. This is the first run of the day.
   const first = invocation(e, index);
   const cpu = process.cpuUsage();
-  const alertLines = await cron(e, '0 11 * * *', first.fetch);
+  const alertLines = await cron(e, ALERT_CRON, first.fetch);
   const used = process.cpuUsage(cpu);
-  t.diagnostic(`11:00 run: ${e.DB.queries} D1 queries, ${first.subrequests} fetch calls, ${first.pool.used} together, ${((used.user + used.system) / 1000).toFixed(1)} ms CPU in Node (not workerd; not asserted)`);
+  t.diagnostic(`alert run: ${e.DB.queries} D1 queries, ${first.subrequests} fetch calls, ${first.pool.used} together, ${((used.user + used.system) / 1000).toFixed(1)} ms CPU in Node (not workerd; not asserted)`);
   assert.equal(alertLines.length, 1, alertLines.join('\n'));
   assert.deepEqual(countsIn(alertLines, 'Price alerts'), { sent: 30, deferred: 170, failed: 0, watched: 1224 });
   // The cleanup, the mark, the read, 3 claim batches and the quiet batch; the price index and 30 sends.
@@ -2302,7 +2306,7 @@ test('a full day stays inside the free plan: 30 alert emails in one run, the dig
 
   // 11:30 UTC: the feedback digest and retention only.
   const second = invocation(e, index);
-  const otherLines = await cron(e, '30 11 * * *', second.fetch);
+  const otherLines = await cron(e, OTHER_CRON, second.fetch);
   t.diagnostic(`11:30 run: ${e.DB.queries} D1 queries, ${second.subrequests} fetch calls, ${second.pool.used} together`);
   assert.equal(otherLines.length, 2, otherLines.join('\n'));
   assert.deepEqual(countsIn(otherLines, 'Feedback'), { sent: 1, messages: 152 });
@@ -2692,29 +2696,30 @@ test('a confirmation email\'s request is as it was: no Idempotency-Key', async (
   assert.deepEqual(Object.keys(net.sends[0].message).sort(), ['from', 'headers', 'html', 'subject', 'text', 'to']);
 });
 
-test('the 11:00 cron runs only price alerts, the 11:30 cron only the digest and retention, anything else all three', async () => {
+test('the 17:00, 20:00 and 22:00 cron runs only price alerts, the 11:30 cron only the digest and retention, anything else all three', async () => {
   const jobsRun = async (value) => {
     const e = alertEnv();
     const lines = await cron(e, value, async () => new Response(JSON.stringify(ALERT_INDEX())));
     noSecrets(lines);
     return lines.map((l) => l.slice(0, l.indexOf(' {'))).sort();
   };
-  assert.deepEqual(await jobsRun('0 11 * * *'), ['Price alerts']);
-  assert.deepEqual(await jobsRun('30 11 * * *'), ['Feedback', 'Retention']);
-  for (const other of [undefined, '', '0 12 * * *', '* * * * *']) assert.deepEqual(await jobsRun(other), ['Feedback', 'Price alerts', 'Retention'], String(other));
+  assert.deepEqual(await jobsRun(ALERT_CRON), ['Price alerts']);
+  assert.deepEqual(await jobsRun(OTHER_CRON), ['Feedback', 'Retention']);
+  // The old 11:00 value is one the handler no longer knows; neither is the same schedule written another way.
+  for (const other of [undefined, '', '0 12 * * *', '* * * * *', '0 11 * * *', '0 17 * * *', '0 17, 20, 22 * * *']) assert.deepEqual(await jobsRun(other), ['Feedback', 'Price alerts', 'Retention'], String(other));
   // The two crons the handler knows are the two wrangler.toml sets.
   const toml = readFileSync(new URL('./wrangler.toml', import.meta.url), 'utf8');
-  assert.match(toml, /^crons = \["0 11 \* \* \*", "30 11 \* \* \*"\]\r?$/m);
+  assert.match(toml, /^crons = \["0 17,20,22 \* \* \*", "30 11 \* \* \*"\]\r?$/m);
   assert.equal(toml.match(/^crons\b/gm).length, 1);
   const { CRON_JOBS } = await import('./src/index.js');
-  assert.deepEqual(CRON_JOBS, { '0 11 * * *': ['Price alerts'], '30 11 * * *': ['Feedback', 'Retention'] });
+  assert.deepEqual(CRON_JOBS, { '0 17,20,22 * * *': ['Price alerts'], '30 11 * * *': ['Feedback', 'Retention'] });
 });
 
 test('a failed job in a split cron run is still logged by name, without addresses', async () => {
   const broken = () => ({ ...alertEnv(), DB: { prepare: () => { throw new TypeError('D1 lost row for me@example.com, token abc'); }, batch: () => { throw new TypeError('D1 lost row for me@example.com, token abc'); } } });
   const index = async () => new Response(JSON.stringify(ALERT_INDEX()));
-  assert.deepEqual(await cron(broken(), '0 11 * * *', index), ['Price alerts failed: TypeError: D1 lost row for <address> token abc']);
-  assert.deepEqual((await cron(broken(), '30 11 * * *', index)).sort(), ['Feedback {"sent":0,"skipped":"not set up"}', 'Retention failed: TypeError: D1 lost row for <address> token abc']);
+  assert.deepEqual(await cron(broken(), ALERT_CRON, index), ['Price alerts failed: TypeError: D1 lost row for <address> token abc']);
+  assert.deepEqual((await cron(broken(), OTHER_CRON, index)).sort(), ['Feedback {"sent":0,"skipped":"not set up"}', 'Retention failed: TypeError: D1 lost row for <address> token abc']);
 });
 
 test('one-click unsubscribe suppresses the address whether the mail app posts urlencoded or multipart', async () => {
@@ -2967,7 +2972,7 @@ test('a 429 answering the retry of a 5xx keeps that address\'s claim and stops t
 
 test('the scheduled handler returns its run\'s promise, which settles only after the jobs have finished, for every cron value', async () => {
   const { default: worker } = await import('./src/index.js');
-  const cases = [['0 11 * * *', ['h@example.com']], ['30 11 * * *', ['owner@example.com']], ['0 12 * * *', ['h@example.com', 'owner@example.com']], [undefined, ['h@example.com', 'owner@example.com']]];
+  const cases = [[ALERT_CRON, ['h@example.com']], [OTHER_CRON, ['owner@example.com']], ['0 12 * * *', ['h@example.com', 'owner@example.com']], [undefined, ['h@example.com', 'owner@example.com']]];
   for (const [value, emailed] of cases) {
     const e = { ...liveEnv(), FEEDBACK_EMAIL: 'owner@example.com' };
     await addRow(e, 'h', 'h@example.com', { created: T0 - DAY });
@@ -2990,7 +2995,7 @@ test('the scheduled handler returns its run\'s promise, which settles only after
       assert.equal(await run, undefined);
     }));
     assert.deepEqual(net.accepted.map((s) => s.to).sort(), emailed, String(value));
-    assert.equal(lines.length, value === '0 11 * * *' ? 1 : value === '30 11 * * *' ? 2 : 3, lines.join('\n'));
+    assert.equal(lines.length, value === ALERT_CRON ? 1 : value === OTHER_CRON ? 2 : 3, lines.join('\n'));
     assert.ok(!lines.some((l) => /failed/.test(l.slice(0, l.indexOf('{')))), lines.join('\n'));
     noSecrets(lines);
   }
@@ -3678,6 +3683,220 @@ test('a 429 body is read only up to 4,096 bytes: a 5 MB one is not read through 
     assert.deepEqual(await withFetch(edge.fetch, () => runAlerts(f, T0)), want, `${size} bytes`);
     assert.equal(edge.sends.length, sends, `${size} bytes`);
   }
+});
+
+/* ------------------------- alert runs at 17:00, 20:00 and 22:00 UTC, and still one email a day at most */
+
+/** The three alert runs of T0's day, and the first of the day after. */
+const [AT_17, AT_20, AT_22] = [17, 20, 22].map((hour) => Date.UTC(2026, 10, 12, hour));
+const NEXT_17 = AT_17 + DAY;
+/** One alert run as its own invocation, with every free-plan limit on. Nothing it logs may name anyone. */
+const alertRun = async (e, now, index, options) => {
+  const net = invocation(e, index, options);
+  const { result, lines } = await captureLogs(() => withFetch(net.fetch, () => runAlerts(e, now)));
+  const queries = e.DB.queries;
+  afterRun(e);
+  noSecrets(lines);
+  return { result, lines, queries, sends: net.sends, accepted: net.accepted.map((s) => s.to) };
+};
+const dayOf = (send) => send.key.slice(-10);
+
+test('three runs in a day on unchanged prices send one email', async () => {
+  const e = liveEnv();
+  await addRow(e, 'x', 'x@example.com', { created: T0 - DAY });
+  const first = await alertRun(e, AT_17, LISTED(120));
+  assert.deepEqual(first.result, { sent: 1, deferred: 0, failed: 0, watched: 1 });
+  for (const now of [AT_20, AT_22, NEXT_17]) {
+    const run = await alertRun(e, now, LISTED(120));
+    assert.deepEqual(run.result, { sent: 0, deferred: 0, failed: 0, watched: 1 });
+    assert.equal(run.sends.length, 0);
+    assert.equal(run.queries, 3, 'the cleanup, the mark and the read: checking who was tried today costs nothing');
+  }
+  assert.deepEqual(await rowOf(e, 'x'), { seen: CLAIMED, sent: AT_17 });
+});
+
+test('a second price update the same day waits: nothing is sent or stored, and the next day one email has both moves from the prices last told', async () => {
+  const e = liveEnv();
+  await addRow(e, 'x', 'x@example.com', { created: T0 - DAY });
+  const first = await alertRun(e, AT_17, LISTED(120, 300));
+  assert.deepEqual(first.accepted, ['x@example.com']);
+  const told = await rawRow(e, 'x');
+  for (const now of [AT_20, AT_22]) {
+    const run = await alertRun(e, now, LISTED(90, 240));
+    assert.deepEqual(run.result, { sent: 0, deferred: 1, failed: 0, watched: 1 });
+    assert.equal(run.sends.length, 0, 'no request to Resend at all');
+    assert.equal(run.queries, 3);
+    assert.deepEqual(await rawRow(e, 'x'), told, 'byte for byte');
+  }
+  const next = await alertRun(e, NEXT_17, LISTED(90, 240));
+  assert.deepEqual(next.result, { sent: 1, deferred: 0, failed: 0, watched: 1 });
+  assert.ok(next.sends[0].message.text.includes('  MOS slide: $300.00 -> $240.00\n  Apex trigger: $120.00 -> $90.00\n'), next.sends[0].message.text);
+  assert.doesNotMatch(next.sends[0].message.text, /\$150\.00/, 'yesterday\'s move is not told again');
+  assert.deepEqual([dayOf(first.sends[0]), dayOf(next.sends[0])], ['2026-11-12', '2026-11-13']);
+  assert.deepEqual(await rowOf(e, 'x'), { seen: { [FRAME]: 200, [APEX]: 90, [SLIDE]: 240 }, sent: NEXT_17 });
+});
+
+test('a second change that is undone by the next day is never emailed', async () => {
+  const e = liveEnv();
+  await addRow(e, 'x', 'x@example.com', { created: T0 - DAY });
+  await alertRun(e, AT_17, LISTED(120));
+  assert.equal((await alertRun(e, AT_20, LISTED(90))).result.deferred, 1);
+  assert.deepEqual((await alertRun(e, NEXT_17, LISTED(120))).result, { sent: 0, deferred: 0, failed: 0, watched: 1 });
+});
+
+test('an address with several signups is skipped whole when any of them was tried today', async () => {
+  const e = liveEnv();
+  await addRow(e, 'x', 'x@example.com', { created: T0 - 9 * DAY });
+  await alertRun(e, AT_17, LISTED(120));
+  // A second signup for the address, confirmed since. It has a move waiting, and no slide price stored yet.
+  await addRow(e, 'x2', 'x@example.com', { created: AT_17 + 1, seen: { [FRAME]: 200, [APEX]: 150 } });
+  await addRow(e, 'y', 'y@example.com', { created: AT_17 + 2 });
+  const before = [await rawRow(e, 'x'), await rawRow(e, 'x2')];
+  const run = await alertRun(e, AT_20, LISTED(120));
+  assert.deepEqual(run.result, { sent: 1, deferred: 1, failed: 0, watched: 3 });
+  assert.deepEqual(run.accepted, ['y@example.com'], 'someone not tried today still goes');
+  assert.deepEqual([await rawRow(e, 'x'), await rawRow(e, 'x2')], before, 'no claim and no quiet write');
+  const next = await alertRun(e, NEXT_17, LISTED(120));
+  assert.deepEqual(next.accepted, ['x@example.com']);
+});
+
+test('the cap of 30 holds across the day\'s runs, and one address with two signups takes one place', async () => {
+  const e = liveEnv();
+  for (let i = 0; i < 80; i++) {
+    await addRow(e, `z${i}`, `z${pad(i)}@example.com`, { created: T0 - 5 * DAY + i * 10 });
+    if (i % 4 === 0) await addRow(e, `z${i}b`, `z${pad(i)}@example.com`, { created: T0 - 5 * DAY + i * 10 + 1, seen: { [APEX]: 150 }, builds: [RANGE] });
+  }
+  const who = (from, to) => Array.from({ length: to - from }, (_, i) => `z${pad(from + i)}@example.com`);
+  // 17:00: Resend's quota answer stops the run at the 13th address, which is put back. 12 places are used.
+  const one = await alertRun(e, AT_17, LISTED(120), { resend: (_send, n) => (n === 12 ? QUOTA_429() : 200) });
+  assert.deepEqual(one.result, { sent: 12, deferred: 67, failed: 1, watched: 100 });
+  // 20:00: the 18 places left, starting with the address that was put back.
+  const two = await alertRun(e, AT_20, LISTED(120));
+  assert.deepEqual(two.result, { sent: 18, deferred: 50, failed: 0, watched: 100 });
+  assert.deepEqual(two.accepted, who(12, 30));
+  // 22:00: none left.
+  const three = await alertRun(e, AT_22, LISTED(120));
+  assert.deepEqual(three.result, { sent: 0, deferred: 50, failed: 0, watched: 100 });
+  assert.equal(three.sends.length, 0);
+  // The next day's 30, in the order they have waited, and then none until the day after.
+  const next = await alertRun(e, NEXT_17, LISTED(120));
+  assert.deepEqual(next.result, { sent: 30, deferred: 20, failed: 0, watched: 100 });
+  assert.deepEqual(next.accepted, who(30, 60));
+  assert.deepEqual((await alertRun(e, AT_20 + DAY, LISTED(120))).result, { sent: 0, deferred: 20, failed: 0, watched: 100 });
+  assert.deepEqual((await alertRun(e, AT_17 + 2 * DAY, LISTED(120))).accepted, who(60, 80));
+});
+
+test('the day\'s worst case: refused and unclear sends use up the 30, so the later runs send nothing', async () => {
+  const e = liveEnv();
+  await seedWorstCase(e);
+  const runs = [];
+  for (const now of [AT_17, AT_20, AT_22]) runs.push(await alertRun(e, now, LISTED(120), { resend: worstCaseResend }));
+  assert.deepEqual(runs.map((r) => r.sends.length), [34, 0, 0]);
+  assert.deepEqual(runs[0].result, { sent: 0, deferred: 5, failed: 3, unconfirmed: 27, watched: 45 });
+  // The 5 never tried and the 3 refused wait; the 27 that may have gone have nothing left to tell.
+  for (const later of runs.slice(1)) assert.deepEqual(later.result, { sent: 0, deferred: 8, failed: 0, watched: 45 });
+});
+
+test('an address Resend refused is not tried again that day, and is the next', async () => {
+  const e = liveEnv();
+  await addRow(e, 'x', 'x@example.com', { created: T0 - DAY });
+  const first = await alertRun(e, AT_17, LISTED(120), { resend: () => 422 });
+  assert.deepEqual(first.result, { sent: 0, deferred: 0, failed: 1, watched: 1 });
+  for (const now of [AT_20, AT_22]) {
+    const run = await alertRun(e, now, LISTED(120));
+    assert.deepEqual(run.result, { sent: 0, deferred: 1, failed: 0, watched: 1 });
+    assert.equal(run.sends.length, 0);
+  }
+  assert.deepEqual(await rowOf(e, 'x'), { seen: ALL_SEEN, sent: AT_17 }, 'the change still waits');
+  const next = await alertRun(e, NEXT_17, LISTED(120));
+  assert.deepEqual(next.accepted, ['x@example.com']);
+  assert.ok(next.sends[0].message.text.includes('  Apex trigger: $150.00 -> $120.00\n'));
+});
+
+test('a send whose outcome stayed unclear counts as the day\'s try, even when prices move again', async () => {
+  const e = liveEnv();
+  await addRow(e, 'x', 'x@example.com', { created: T0 - DAY });
+  assert.equal((await alertRun(e, AT_17, LISTED(120), { resend: () => 503 })).result.unconfirmed, 1);
+  const later = await alertRun(e, AT_20, LISTED(90));
+  assert.deepEqual(later.result, { sent: 0, deferred: 1, failed: 0, watched: 1 });
+  assert.equal(later.sends.length, 0);
+  const next = await alertRun(e, NEXT_17, LISTED(90));
+  assert.ok(next.sends[0].message.text.includes('  Apex trigger: $120.00 -> $90.00\n'));
+});
+
+test('addresses put off without being tried keep their place and go in a later run the same day, once', async () => {
+  for (const turnedAway of [QUOTA_429(), RATE_429(1)]) {
+    const e = liveEnv();
+    for (let i = 0; i < 3; i++) await addRow(e, `p${i}`, `p${i}@example.com`, { created: T0 - 5 * DAY + i });
+    const first = await alertRun(e, AT_17, LISTED(120), { resend: (send) => (send.to === 'p1@example.com' ? turnedAway : 200) });
+    assert.deepEqual(first.result, { sent: 1, deferred: 1, failed: 1, watched: 3 });
+    const second = await alertRun(e, AT_20, LISTED(120));
+    assert.deepEqual(second.result, { sent: 2, deferred: 0, failed: 0, watched: 3 });
+    assert.deepEqual(second.accepted, ['p1@example.com', 'p2@example.com']);
+    assert.equal(second.sends[0].key, first.sends[1].key, 'the same key all day');
+    assert.equal((await alertRun(e, AT_22, LISTED(120))).sends.length, 0);
+  }
+});
+
+test('a price index that can\'t be read at 17:00 costs nothing: the email goes at 20:00', async () => {
+  const e = liveEnv();
+  await addRow(e, 'x', 'x@example.com', { created: T0 - DAY });
+  for (const fake of NO_INDEX) assert.deepEqual(await withFetch(fake, () => runAlerts(e, AT_17)), { sent: 0, skipped: 'price index unreachable' });
+  assert.deepEqual(await rowOf(e, 'x'), { seen: ALL_SEEN, sent: null });
+  assert.deepEqual((await alertRun(e, AT_20, LISTED(120))).accepted, ['x@example.com']);
+  assert.equal((await alertRun(e, AT_22, LISTED(120))).sends.length, 0);
+});
+
+test('on the day the schedule changes, an address emailed by the old 11:00 run hears nothing more until the next day', async () => {
+  const e = liveEnv();
+  await addRow(e, 'x', 'x@example.com', { created: T0 - 9 * DAY });
+  await addRow(e, 'y', 'y@example.com', { created: T0 - 8 * DAY, seen: { [FRAME]: 200, [APEX]: 120, [SLIDE]: 300 } });
+  assert.deepEqual((await alertRun(e, T0, LISTED(120))).accepted, ['x@example.com']);
+  // That day's update moves both.
+  const first = await alertRun(e, AT_17, LISTED(90));
+  assert.deepEqual(first.result, { sent: 1, deferred: 1, failed: 0, watched: 2 });
+  assert.deepEqual(first.accepted, ['y@example.com']);
+  assert.equal((await alertRun(e, AT_20, LISTED(90))).sends.length, 0);
+  assert.equal((await alertRun(e, AT_22, LISTED(90))).sends.length, 0);
+  assert.deepEqual((await alertRun(e, NEXT_17, LISTED(90))).accepted, ['x@example.com']);
+});
+
+test('the day turns over at midnight UTC, for the skip, the cap and the Idempotency-Key together', async () => {
+  const midnight = Date.UTC(2026, 10, 13);
+  // Tried at the first instant of a day: still skipped at its last one, and free a millisecond later.
+  const e = liveEnv();
+  await addRow(e, 'x', 'x@example.com', { created: T0 - DAY });
+  const first = await alertRun(e, midnight - DAY, LISTED(120));
+  assert.equal(first.result.sent, 1);
+  const last = await alertRun(e, midnight - 1, LISTED(90));
+  assert.deepEqual(last.result, { sent: 0, deferred: 1, failed: 0, watched: 1 });
+  const after = await alertRun(e, midnight, LISTED(90));
+  assert.equal(after.result.sent, 1);
+  assert.deepEqual([dayOf(first.sends[0]), dayOf(after.sends[0])], ['2026-11-12', '2026-11-13']);
+  // The same change either side of midnight is one email.
+  assert.equal((await alertRun(e, midnight + DAY - 1, LISTED(90))).sends.length, 0);
+  // The cap starts again too.
+  const f = liveEnv();
+  for (let i = 0; i < 40; i++) await addRow(f, `h${i}`, `h${pad(i)}@example.com`, { created: T0 - 5 * DAY + i });
+  assert.equal((await alertRun(f, midnight - 2, LISTED(120))).result.sent, 30);
+  assert.equal((await alertRun(f, midnight - 1, LISTED(120))).result.sent, 0);
+  assert.equal((await alertRun(f, midnight, LISTED(120))).result.sent, 10);
+});
+
+test('on a re-baseline day the first run is quiet and the later ones are ordinary: they email only what moved after it', async () => {
+  const e = liveEnv({ rebaselined: false });
+  await addRow(e, 'x', 'x@example.com', { created: T0 - DAY });
+  assert.deepEqual((await alertRun(e, AT_17, LISTED(180, 360))).result, { sent: 0, rebaselined: 1 });
+  assert.deepEqual(await rowOf(e, 'x'), { seen: { [FRAME]: 200, [APEX]: 180, [SLIDE]: 360 }, sent: null }, 'not counted as a try');
+  assert.deepEqual((await alertRun(e, AT_20, LISTED(180, 360))).result, { sent: 0, deferred: 0, failed: 0, watched: 1 });
+  const last = await alertRun(e, AT_22, LISTED(150, 360));
+  assert.equal(last.result.sent, 1);
+  assert.ok(last.sends[0].message.text.includes('  Apex trigger: $180.00 -> $150.00\n'));
+  // An index that can't be read at 17:00 leaves the re-baseline to 20:00.
+  const f = liveEnv({ rebaselined: false });
+  await addRow(f, 'x', 'x@example.com', { created: T0 - DAY });
+  assert.equal((await withFetch(NO_INDEX[0], () => runAlerts(f, AT_17))).skipped, 'price index unreachable');
+  assert.deepEqual((await alertRun(f, AT_20, LISTED(180))).result, { sent: 0, rebaselined: 1 });
 });
 
 /* ------------------------- W2: Worker writes on /api/* come only from the site's pages, and five small fixes */
