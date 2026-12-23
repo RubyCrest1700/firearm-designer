@@ -247,7 +247,7 @@ async function send(env, { to, subject, html, text, token, key }) {
  * Resend looked at this email and turned it down) and 'unsent' (an error with no status, from before the request
  * was made). 'unclear' (the request failed or timed out, or Resend answered 5xx): it may have gone, and a retry
  * with the same Idempotency-Key is safe. 'conflict' (409): taken to mean Resend has already had a request with this
- * key today, one still running or with a different body, so the email may have gone and a retry can't help.
+ * key, one still running or with a different body, so the email may have gone and a retry can't help.
  */
 function sendFailure(err) {
   const status = err?.status;
@@ -261,11 +261,17 @@ function sendFailure(err) {
 const rateWait = (retryAfter) => Math.min(RATE_WAIT_MAX_MS, Math.max(RATE_WAIT_MIN_MS, (Number.isFinite(retryAfter) ? retryAfter : 0) * 1000));
 
 /**
- * The Idempotency-Key for an address's alert email on the UTC day of `now`: `alert-<hash>-<YYYY-MM-DD>`. The hash
- * is the first 32 hex characters of the SHA-256 of one of the address's tokens. The key itself is only that hash
- * and the day, and reveals nothing more.
+ * The Idempotency-Key for an address's alert email in the run that started at `now`:
+ * `alert-<hash>-<YYYY-MM-DD>T<HH>`, the UTC day and hour. The hash is the first 32 hex characters of the SHA-256 of
+ * one of the address's tokens. The key itself is only that hash and the hour, and reveals nothing more.
+ *
+ * `now` is fixed when a run starts, so a retry repeats its key even if the hour has turned since, and runs in
+ * different hours never share one. That matters for an address put off after a 429 and tried again later the same
+ * day: Resend's documentation doesn't say whether it remembers a key it answered 429. With the same key it could
+ * answer 409 to newer prices, losing the change, or repeat the 429. The key only guards retries within a run. What
+ * stops a second email from another run is `last_sent_at` (see runAlerts).
  */
-export const alertKey = async (token, now) => `alert-${(await sha256(token)).slice(0, 32)}-${new Date(now).toISOString().slice(0, 10)}`;
+export const alertKey = async (token, now) => `alert-${(await sha256(token)).slice(0, 32)}-${new Date(now).toISOString().slice(0, 13)}`;
 
 function layout(env, token, inner, why) {
   const stop = `${API_BASE}/alerts/stop?t=${token}`;
@@ -559,7 +565,7 @@ ${names ? `<p>Builds you'll get alerts for:</p><ul>${names}</ul>` : ''}
 
 /* ------------------------------------------------------------------ alert runs */
 
-/** The UTC day a time falls on, counted from 1970: the same day `alertKey` names. */
+/** The UTC day a time falls on, counted from 1970. */
 const utcDay = (ms) => Math.floor(ms / DAY);
 
 /**
@@ -607,10 +613,12 @@ function claimProblem(done, claims) {
  * Nobody is emailed twice in one UTC day. An address was tried today if any of its rows has a `last_sent_at` on
  * the day of `now`: its email went, may have gone, or was refused. It is then left alone until the next day,
  * whatever has moved since: its `seen` isn't touched, so the next day's email compares with the prices it was last
- * told. That also keeps the Idempotency-Key, one per address per UTC day, from ever being used for a second
- * email: Resend would answer 409 and the change would be lost. The site promises "one email a day at most".
+ * told. This skip, not the Idempotency-Key (which differs from run to run, see alertKey), is what keeps the site's
+ * promise of "one email a day at most".
  * One gap: someone who presses Turn Off on the site after an email, signs up again and confirms the same day has a
- * new row that doesn't know about it, so a further move that day could be emailed too.
+ * new row that doesn't know about it, so a second email could go that day. It could be about a further move, or
+ * repeat the same one: a signup takes its first prices from a copy of the index cached for up to an hour, which may
+ * still hold the old price.
  *
  * Nobody is emailed twice about one change. Each address's rows are first claimed: `seen` and `last_sent_at` are
  * written as if the email had gone. Only then is the email sent. A claim only takes a row that is still as it was
