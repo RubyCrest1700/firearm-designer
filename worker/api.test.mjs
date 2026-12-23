@@ -3748,8 +3748,9 @@ test('an address with several signups is skipped whole when any of them was trie
   const e = liveEnv();
   await addRow(e, 'x', 'x@example.com', { created: T0 - 9 * DAY });
   await alertRun(e, AT_17, LISTED(120));
-  // A second signup for the address, confirmed since. It has a move waiting, and no slide price stored yet.
-  await addRow(e, 'x2', 'x@example.com', { created: AT_17 + 1, seen: { [FRAME]: 200, [APEX]: 150 } });
+  // A second signup for the address, made earlier but confirmed since, so its row comes first and was never tried.
+  // It has a move waiting, and no slide price stored yet.
+  await addRow(e, 'x2', 'x@example.com', { created: T0 - 2 * DAY, seen: { [FRAME]: 200, [APEX]: 150 } });
   await addRow(e, 'y', 'y@example.com', { created: AT_17 + 2 });
   const before = [await rawRow(e, 'x'), await rawRow(e, 'x2')];
   const run = await alertRun(e, AT_20, LISTED(120));
