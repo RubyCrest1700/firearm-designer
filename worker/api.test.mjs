@@ -3730,7 +3730,7 @@ test('a second price update the same day waits: nothing is sent or stored, and t
   }
   const next = await alertRun(e, NEXT_17, LISTED(90, 240));
   assert.deepEqual(next.result, { sent: 1, deferred: 0, failed: 0, watched: 1 });
-  assert.ok(next.sends[0].message.text.includes('  MOS slide: $300.00 -> $240.00\n  Apex trigger: $120.00 -> $90.00\n'), next.sends[0].message.text);
+  assert.ok(next.sends[0].message.text.includes('  Glock MOS slide: $300.00 -> $240.00\n  Apex trigger: $120.00 -> $90.00\n'), next.sends[0].message.text);
   assert.doesNotMatch(next.sends[0].message.text, /\$150\.00/, 'yesterday\'s move is not told again');
   assert.deepEqual([dayOf(first.sends[0]), dayOf(next.sends[0])], ['2026-11-12', '2026-11-13']);
   assert.deepEqual(await rowOf(e, 'x'), { seen: { [FRAME]: 200, [APEX]: 90, [SLIDE]: 240 }, sent: NEXT_17 });

@@ -19,10 +19,11 @@ export async function withSecurityHeaders(res) {
 
 export default {
   fetch: async (request, env, ctx) => withSecurityHeaders(await handle(request, env, Date.now(), ctx)),
-  // Daily, after the nightly price refresh has rebuilt the site, as two cron runs (wrangler.toml), so the price
-  // alert emails can't use up the D1 queries and subrequests that clearing out old personal data needs:
-  //   11:00 UTC  price alert emails
-  //   11:30 UTC  the feedback digest, and clearing out old personal data
+  // Two cron values (wrangler.toml), so the price alert emails can't use up the D1 queries and subrequests that
+  // clearing out old personal data needs:
+  //   17:00, 20:00 and 22:00 UTC  price alert emails, soon after the nightly price refresh has rebuilt the site
+  //                               (it lands at a different time each day); one email a day at most (alerts.js)
+  //   11:30 UTC                   the feedback digest, and clearing out old personal data
   // A run with any other cron value, or none, does all three. Each logs only counts, or its error's name and message.
   // The run's promise is returned, because the runtime waits for what a scheduled handler returns (a cron run may
   // take up to 15 minutes) and waitUntil alone is only documented to keep a run going for up to 30 seconds.
@@ -34,8 +35,8 @@ export default {
 };
 
 const JOBS = { 'Price alerts': runAlerts, Feedback: runFeedback, Retention: runRetention };
-/** Which jobs each cron in wrangler.toml runs. */
-export const CRON_JOBS = { '0 11 * * *': ['Price alerts'], '30 11 * * *': ['Feedback', 'Retention'] };
+/** Which jobs each cron in wrangler.toml runs. The keys are its exact text: Cloudflare passes that string as `event.cron`. */
+export const CRON_JOBS = { '0 17,20,22 * * *': ['Price alerts'], '30 11 * * *': ['Feedback', 'Retention'] };
 
 /** Runs the named jobs, or all of them. */
 export async function runDaily(env, now = Date.now(), names = Object.keys(JOBS)) {
