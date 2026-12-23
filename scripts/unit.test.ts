@@ -18720,6 +18720,8 @@ const STOCK_LIST = (() => {
   return [
     fitPart('a-none', 1, null), fitPart('a-out-10', 1, gone(10)), fitPart('a-out-5', 1, gone(5), pick), fitPart('a-in-90', 1, 90),
     fitPart('a-est-50', 1, { ...SAMPLE, price: 50 }), fitPart('a-est-60', 1, { ...SAMPLE, price: 60, inStock: false }), fitPart('a-list-70', 1, { ...LIST, price: 70, inStock: false }),
+    // Sold out at a cheaper store, in stock at another: its best price is the $80 one, so it isn't sold out.
+    fitPart('a-part-80', 1, null, { offers: [gone(2), readPrice(80, { retailer: 'BRN' })] }),
     fitPart('a-check-in-20', 1, 20, warn), fitPart('a-check-out-3', 1, gone(3), warn),
     fitPart('a-clash-out-1', 2, gone(1)), fitPart('a-clash-in-40', 2, 40), fitPart('a-clash-none', 2, null),
   ];
@@ -18749,17 +18751,19 @@ const stockOrder = async (sort: 'fit' | 'price' | 'picks', more: Record<string, 
 };
 
 test('Best Fit lists sold-out parts after the others with the same fit result, then by price; the fit result still comes first', async () => {
-  const fits = ['est-50', 'est-60', 'list-70', 'in-90', 'out-5', 'out-10', 'none'];
+  const fits = ['est-50', 'est-60', 'list-70', 'part-80', 'in-90', 'out-5', 'out-10', 'none'];
   const checks = ['check-in-20', 'check-out-3'];
   const clashes = ['clash-in-40', 'clash-out-1', 'clash-none'];
   assert.deepEqual(await stockOrder('fit'), [...fits, ...checks, ...clashes]);
+  // The cards say the same: the label is on the sold-out parts, and not on the one another store still has.
+  assert.deepEqual(STOCK_LIST.filter((x) => candidate(x).includes('Out of Stock')).map((x) => x.id.slice(2)).sort(), ['check-out-3', 'clash-out-1', 'out-10', 'out-5']);
   // The part in the build and the one the picker was opened on still lead, sold out or not.
   assert.deepEqual(await stockOrder('fit', { selectedId: 'a-out-10' }), ['out-10', ...fits.filter((x) => x !== 'out-10'), ...checks, ...clashes]);
   assert.deepEqual(await stockOrder('fit', { selectedId: 'a-in-90', focusId: 'a-clash-out-1' }), ['clash-out-1', 'in-90', ...fits.filter((x) => x !== 'in-90'), ...checks, 'clash-in-40', 'clash-none']);
 });
 
 test('Lowest Price and Our Picks keep their order whatever is sold out', async () => {
-  const byPrice = ['check-out-3', 'out-5', 'out-10', 'check-in-20', 'est-50', 'est-60', 'list-70', 'in-90', 'none', 'clash-out-1', 'clash-in-40', 'clash-none'];
+  const byPrice = ['check-out-3', 'out-5', 'out-10', 'check-in-20', 'est-50', 'est-60', 'list-70', 'part-80', 'in-90', 'none', 'clash-out-1', 'clash-in-40', 'clash-none'];
   assert.deepEqual(await stockOrder('price'), byPrice);
   assert.deepEqual(await stockOrder('picks'), ['out-5', ...byPrice.filter((x) => x !== 'out-5')]);
   assert.deepEqual(await stockOrder('price', { selectedId: 'a-in-90' }), ['in-90', ...byPrice.filter((x) => x !== 'in-90')]);
