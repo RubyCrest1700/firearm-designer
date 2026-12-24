@@ -1,14 +1,15 @@
-// Email price alerts. A visitor gives an email address once and every build saved in that browser is
-// watched; the site keeps the list up to date. After the nightly price refresh, the Worker's daily cron
-// compares each part's best price with the one we last told them about and sends one email per address
-// listing what went down and what went up. Signups are confirmed by email first (double opt-in), every
+// Email price alerts. A visitor gives an email address once and every build saved in that browser is watched; the
+// site keeps the list up to date. Three times a day (17:00, 20:00 and 22:00 UTC, index.js), to follow the nightly
+// price refresh whenever it lands, the Worker's cron compares each part's best price with the one we last told
+// them about and sends one email per address listing what went down and what went up. No address is tried twice in
+// one UTC day, so nobody gets more than one a day. Signups are confirmed by email first (double opt-in), every
 // email carries a one-click unsubscribe, and nothing is sent until Resend is set up. The confirmation email
-// carries its own one-time code, stored only as a hash, so the token the site gets back can't confirm a
-// signup. An address that unsubscribes from an email after confirming, or presses "Not you?" in a confirmation
-// email, isn't emailed again for 90 days, even if someone signs it up again (the signup is saved but no
-// confirmation email goes out). Needs:
+// carries its own one-time code, stored only as a hash, so the token the site gets back can't confirm a signup. An
+// address that unsubscribes from an email after confirming, or presses "Not you?" in a confirmation email, isn't
+// emailed again for 90 days, even if someone signs it up again (the signup is saved but no confirmation email goes
+// out). Needs:
 //   RESEND_API_KEY   Resend API key (free plan: 3,000 emails a month, 100 a day; the worst case against both,
-//                    and against Cloudflare's limits, is worked out at MAX_ALERT_EMAILS_PER_RUN)
+//                    and against Cloudflare's limits, is worked out at MAX_ALERT_EMAILS_PER_DAY)
 //   MAILING_ADDRESS  postal address printed in every email, as US law (CAN-SPAM) requires
 //   ALERTS_FROM      optional sender, default "Drop-In Builds <alerts@dropinbuilds.com>"
 
@@ -24,25 +25,30 @@ const MAX_BUILDS = 50;
 const MAX_PARTS = 40;
 const MAX_SIGNUPS_PER_DAY = 5;
 /**
- * The limits the daily alert run (runAlerts) has to stay inside, and its worst case against each.
+ * The limits the alert runs (runAlerts, three a day) have to stay inside, and their worst case against each.
  *
- * Resend's free plan sends 100 emails a day and 3,000 a month. Worst case in a day: 30 alert emails, 20
- * confirmations (the overall signup cap) and the one feedback digest (feedback.js) = 51. In a 31-day month:
- * 51 x 31 = 1,581. A retry repeats its Idempotency-Key, so Resend sends nothing new for it; even if every retry
- * counted, that is 55 a day and 1,705 a month. The overall signup cap keeps anyone signing up lots of addresses
- * from different networks from using up the alert emails.
+ * Resend's free plan sends 100 emails a day and 3,000 a month. The three runs share one cap: an address tried
+ * earlier in the UTC day takes one of the 30 places in every later run that day. Worst case in a day: 30 alert
+ * emails, 20 confirmations (the overall signup cap) and the one feedback digest (feedback.js) = 51. In a 31-day
+ * month: 51 x 31 = 1,581. A retry repeats its Idempotency-Key, so Resend sends nothing new for it; even if every
+ * retry counted (4 in each of the 3 runs), that is 63 a day and 1,953 a month. The overall signup cap keeps anyone
+ * signing up lots of addresses from different networks from using up the alert emails.
+ * One gap: unsubscribing deletes an address's rows, so an address that was emailed and then unsubscribed gives its
+ * place back to a later run that day. It would take 50 of those in one day to pass 100 emails, and Resend's quota
+ * answer would then stop the run and put the rest off.
  *
  * Cloudflare's free plan allows one Worker invocation 50 subrequests (fetch calls) and 50 D1 queries, where a
  * whole db.batch() counts as one query. Its pages don't say clearly whether D1 queries count as subrequests, so
  * the run is sized to fit all three readings: fetch calls within 50, D1 queries within 50, and the two added
- * together within 50. The alert run has an invocation to itself (index.js). Worst case:
+ * together within 50. Each alert run has an invocation, and so these limits, to itself (index.js). Worst case for
+ * one run, which only a run with all the day's 30 places left can reach:
  *   fetch calls  1 price index + 30 sends + 4 retries = 35
  *   D1 queries   3 at the start (the cleanup, the re-baseline mark, the read) + 3 claim batches + 3 revert
  *                batches (one per chunk, only for a chunk with an address to put back) + 1 quiet batch = 10
  *   together     45
- * A run with a cron value index.js doesn't know does all three daily jobs in one invocation. That adds the
- * feedback digest (2 queries and 1 fetch call, feedback.js) and retention (1 query, retention.js): 36 fetch calls
- * and 13 D1 queries, 49 together.
+ * A run with a cron value index.js doesn't know (such as the old 11:00 one, if it fires once more just after a
+ * deploy) does all three jobs in one invocation. That adds the feedback digest (2 queries and 1 fetch call,
+ * feedback.js) and retention (1 query, retention.js): 36 fetch calls and 13 D1 queries, 49 together.
  * The cap counts addresses tried, not emails that went, so a refused send can't push the run past any limit.
  *
  * Time: Cloudflare allows a cron run 15 minutes. The ceiling here is 34 requests that each hang for the full
@@ -50,8 +56,11 @@ const MAX_SIGNUPS_PER_DAY = 5;
  * longest wait after a rate-limit answer, RATE_WAIT_MAX_MS). About 5 minutes 56 seconds. A normal full run adds
  * about 3.5 seconds of waits, which cost no CPU time.
  */
-/** Sized for a shared limit of 50 (fetch calls and D1 queries counted together); see the arithmetic above. */
-const MAX_ALERT_EMAILS_PER_RUN = 30;
+/**
+ * Most addresses tried in one UTC day, by all its runs together, so also the most in one run. Sized for a shared
+ * limit of 50 (fetch calls and D1 queries counted together); see the arithmetic above.
+ */
+const MAX_ALERT_EMAILS_PER_DAY = 30;
 /** Addresses claimed in one batch, then emailed, before the next batch is claimed. */
 const CLAIM_CHUNK = 10;
 /** Most second tries in one run, after an unclear outcome or a rate-limit answer. Sized for a shared limit of 50, as the cap above is. */
@@ -73,18 +82,19 @@ const CONFIRM_FOR = 7 * DAY;
 /** How long an address that unsubscribed gets no confirmation emails. */
 export const SUPPRESS_FOR = 90 * DAY;
 /**
- * The current one-time quiet re-baseline. When the value stored in meta differs, the next daily run sets every
- * signup's last reported prices to today's without emailing anyone, then stores this. 2026-10-pause: three
- * retailers were paused, which raised some best prices for no reason a subscriber cares about. 2026-10-26-pause:
- * three more (AT3 Tactical, Rainier Arms, MidwayUSA), whose robots.txt refuses the price bot. 2026-11-estimate-moves:
- * estimates stopped being comparison prices, so any already stored have to go, or one turning live reads as a move.
- * 2026-11-gritr-links-only: Gritr Sports went links only, so its live prices dropped, which raised some best prices
- * and moved some parts to estimates for no reason a subscriber cares about.
+ * The current one-time quiet re-baseline. When the value stored in meta differs, the next alert run that can read
+ * the price index sets every signup's last reported prices to today's without emailing anyone, then stores this.
+ * Only that one run is quiet: later runs the same day are ordinary, and email about whatever moved after it.
+ * 2026-10-pause: three retailers were paused, which raised some best prices for no reason a subscriber cares
+ * about. 2026-10-26-pause: three more (AT3 Tactical, Rainier Arms, MidwayUSA), whose robots.txt refuses the price
+ * bot. 2026-11-estimate-moves: estimates stopped being comparison prices, so any already stored have to go, or one
+ * turning live reads as a move. 2026-11-gritr-links-only: Gritr Sports went links only, so its live prices
+ * dropped, which raised some best prices and moved some parts to estimates for no reason a subscriber cares about.
  */
 export const REBASELINE = '2026-11-gritr-links-only';
 /** Signups updated per `seen` statement: 3 bound parameters each keeps a statement within D1's 100. */
 const SEEN_ROWS = 33;
-/** Most statements the daily run spends on quiet writes; rows past the cap wait for the next day. Counts towards D1's query limit. */
+/** Most statements an alert run spends on quiet writes; rows past the cap wait for the next run. Counts towards D1's query limit. */
 const MAX_QUIET_STATEMENTS = 5;
 
 export const alertsEnabled = (env) => !!(env.RESEND_API_KEY && env.MAILING_ADDRESS);
@@ -119,7 +129,7 @@ export function cleanBuilds(list) {
 
 export const buildLink = (b) => `${SITE}/?b=${encodeURIComponent(`${b.platform}~${b.parts.join('.')}`)}`;
 
-/** Part names and best prices, as published with the site. Fresh for the daily run. */
+/** Part names and best prices, as published with the site. Fresh for the alert runs. */
 export async function loadIndex(fresh = false) {
   try {
     const res = await fetch(`${SITE}/og/index.json`, fresh ? { cf: { cacheTtl: 0 } } : { cf: { cacheTtl: 3600, cacheEverything: true } });
@@ -237,7 +247,7 @@ async function send(env, { to, subject, html, text, token, key }) {
  * Resend looked at this email and turned it down) and 'unsent' (an error with no status, from before the request
  * was made). 'unclear' (the request failed or timed out, or Resend answered 5xx): it may have gone, and a retry
  * with the same Idempotency-Key is safe. 'conflict' (409): taken to mean Resend has already had a request with this
- * key today, one still running or with a different body, so the email may have gone and a retry can't help.
+ * key, one still running or with a different body, so the email may have gone and a retry can't help.
  */
 function sendFailure(err) {
   const status = err?.status;
@@ -251,11 +261,17 @@ function sendFailure(err) {
 const rateWait = (retryAfter) => Math.min(RATE_WAIT_MAX_MS, Math.max(RATE_WAIT_MIN_MS, (Number.isFinite(retryAfter) ? retryAfter : 0) * 1000));
 
 /**
- * The Idempotency-Key for an address's alert email on the UTC day of `now`: `alert-<hash>-<YYYY-MM-DD>`. The hash
- * is the first 32 hex characters of the SHA-256 of one of the address's tokens. The key itself is only that hash
- * and the day, and reveals nothing more.
+ * The Idempotency-Key for an address's alert email in the run that started at `now`:
+ * `alert-<hash>-<YYYY-MM-DD>T<HH>`, the UTC day and hour. The hash is the first 32 hex characters of the SHA-256 of
+ * one of the address's tokens. The key itself is only that hash and the hour, and reveals nothing more.
+ *
+ * `now` is fixed when a run starts, so a retry repeats its key even if the hour has turned since, and runs in
+ * different hours never share one. That matters for an address put off after a 429 and tried again later the same
+ * day: Resend's documentation doesn't say whether it remembers a key it answered 429. With the same key it could
+ * answer 409 to newer prices, losing the change, or repeat the 429. The key only guards retries within a run. What
+ * stops a second email from another run is `last_sent_at` (see runAlerts).
  */
-export const alertKey = async (token, now) => `alert-${(await sha256(token)).slice(0, 32)}-${new Date(now).toISOString().slice(0, 10)}`;
+export const alertKey = async (token, now) => `alert-${(await sha256(token)).slice(0, 32)}-${new Date(now).toISOString().slice(0, 13)}`;
 
 function layout(env, token, inner, why) {
   const stop = `${API_BASE}/alerts/stop?t=${token}`;
@@ -449,7 +465,7 @@ export async function alertsRoute(request, env, { path, url, json, noContent, wh
   // PUT /api/alerts/:token { builds }: the site keeps the watched builds in step with My builds.
   // Parts new to the list start from today's price; parts already watched keep their last reported price, which
   // for a part that is an estimate today, or not in the index, is the last live one. If the index can't be read,
-  // parts still in the builds keep theirs and new ones get a price from the daily run.
+  // parts still in the builds keep theirs and new ones get a price from the next alert run.
   if (request.method === 'PUT' && one) {
     const row = await db.prepare('SELECT seen FROM alerts WHERE token = ?').bind(one[1]).first();
     if (!row) return json({ error: 'Not found' }, 404);
@@ -547,7 +563,10 @@ ${names ? `<p>Builds you'll get alerts for:</p><ul>${names}</ul>` : ''}
   return null;
 }
 
-/* ------------------------------------------------------------------ daily run */
+/* ------------------------------------------------------------------ alert runs */
+
+/** The UTC day a time falls on, counted from 1970. */
+const utcDay = (ms) => Math.floor(ms / DAY);
 
 /**
  * A chunk needs at least this many addresses (not rows: one address can have several) before "none of them was
@@ -583,30 +602,41 @@ function claimProblem(done, claims) {
 }
 
 /**
- * Runs from the Worker's cron after the nightly price refresh. Returns counts, for the logs and tests: emails
- * sent (Resend accepted them), addresses put off to tomorrow (by the daily cap, or because the run stopped
- * early), and sends Resend refused (or, on a re-baseline run, how many signups were re-baselined). Two more are
- * there only when they aren't 0. `unconfirmed`: addresses that keep their claim without a confirmed email (a send
- * whose outcome stayed unclear, or a put-back that failed), which are not tried again. `claimMissed`: addresses
- * left alone because a row of theirs changed after it was read. Addresses are never logged.
+ * Runs from the Worker's cron at 17:00, 20:00 and 22:00 UTC, so one follows the nightly price refresh soon after
+ * it lands. Returns counts, for the logs and tests: emails sent (Resend accepted them), addresses with something
+ * to tell that were put off (already tried today, over the daily cap, or because the run stopped early), and sends
+ * Resend refused (or, on a re-baseline run, how many signups were re-baselined). Two more are there only when they
+ * aren't 0. `unconfirmed`: addresses that keep their claim without a confirmed email (a send whose outcome stayed
+ * unclear, or a put-back that failed), which are not tried again. `claimMissed`: addresses left alone because a
+ * row of theirs changed after it was read. Addresses are never logged.
  *
- * Nobody is emailed twice about one change. Each address's rows are first claimed: `seen` and `last_sent_at`
- * are written as if the email had gone. Only then is the email sent. A claim only takes a row that is still as it
- * was read: if any of an address's rows has gone (the person unsubscribed) or been claimed by another run in the
+ * Nobody is emailed twice in one UTC day. An address was tried today if any of its rows has a `last_sent_at` on
+ * the day of `now`: its email went, may have gone, or was refused. It is then left alone until the next day,
+ * whatever has moved since: its `seen` isn't touched, so the next day's email compares with the prices it was last
+ * told. This skip, not the Idempotency-Key (which differs from run to run, see alertKey), is what keeps the site's
+ * promise of "one email a day at most".
+ * One gap: someone who presses Turn Off on the site after an email, signs up again and confirms the same day has a
+ * new row that doesn't know about it, so a second email could go that day. It could be about a further move, or
+ * repeat the same one: a signup takes its first prices from a copy of the index cached for up to an hour, which may
+ * still hold the old price.
+ *
+ * Nobody is emailed twice about one change. Each address's rows are first claimed: `seen` and `last_sent_at` are
+ * written as if the email had gone. Only then is the email sent. A claim only takes a row that is still as it was
+ * read: if any of an address's rows has gone (the person unsubscribed) or been claimed by another run in the
  * meantime, the address is left alone and whatever was claimed for it is put back. If the database's answer to a
  * claim can't be read (see claimProblem), nobody in that chunk is emailed, its claims are put back and the run
  * stops, with one line in the log. If the answer can be read but says nothing was claimed for a chunk of
  * MIN_ADDRESSES_TO_JUDGE or more addresses, nobody there is emailed, nothing is put back (this run holds none of
- * those rows), and the run stops, with one line in the log. An email that did not go has its
- * `seen` put back, so the change is still waiting to be told. If it was never really tried (Resend's limit was
- * reached, or the run stopped first) `last_sent_at` is put back too and the address keeps its place for tomorrow.
- * If Resend turned that email down, `last_sent_at` stays, so the address goes to the back of the line and is tried
- * again when its turn comes: an address Resend always refuses can't hold up everyone behind it. A send whose
- * outcome is unclear is retried once with the same Idempotency-Key and, if still unclear, keeps its claim: that
- * person gets the email at most once, possibly not at all. A send Resend's per-second rate limit turned away is
- * retried once after a short wait; if that is turned away too, the address is put back whole and the run stops.
- * The budget for all of this is worked out at MAX_ALERT_EMAILS_PER_RUN. `env.pause(ms)` replaces the waits
- * between sends in tests.
+ * those rows), and the run stops, with one line in the log. An email that did not go has its `seen` put back, so
+ * the change is still waiting to be told. If it was never really tried (Resend's limit was reached, or the run
+ * stopped first) `last_sent_at` is put back too and the address keeps its place for the next run, which may be the
+ * same day. If Resend turned that email down, `last_sent_at` stays, so the address goes to the back of the line
+ * and is tried again when its turn comes, the next day at the earliest: an address Resend always refuses can't
+ * hold up everyone behind it. A send whose outcome is unclear is retried once with the same Idempotency-Key and,
+ * if still unclear, keeps its claim: that person gets the email at most once, possibly not at all. A send Resend's
+ * per-second rate limit turned away is retried once after a short wait; if that is turned away too, the address is
+ * put back whole and the run stops. The budget for all of this is worked out at MAX_ALERT_EMAILS_PER_DAY.
+ * `env.pause(ms)` replaces the waits between sends in tests.
  */
 export async function runAlerts(env, now = Date.now()) {
   const db = env.DB;
@@ -618,9 +648,9 @@ export async function runAlerts(env, now = Date.now()) {
 
   // One-time quiet re-baseline (REBASELINE): today's prices become the last reported ones, nobody is emailed.
   // Pending signups too, so one confirmed later doesn't report the same move. D1 allows 50 queries per Worker
-  // invocation on the free plan, shared with the other daily jobs, so the rows are updated SEEN_ROWS at a
-  // time (3 bound parameters a row, within D1's 100 a query). The updates and the mark go in one batch, which
-  // D1 runs as a single transaction: if any part fails nothing changes and tomorrow's run re-baselines again.
+  // invocation on the free plan, so the rows are updated SEEN_ROWS at a time (3 bound parameters a row, within
+  // D1's 100 a query). The updates and the mark go in one batch, which D1 runs as a single transaction: if any
+  // part fails nothing changes and the next run re-baselines again.
   const mark = await db.prepare("SELECT value FROM meta WHERE key = 'rebaseline'").first();
   if (mark?.value !== REBASELINE) {
     const { results: all } = await db.prepare('SELECT token, builds FROM alerts').all();
@@ -633,11 +663,16 @@ export async function runAlerts(env, now = Date.now()) {
 
   // Longest-waiting first: a row's place is the time of its last email, or of its signup if it has had none. The
   // Map keeps addresses in the order their first row turns up, so an address stands where its longest-waiting row
-  // does, with that row's token settling ties. An address put off today keeps its place and goes first tomorrow.
+  // does, with that row's token settling ties. An address put off keeps its place and goes first in the next run.
   // Never by the address itself: that would serve the same early-sorting addresses every day.
   const { results } = await db.prepare('SELECT * FROM alerts WHERE confirmed = 1 ORDER BY COALESCE(last_sent_at, created_at), token').all();
   const byEmail = new Map();
   for (const row of results) (byEmail.get(row.email) ?? byEmail.set(row.email, []).get(row.email)).push(row);
+
+  // Already tried today, by this day's earlier runs. Counted over every address, moved or not: each has used one of
+  // the day's places.
+  const triedToday = new Set(results.filter((row) => utcDay(row.last_sent_at) === utcDay(now)).map((row) => row.email));
+  const room = MAX_ALERT_EMAILS_PER_DAY - triedToday.size;
 
   const counts = { sent: 0, deferred: 0, failed: 0, unconfirmed: 0, claimMissed: 0 };
   const quiet = []; // [token, prices to add] for signups with nothing to tell
@@ -661,7 +696,8 @@ export async function runAlerts(env, now = Date.now()) {
     // No email means `seen` isn't rewritten, so a part that turned live gets its first price here. Addresses put
     // off or failed below stay out of this: they're rewritten whole once their email goes.
     if (!moved.length) { quiet.push(...missing); continue; }
-    if (due.length >= MAX_ALERT_EMAILS_PER_RUN) { counts.deferred++; continue; } // waits for tomorrow
+    // Waits for tomorrow, `seen` untouched, so what moved is still there to tell.
+    if (triedToday.has(email) || due.length >= room) { counts.deferred++; continue; }
     due.push({ email, rows, moved, updates });
   }
 
@@ -715,7 +751,7 @@ export async function runAlerts(env, now = Date.now()) {
       // The answer can't be trusted, so nobody in this chunk is emailed and the run stops here: at most one chunk
       // is lost, and the log says so. The claims may have been written, so every row is put back whole by the
       // guarded put-back below, which touches only rows still holding this run's `now`. If that works, the
-      // addresses are put off to tomorrow; if it fails, they count as unconfirmed, as any failed put-back does.
+      // addresses are put off to the next run; if it fails, they count as unconfirmed, as any failed put-back does.
       console.error(`Alert claim result unreadable: ${errorText(new Error(problem))}`);
       stopped = true;
       for (const a of chunk) putBack('deferred', a.rows.map((row) => [row, row.last_sent_at]));
@@ -735,7 +771,7 @@ export async function runAlerts(env, now = Date.now()) {
       // Not every row was claimed: the person unsubscribed, or another run has the address. No email; the rows
       // this run did claim are put back whole.
       if (!mine.every((c) => c.took)) { putBack('claimMissed', mine.filter((c) => c.took).map((c) => [c.row, c.row.last_sent_at])); continue; }
-      // Claimed, but the run stopped before its turn: put back whole, to go tomorrow.
+      // Claimed, but the run stopped before its turn: put back whole, to go in the next run.
       if (stopped) { putBack('deferred', a.rows.map((row) => [row, row.last_sent_at])); continue; }
       let outcome = await attempt(a);
       if ((outcome === 'unclear' || outcome === 'rate') && retries < MAX_SEND_RETRIES) {
@@ -776,7 +812,7 @@ export async function runAlerts(env, now = Date.now()) {
   }
 
   // After the emails, so it can't use up their queries. json_patch lets the stored `seen` win: this only ever adds
-  // keys, even if a PUT changed the row during the run. One transaction: on a failure every row waits for tomorrow.
+  // keys, even if a PUT changed the row during the run. One transaction: on a failure every row waits for the next run.
   if (quiet.length) {
     try {
       await db.batch(seenStatements(db, quiet.slice(0, MAX_QUIET_STATEMENTS * SEEN_ROWS), (given) => `json_patch(${given}, seen)`));
